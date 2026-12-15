@@ -77,7 +77,8 @@
     "test:release-docs": "node scripts/test-release-docs.cjs",
     "ffmpeg:prepare": "node scripts/prepare-ffmpeg.cjs",
     "test:wave-metadata": "node scripts/test-wave-metadata.cjs",
-    "test:media-metadata": "node scripts/test-media-metadata.cjs"
+    "test:media-metadata": "node scripts/test-media-metadata.cjs",
+    "models:mirror": "node scripts/mirror-models.cjs"
   },
   "dependencies": {
     "@fontsource/baloo-2": "^5.2.7",

@@ -23,3 +23,6 @@ engine/models-onnx/**/transcriber_manifest.json
 
 # Cloudflare deploy state
 .wrangler/
+
+# Local mirror of the downloaded model files (scripts/mirror-models.cjs)
+/local-models/

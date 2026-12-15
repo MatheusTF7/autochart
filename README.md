@@ -204,6 +204,38 @@ npm run electron:dev
 To package, run `npm run dist:linux`, `dist:win`, or `dist:mac` on that system.
 See [development](docs/development.md) for the rest.
 
+### Keeping the models local
+
+The models are downloaded from Hugging Face, pinned to fixed revisions in
+[engine/catalog.json](engine/catalog.json). To keep a copy that survives the hub
+going away, and to switch between models freely without re-downloading them,
+mirror them all (~6.4 GB) into `local-models/` (git-ignored):
+
+```bash
+npm run models:mirror                          # download everything, resumable
+npm run models:mirror -- --verify              # re-check every file's SHA256
+npm run models:mirror -- --only f3-guitar-1    # just some components
+```
+
+Every file is checked against the catalog's size and SHA256. The mirror keeps
+the catalog's paths and includes `catalog.json` and the license notices. Keep
+those with any copy: most weights are CC-BY-NC-SA-4.0 or CC-BY-NC-4.0.
+
+To install from the mirror instead of the hub, serve it and point the app at it:
+
+```bash
+npx http-server local-models -p 8080
+AUTOCHART_ASSETS_BASE_URL=http://localhost:8080 npm run electron:dev
+```
+
+On Windows PowerShell, set the variable first with
+`$env:AUTOCHART_ASSETS_BASE_URL="http://localhost:8080"`. Then install models
+from Settings as usual.
+
+Having every model on disk also makes it easy to try combinations of
+generator, beat finder and hardware settings side by side, and to settle on a
+few presets that balance speed and accuracy.
+
 ## Feedback
 
 Found a bug, or a song that charts badly? [Open an issue](../../issues) with
