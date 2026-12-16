@@ -1,0 +1,570 @@
+#!/usr/bin/env python3
+"""AutochartStemHQ: BS-RoFormer SW six-stem separation for Autochart's engine.
+
+Commands:
+  setup     create the private environment (.venv), install the pinned packages,
+            download the model and check CUDA. Run once, by hand.
+  check     report (JSON on stdout) whether the environment and model are ready.
+            Installs nothing.
+  separate  separate one song into six 24-bit FLAC stems and a stemhq.json in
+            --output-dir. Stdout carries JSON lines only (events); logs go to stderr.
+
+The engine runs `separate` with the environment's own Python (.venv), so that
+killing the job kills the separation; run from another Python, the command
+re-runs itself in .venv.
+
+Output contract (stemhq.json, format "autochart-stemhq" version 1):
+  - drums, bass, vocals, guitar, other, piano: <name>.flac, stereo, 44.1 kHz,
+    24-bit, sample-aligned with the input (same first sample, same length);
+  - stems were multiplied by `gain` (common to all, <= 1) only so that none
+    clips in 24-bit: divide by it to get the separation's own levels;
+  - stemhq.json is written last: a folder without it is not a finished
+    separation.
+
+AUTOCHART_STEMHQ_FAKE=1 replaces the network with a fixed split of the mix
+(test harnesses: no torch, no GPU, no model needed; numpy and soundfile are).
+"""
+import argparse
+import hashlib
+import json
+import logging
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import time
+import uuid
+import venv
+
+TOOL_VERSION = "3.0.0"
+FORMAT = "autochart-stemhq"
+FORMAT_VERSION = 1
+
+ROOT = Path(__file__).resolve().parent
+ENV = ROOT / ".venv"
+MODELS = ROOT / "models"
+MODEL = "BS-Roformer-SW.ckpt"
+MODEL_CONFIG = "BS-Roformer-SW.yaml"
+AUDIO_SEPARATOR = "0.49.1"
+TORCH = ("torch==2.8.0", "torchvision==0.23.0", "torchaudio==2.8.0")
+TORCH_INDEX = "https://download.pytorch.org/whl/cu126"
+PYTHONS = ((3, 11), (3, 12), (3, 13))
+
+# Fretformer 3's stem channels, in its channel order.
+STEMS = ("drums", "bass", "vocals", "guitar", "other", "piano")
+RATE = 44100
+# The model's inference settings: the "quality" preset of AutochartStemHQ 2.x
+# (the model's own segment size and overlap, batch 1, autocast on CUDA).
+INFERENCE = dict(segment_size=256, override_model_segment_size=False, batch_size=1, overlap=None, pitch_shift=0)
+# Largest common gain kept under 24-bit full scale.
+FLAC_PEAK = 0.999
+
+FAKE = os.environ.get("AUTOCHART_STEMHQ_FAKE") == "1"
+# The fake split: each stem a fixed share of the mix (sums to 1).
+FAKE_SHARES = dict(drums=0.25, bass=0.15, vocals=0.2, guitar=0.2, other=0.12, piano=0.08)
+
+EXIT_FAILED = 1
+EXIT_USAGE = 2
+EXIT_NOT_SET_UP = 3
+
+EVENTS = sys.stdout
+
+
+class StemHQError(Exception):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
+def emit(kind, **fields):
+    EVENTS.write(json.dumps({"type": kind, "time": round(time.time() * 1000), **fields}, ensure_ascii=False) + "\n")
+    EVENTS.flush()
+
+
+def log(message):
+    print(message, file=sys.stderr, flush=True)
+
+
+def env_python():
+    return ENV / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+
+
+def in_env():
+    try:
+        return Path(sys.prefix).resolve() == ENV.resolve()
+    except OSError:
+        return False
+
+
+def run(args, **kwargs):
+    return subprocess.run([str(a) for a in args], check=True, **kwargs)
+
+
+# --- files ------------------------------------------------------------------
+
+def sha256_file(path, chunk=1 << 22):
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        while True:
+            block = f.read(chunk)
+            if not block:
+                break
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def model_hash(name):
+    """sha256 of a model file, kept in models/.hashes.json by size and mtime."""
+    path = MODELS / name
+    if not path.is_file():
+        return None
+    stat = path.stat()
+    store = MODELS / ".hashes.json"
+    try:
+        hashes = json.loads(store.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        hashes = {}
+    entry = hashes.get(name)
+    if entry and entry.get("size") == stat.st_size and entry.get("mtime_ns") == stat.st_mtime_ns:
+        return entry["sha256"]
+    value = sha256_file(path)
+    hashes[name] = {"size": stat.st_size, "mtime_ns": stat.st_mtime_ns, "sha256": value}
+    write_atomic(store, json.dumps(hashes, indent=2) + "\n")
+    return value
+
+
+def model_files_present():
+    return all((MODELS / f).is_file() and (MODELS / f).stat().st_size > 0 for f in (MODEL, MODEL_CONFIG))
+
+
+def write_atomic(path, text):
+    temp = path.with_name(f"{path.name}.tmp-{uuid.uuid4().hex}")
+    try:
+        temp.write_text(text, encoding="utf-8")
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+# --- environment --------------------------------------------------------------
+
+# Imports and versions the separation needs; fast enough to run every setup/check.
+PROBE = (
+    "import importlib.metadata as m, json; "
+    f"assert m.version('audio-separator')=='{AUDIO_SEPARATOR}', 'audio-separator version'; "
+    "import torch, numpy, soundfile, imageio_ffmpeg, audioread; "
+    "assert torch.__version__.split('+')[0]=='2.8.0', 'torch version'; "
+    "assert torch.version.cuda is not None, 'torch without CUDA'; "
+    "from audio_separator.separator import Separator; assert hasattr(Separator,'separate_numpy'); "
+    "print(json.dumps({'torch': torch.__version__, 'cuda': torch.cuda.is_available(), "
+    "'gpu': torch.cuda.get_device_name(0) if torch.cuda.is_available() else None}))"
+)
+
+
+def probe_env():
+    if not env_python().is_file():
+        return None, "no .venv"
+    result = subprocess.run([str(env_python()), "-c", PROBE], capture_output=True, text=True)
+    if result.returncode:
+        lines = (result.stderr or "").strip().splitlines()
+        return None, lines[-1] if lines else f"probe exited {result.returncode}"
+    try:
+        return json.loads(result.stdout.strip().splitlines()[-1]), None
+    except (ValueError, IndexError):
+        return None, "unreadable probe output"
+
+
+def setup(_args):
+    """Creates .venv and installs into it only: the global Python is left alone."""
+    if not in_env():
+        if sys.version_info[:2] not in PYTHONS or sys.maxsize <= 2 ** 32:
+            raise StemHQError("python", "Use 64-bit Python 3.11, 3.12 or 3.13 (Windows: py -3.13 main.py setup).")
+        if not env_python().is_file():
+            log(f"[setup] creating {ENV}")
+            venv.EnvBuilder(with_pip=True).create(ENV)
+        info, problem = probe_env()
+        if problem and "No module named 'audioread'" in problem:
+            run([env_python(), "-m", "pip", "install", "audioread"])
+            info, problem = probe_env()
+        if problem:
+            log(f"[setup] installing packages into .venv ({problem}); this downloads several GB")
+            py = env_python()
+            run([py, "-m", "pip", "install", "--upgrade", "pip", "setuptools", "wheel"])
+            run([py, "-m", "pip", "install", *TORCH, "--index-url", TORCH_INDEX])
+            run([py, "-m", "pip", "install", f"audio-separator[gpu]=={AUDIO_SEPARATOR}", "imageio-ffmpeg", "audioread", *TORCH])
+            run([py, "-m", "pip", "check"])
+            info, problem = probe_env()
+            if problem:
+                raise StemHQError("environment", f"The environment still fails its check: {problem}")
+        else:
+            log("[setup] packages already installed")
+        return subprocess.call([str(env_python()), str(Path(__file__).resolve()), "setup"])
+
+    # In .venv: fetch the model and load it once on the GPU.
+    ffmpeg = resolve_ffmpeg(None)
+    log(f"[setup] ffmpeg: {ffmpeg}")
+    separator, device = load_separator(allow_download=True)
+    log(f"[setup] model loaded on {device['name']} ({device['precision']})")
+    log(f"[setup] {MODEL} sha256 {model_hash(MODEL)}")
+    del separator
+    log("[setup] ready")
+    return 0
+
+
+def check(_args):
+    report = {
+        "tool": TOOL_VERSION,
+        "python": str(env_python()),
+        "venv": env_python().is_file(),
+        "model": {"checkpoint": MODEL, "config": MODEL_CONFIG, "present": model_files_present()},
+        "fake": FAKE,
+    }
+    if FAKE:
+        report["ready"] = True
+    else:
+        info, problem = probe_env()
+        report["packages"] = info
+        report["problem"] = problem or (None if report["model"]["present"] else "model not downloaded")
+        if not problem and info and not info.get("cuda"):
+            report["problem"] = "CUDA is not available"
+        report["ready"] = report["problem"] is None
+    EVENTS.write(json.dumps(report, ensure_ascii=False) + "\n")
+    return 0 if report["ready"] else EXIT_NOT_SET_UP
+
+
+# --- audio ----------------------------------------------------------------------
+
+def resolve_ffmpeg(given):
+    for candidate in (given, os.environ.get("AUTOCHART_FFMPEG_PATH")):
+        if candidate:
+            if not Path(candidate).is_file():
+                raise StemHQError("ffmpeg", f"ffmpeg not found at {candidate}")
+            return str(candidate)
+    if shutil.which("ffmpeg"):
+        return shutil.which("ffmpeg")
+    try:
+        import imageio_ffmpeg
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception as exc:  # noqa: BLE001
+        raise StemHQError("ffmpeg", f"ffmpeg not found (pass --ffmpeg or set AUTOCHART_FFMPEG_PATH): {exc}")
+
+
+def decode(ffmpeg, path):
+    import numpy as np
+    result = subprocess.run(
+        [ffmpeg, "-nostdin", "-v", "error", "-i", str(path), "-map", "0:a:0", "-vn",
+         "-ar", str(RATE), "-ac", "2", "-f", "f32le", "-c:a", "pcm_f32le", "pipe:1"],
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    )
+    if result.returncode:
+        raise StemHQError("decode", f"ffmpeg could not decode {path}: {result.stderr.decode(errors='replace').strip()[-400:]}")
+    data = np.frombuffer(result.stdout, dtype="<f4").reshape(-1, 2).copy()
+    if not len(data) or not np.isfinite(data).all():
+        raise StemHQError("decode", f"Empty or invalid audio: {path}")
+    return data
+
+
+def peak(data):
+    import numpy as np
+    return float(np.max(np.abs(data))) if data.size else 0.0
+
+
+# --- model -----------------------------------------------------------------------
+
+def load_separator(allow_download=False):
+    if FAKE:
+        return None, {"name": "fake", "precision": "fp32"}
+    if not allow_download and not model_files_present():
+        raise StemHQError("model_missing", f"{MODEL} is not in {MODELS}. Run: python main.py setup")
+    import torch
+    from audio_separator.separator import Separator
+    if not torch.cuda.is_available():
+        raise StemHQError("cuda", "CUDA is not available (check the NVIDIA driver and nvidia-smi). There is no CPU fallback.")
+    MODELS.mkdir(exist_ok=True)
+    os.environ["AUDIO_SEPARATOR_MODEL_DIR"] = str(MODELS)
+    work = ROOT / ".work"
+    work.mkdir(exist_ok=True)
+    separator = Separator(
+        log_level=logging.WARNING,
+        model_file_dir=str(MODELS),
+        output_dir=str(work),
+        output_format="WAV",
+        normalization_threshold=1.0,
+        amplification_threshold=0.0,
+        sample_rate=RATE,
+        use_autocast=True,
+        mdxc_params=dict(INFERENCE),
+    )
+    separator.load_model(model_filename=MODEL)
+    if str(separator.torch_device).split(":")[0] != "cuda":
+        raise StemHQError("cuda", f"The library did not pick CUDA: {separator.torch_device}")
+    return separator, {
+        "name": torch.cuda.get_device_name(0),
+        "vramGiB": round(torch.cuda.get_device_properties(0).total_memory / 2 ** 30, 1),
+        "precision": str(getattr(separator, "effective_precision", "autocast")),
+        "torch": torch.__version__,
+    }
+
+
+def hook_progress():
+    """Best effort: turns the library's tqdm bars into progress events."""
+    try:
+        import tqdm as tqdm_module
+    except ImportError:
+        return
+    base = tqdm_module.tqdm
+
+    class Progress(base):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self._sent = -1.0
+
+        def update(self, n=1):
+            result = super().update(n)
+            if self.total:
+                fraction = min(1.0, self.n / self.total)
+                if fraction - self._sent >= 0.02 or fraction >= 1.0:
+                    self._sent = fraction
+                    emit("progress", stage="separate", fraction=round(fraction, 4))
+            return result
+
+    for name, module in list(sys.modules.items()):
+        if name.startswith("audio_separator") and getattr(module, "tqdm", None) is base:
+            module.tqdm = Progress
+
+
+def canonicalize(raw, frames):
+    import numpy as np
+    found = {}
+    for name, data in raw.items():
+        key = str(name).strip().lower()
+        key = {"vocal": "vocals", "others": "other"}.get(key, key)
+        if key not in STEMS:
+            log(f"[separate] extra stem ignored: {name}")
+            continue
+        if key in found:
+            raise StemHQError("stems", f"The model returned {key} twice.")
+        array = np.asarray(data, dtype=np.float32)
+        if array.shape != (frames, 2) or not np.isfinite(array).all():
+            raise StemHQError("stems", f"Stem {key} is {array.shape}, expected ({frames}, 2); no silent resync is done.")
+        found[key] = array
+    missing = [name for name in STEMS if name not in found]
+    if missing:
+        raise StemHQError("stems", f"The model did not return {', '.join(missing)}.")
+    return found
+
+
+def separate_audio(separator, audio):
+    if FAKE:
+        return {name: audio * share for name, share in FAKE_SHARES.items()}
+    return separator.separate_numpy(audio, RATE)
+
+
+# --- separate ----------------------------------------------------------------------
+
+def separate(args):
+    import numpy as np
+    import soundfile as sf
+
+    source = Path(args.input).expanduser().resolve()
+    out = Path(args.output_dir).expanduser().resolve()
+    if not source.is_file():
+        raise StemHQError("input", f"Audio not found: {source}")
+    out.mkdir(parents=True, exist_ok=True)
+    marker = out / "stemhq.json"
+    marker.unlink(missing_ok=True)  # the folder is unfinished until it's written again
+    timings = {}
+
+    emit("stage", stage="decode")
+    started = time.monotonic()
+    ffmpeg = resolve_ffmpeg(args.ffmpeg)
+    original = decode(ffmpeg, source)
+    frames = len(original)
+    timings["decode"] = round(time.monotonic() - started, 2)
+    emit("stage", stage="decoded", seconds=round(frames / RATE, 3), sampleRate=RATE)
+
+    emit("stage", stage="load_model", model=MODEL)
+    started = time.monotonic()
+    separator, device = load_separator()
+    timings["loadModel"] = round(time.monotonic() - started, 2)
+    emit("stage", stage="model_loaded", device=device["name"], precision=device["precision"])
+
+    emit("stage", stage="separate")
+    hook_progress()
+    started = time.monotonic()
+    if not FAKE:
+        import torch
+        torch.cuda.reset_peak_memory_stats()
+    # The library scales down any stem past 1.0 on its own; a mix past full
+    # scale goes in turned down (one gain for the whole song) and the stems
+    # come back up after, as AutochartStemHQ 2.x does.
+    source_peak = peak(original)
+    input_gain = min(1.0, 0.98 / source_peak) if source_peak > 1 else 1.0
+    stems = canonicalize(separate_audio(separator, original * input_gain), frames)
+    for name in stems:
+        stems[name] /= input_gain
+        if peak(stems[name]) * input_gain >= 0.99999:
+            log(f"[separate] {name} reached the library's normalization limit; its level may be scaled")
+    timings["separate"] = round(time.monotonic() - started, 2)
+    peak_vram_mb = None
+    if not FAKE:
+        import torch
+        peak_vram_mb = round(torch.cuda.max_memory_allocated() / 2 ** 20)
+        del separator
+        torch.cuda.empty_cache()
+
+    total = np.zeros_like(original)
+    for name in STEMS:
+        total += stems[name]
+    residual_rms = float(np.sqrt(np.mean((total - original).astype(np.float64) ** 2)))
+    peaks = {name: peak(stems[name]) for name in STEMS}
+    top = max(peaks.values())
+    gain = min(1.0, FLAC_PEAK / top) if top > 0 else 1.0
+
+    emit("stage", stage="write")
+    started = time.monotonic()
+    files = {}
+    for name in STEMS:
+        target = out / f"{name}.flac"
+        temp = out / f"{name}.flac.tmp-{uuid.uuid4().hex}"
+        try:
+            sf.write(str(temp), stems[name] * gain, RATE, format="FLAC", subtype="PCM_24")
+            info = sf.info(str(temp))
+            if info.frames != frames or info.channels != 2 or info.samplerate != RATE:
+                raise StemHQError("write", f"{name}.flac came back as {info.frames} frames / {info.channels} ch / {info.samplerate} Hz")
+            os.replace(temp, target)
+        finally:
+            temp.unlink(missing_ok=True)
+        files[name] = {"file": target.name, "peak": round(peaks[name], 6), "bytes": target.stat().st_size}
+    timings["write"] = round(time.monotonic() - started, 2)
+
+    manifest = {
+        "format": FORMAT,
+        "version": FORMAT_VERSION,
+        "tool": TOOL_VERSION,
+        "createdAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "source": {"path": str(source), "bytes": source.stat().st_size, "sha256": sha256_file(source)},
+        "model": {
+            "name": "fake" if FAKE else "bs-roformer-sw",
+            "checkpoint": MODEL,
+            "checkpointSha256": None if FAKE else model_hash(MODEL),
+            "config": MODEL_CONFIG,
+            "configSha256": None if FAKE else model_hash(MODEL_CONFIG),
+            "library": f"audio-separator {AUDIO_SEPARATOR}",
+            "inference": INFERENCE,
+        },
+        "device": device,
+        "sampleRate": RATE,
+        "channels": 2,
+        "frames": frames,
+        "seconds": round(frames / RATE, 3),
+        "encoding": "flac-pcm24",
+        "stems": files,
+        "gain": gain,
+        "inputGain": input_gain,
+        "residualRms": residual_rms,
+        "timings": timings,
+        "peakVramMb": peak_vram_mb,
+    }
+    write_atomic(marker, json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
+    emit("done", manifest=str(marker), seconds=manifest["seconds"], gain=gain, timings=timings)
+    return 0
+
+
+def watch_parent(pid):
+    """Ends this process when process `pid` (the engine) ends: on Windows,
+    killing the engine does not kill its children. Watches the process itself,
+    not a pipe: a thread blocked reading an inherited pipe can hang child
+    processes (ffmpeg) on Windows."""
+    import threading
+
+    def gone():
+        log(f"process {pid} (the caller) is gone, stopping")
+        os._exit(130)
+
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        kernel32.WaitForSingleObject.restype = wintypes.DWORD
+        kernel32.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+        handle = kernel32.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+        if not handle:
+            raise StemHQError("parent", f"process {pid} is not running")
+
+        def wait():
+            kernel32.WaitForSingleObject(handle, 0xFFFFFFFF)  # INFINITE
+            gone()
+    else:
+        def wait():
+            while True:
+                time.sleep(1)
+                try:
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    gone()
+                except PermissionError:
+                    pass
+
+    threading.Thread(target=wait, name="watch-parent", daemon=True).start()
+
+
+# --- entry ---------------------------------------------------------------------------
+
+def main(argv):
+    global EVENTS
+    parser = argparse.ArgumentParser(prog="main.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("setup", help="install the environment and model (once)")
+    commands.add_parser("check", help="JSON report: ready or not, installs nothing")
+    sep = commands.add_parser("separate", help="separate one song into six FLAC stems")
+    sep.add_argument("--input", required=True, help="the song (any format ffmpeg reads)")
+    sep.add_argument("--output-dir", required=True, help="folder for the stems and stemhq.json")
+    sep.add_argument("--ffmpeg", default=None, help="ffmpeg to decode with (default: AUTOCHART_FFMPEG_PATH, PATH, imageio-ffmpeg)")
+    sep.add_argument("--parent-pid", type=int, default=None, help="stop when this process (the engine) ends")
+    args = parser.parse_args(argv)
+
+    if args.command == "check":
+        return check(args)
+    if args.command == "setup":
+        return setup(args)
+
+    # separate: stdout is the event stream; anything else printed goes to stderr.
+    if not in_env() and not FAKE:
+        if not env_python().is_file():
+            emit("error", code="not_set_up", message=f"No environment in {ENV}. Run: python main.py setup")
+            return EXIT_NOT_SET_UP
+        return subprocess.call([str(env_python()), str(Path(__file__).resolve()), *argv])
+    EVENTS = sys.stdout
+    sys.stdout = sys.stderr
+    if args.parent_pid:
+        watch_parent(args.parent_pid)
+    return separate(args)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except KeyboardInterrupt:
+        log("interrupted")
+        sys.exit(130)
+    except StemHQError as exc:
+        if len(sys.argv) > 1 and sys.argv[1] == "setup":
+            log(f"[setup] error: {exc}")
+        else:
+            emit("error", code=exc.code, message=str(exc))
+        sys.exit(EXIT_FAILED)
+    except Exception as exc:  # noqa: BLE001
+        message = str(exc)
+        if "out of memory" in message.lower():
+            message += " (close other programs using the GPU)"
+        if len(sys.argv) > 1 and sys.argv[1] == "setup":
+            log(f"[setup] error: {message}")
+        else:
+            emit("error", code="failed", message=message)
+        import traceback
+        traceback.print_exc(file=sys.stderr)
+        sys.exit(EXIT_FAILED)

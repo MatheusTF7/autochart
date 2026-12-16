@@ -1,0 +1,8 @@
+.venv/
+.venv-cpu/
+.tools/
+.work/
+models/
+__pycache__/
+*.tmp-*
+erro.log

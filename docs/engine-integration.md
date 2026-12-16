@@ -237,6 +237,28 @@ tables on first use, then loses its stems. Electron's `separationStemSets`
 reports `stemSets[id].melTables` for folders with tables and no stems, and
 the app treats those separations as done (`hasSeparation`).
 
+### Experimental: BS-RoFormer SW in place of Melsplit
+
+Desktop only, off by default, for A/B tests (plan and findings:
+`docs/autochart_integracao_stems_hq.md`). With `AUTOCHART_SEPARATION=stemhq`
+in the environment the app starts with (Electron passes it to the engine), a
+model whose stems come from Melsplit (`stages.stems.format: mel_stems_v1`)
+gets them from `tools/autochart-stemhq` instead (`engine/lib/stemhq.cjs`,
+`stemhqSeparate` in `engine/bin/autochart-engine.cjs`): the tool's Python
+separates the job's audio into six 24-bit FLAC stems, and they become tables
+the way Demucs stems do (`makeMelTables`). `AUTOCHART_STEMHQ_ADAPTER=clamp`
+(default) holds each stem's mel at or under the mix's, as a mask-made
+separation's always is; `raw` keeps it as the stem's own.
+`AUTOCHART_STEMHQ_VOCALS=audio` (default) has the vocals model hear the SW
+vocal itself instead of the vocal mask applied to the mix (`mask`). Stems and
+tables live under `<cacheDir>/stemhq/<song>/` (tables in
+`tables_<adapter>/`, with `tables.json` naming what they were made from),
+outside the separation workspaces, so the app never takes them for Melsplit's;
+beats are untouched (the beat finder reads the mix). The tool must be set up
+first (`python main.py setup` in its folder); any failure fails the job, with
+no fallback to Melsplit. It watches the engine's process and stops when it
+dies. Exports and the Separation tab still use Melsplit's tables.
+
 ## Fretformer 2 Lite
 
 `autochart.fretformer.v2-lite-onnx` ("Fretformer 2 Lite", experimental) is an

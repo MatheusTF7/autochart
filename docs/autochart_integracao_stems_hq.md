@@ -1,0 +1,395 @@
+# Autochart — investigação de stems de alta qualidade no pipeline Fretformer 3
+
+**Proposta técnica experimental | 15/12/2026 | revisada contra o código no commit `5d23510`**
+
+## 1. Objetivo e motivação
+
+Investigar se substituir a separação de instrumentos nativa do Autochart pelo BS RoFormer SW melhora (a) a precisão musical das charts de guitarra, baixo, bateria e vocal e (b) a qualidade do áudio exportado para YARG e Clone Hero.
+
+O Autochart já gera bons resultados mesmo com stems audivelmente "sujos". Em testes informais, o MVSep com **BS Roformer Multi** e o projeto complementar AutochartStemHQ com **BS RoFormer SW** (local) produziram stems bem mais limpos. São modelos distintos: não assumir pesos ou resultados idênticos.
+
+A pergunta experimental é: **uma separação melhor para o ouvido humano fornece também características melhores para o transcritor?** Ainda não há evidência comparativa neste projeto.
+
+> **Conclusão da revisão do código (resumo):** as duas metades da pergunta são problemas diferentes. A exportação de áudio pode ganhar com stems HQ quase sem risco, porque hoje o áudio exportado nem é uma separação de verdade (§2.2). Já a geração de notas troca de distribuição de entrada, já que os modelos de nota e o vocal foram treinados com as saídas do Melsplit (§4). Essa parte precisa de um A/B.
+
+## 2. Fluxo real do Fretformer 3 (verificado no código)
+
+### 2.1. Geração
+
+```mermaid
+flowchart TD
+    A[Música original<br/>22.05 kHz estéreo] --> M[Mel da mistura<br/>mel-80-1: 80 bandas, hop 512]
+    A --> F[Features Melsplit<br/>STFT 4096/512, 256 bandas slaney<br/>L, R, L-R/2]
+    F --> S[Melsplit ONNX<br/>logits de máscara 6x80xT]
+    M --> S
+    S --> T["mel-tables.bin<br/>stem dB = mix dB + 10·log10(sigmoid(logit))"]
+    A --> B[MD Beat This<br/>lê só a MISTURA mono]
+    T --> N[Fretformer 3 Guitar/Bass/Drums<br/>7 canais: full, drums, bass, vocals, guitar, other, piano]
+    M --> N
+    B --> N
+    T --> V[Vocals 0.6B / 1.7B]
+    A --> V
+    B --> V
+    N --> C[notes.chart / notes.mid]
+    V --> C
+```
+
+Pontos confirmados:
+
+| Item | O que o código faz | Onde |
+|---|---|---|
+| Separador | **Fretformer 3 Melsplit** (`local-models/melsplit-1`, `mel-stems-af59117d`). Não gera áudio: prevê uma **máscara por banda Mel** sobre o Mel de 80 bandas da mistura. Stem dB = mix dB + log-sigmoid, ou seja, **stem ≤ mix em toda banda/frame** | [melStems.mjs](../engine/lib/onnx/melStems.mjs) |
+| Entrada do Melsplit | `features` [1,3,256,1024] (L, R, (L−R)/2; dB normalizado (dB+10)/16, clamp ±5) e `full_db` [1,80,1024] (mix relativo ao pico, piso −80). Janelas de 1024 frames com overlap de 256 | `melStemsRecipe`, manifest do melsplit-1 |
+| Contrato do transcritor F3 | `channelOrder = [full, drums, bass, vocals, guitar, other, piano]`, sem `refOnlyMixes` e com **piano separado** (sem fold). Coincide 1:1 com as seis fontes do BS RoFormer SW | `local-models/f3-*/manifest.json` |
+| Frontend Mel | grafo `mel-80-1` (recipe `transcriber-mel-80`), 22.05 kHz mono, hop 512, 80 bandas, dB. Referência dB compartilhada = pico do Mel da mistura | [buildBeatMel.mjs](../engine/lib/onnx/buildBeatMel.mjs) |
+| Timing | MD Beat This (`md-beat-1`) recebe **a mistura mono**, não os stems. **Trocar o separador não altera o tempo/grid.** O risco "mudança indireta de tempo" da versão anterior deste documento não existe no F3 | `detectMdTiming` em [pipeline.mjs](../engine/lib/onnx/pipeline.mjs) |
+| Vocal | `vocalWave16` aplica a máscara vocal (vocal Mel ÷ mix Mel) ao STFT da mistura e reamostra para 16 kHz. Segmentos de ~24 s, features Whisper de 128 bandas, LM Qwen (0.6B/1.7B) e depois o forced aligner. O comentário diz que isso é feito **"the way its training data was"**. `writeVocalTake` já aceita `y16` pronto (parâmetro `givenY16`) | [vocalLmAudio.mjs](../engine/lib/onnx/vocalLmAudio.mjs), [vocalLm.mjs](../engine/lib/onnx/vocalLm.mjs) |
+| Distribuição de treino | Comentário do melStems: *"The training side's whole-song inference follows the same steps, so the note models hear what the app feeds them."* Logo, os modelos de nota foram treinados com **saídas do Melsplit**, não com stems de estúdio | melStems.mjs, cabeçalho |
+
+### 2.2. Exportação de áudio (a origem do ruído)
+
+Com "Mute a part on a miss" (`settings.exportStems`), a exportação:
+
+1. decodifica o áudio da música a 44.1 kHz;
+2. para cada **parte chartada**, renderiza o stem como **máscara suave do `mel-tables.bin` aplicada ao STFT da mistura** (STFT 4096/1024, ganho ≤ 1, interpolado entre centros de banda; **acima de ~11 kHz todos os bins recebem o ganho da banda mais alta**);
+3. grava `song.ogg = original − Σ stems exportados` (residual linear, em float, sem clipping), de modo que a soma dos arquivos reconstitui o original;
+4. codifica tudo em Vorbis a partir de float.
+
+Arquivos: [shared/stemSplit.js](../shared/stemSplit.js), [stemRender.mjs](../engine/lib/onnx/stemRender.mjs), [electron/stemExport.cjs](../electron/stemExport.cjs). O próprio código diz: *"Not a separation: it sounds like the mix filtered toward the stem."* Com 80 bandas Mel, hop de ~23 ms e agudos sem resolução, **o vazamento é estrutural**. Não é um problema de bitrate nem de tamanho de arquivo. Os WAVs da aba Separation e do cache (`keepStems`) usam o mesmo render.
+
+### 2.3. Cache de separação
+
+- Pasta: `<cache>/stems_mel_stems/<sha do áudio>/mel-tables.bin` (+ `song_map.json`; WAVs só com `keepStems`).
+- Formato **confirmado** ([melTables.mjs](../engine/lib/onnx/melTables.mjs)): gzip de `[u32 tamanho do header][header JSON][u16 por valor]`, cada linha em delta do frame anterior, passo de 1/256 dB, recorte em 80 dB abaixo do pico.
+- Validação: `tablesMatch` exige que `recipe` e `channels` do header sejam iguais a `melTableSpec(manifest)`. Para F3 o recipe é `transcriber-mel-80+mel-stems-af59117d`.
+- **Já existe** o caminho "áudio de stems → mel-tables": `makeMelTables` / `stemMelTables` (usado pelo Fretformer 2 com Demucs). O caminho passa cada stem mono 22.05 kHz pelo mesmo grafo `mel-80-1` e arredonda. O adaptador de características deste experimento, portanto, já está praticamente pronto.
+- A variante de áudio com lead-in (`sourceTransform.leadInSilenceMs`) é a que gera as tabelas. Stems externos precisam estar alinhados com **essa** versão do áudio.
+
+### 2.4. Fretformer 2 × 3
+
+O Fretformer 2 usa Demucs `htdemucs_6s` → stems de **áudio** → mel-tables (piano dobrado em other, 6 canais). O Fretformer 3 usa Melsplit → mel-tables direto (7 canais). O contrato do F2 não vale para o F3, mas o código de conversão áudio→tabelas do F2 é reaproveitável.
+
+## 3. Separador de alta qualidade utilizado
+
+| Item | Configuração de referência |
+|---|---|
+| Projeto complementar | AutochartStemHQ v2.0.0 |
+| Preset | `quality` |
+| Modelo | BS RoFormer SW by jarredou |
+| Checkpoint | `BS-Roformer-SW.ckpt` |
+| Configuração associada | `BS-Roformer-SW.yaml` |
+| Biblioteca | `audio-separator` 0.49.1 |
+| PyTorch | 2.8.0 + cu126 |
+| Dispositivo | CUDA — RTX 4070, 12 GB VRAM |
+| Precisão | autocast |
+| Batch size | 1 |
+| Overlap / segment size | padrão do modelo (`null` no config) |
+| Hardware restante | Ryzen 7 5700X, 32 GB DDR4 3200 |
+| Python validado pelo usuário | 3.13.5; importação após instalar `audioread` |
+
+O [catálogo do Python Audio Separator](https://github.com/nomadkaraoke/python-audio-separator/blob/main/audio_separator/models.json) associa o checkpoint ao YAML acima. O checkpoint SW produz **guitar, bass, drums, vocals, piano e other**, exatamente os seis stems que o F3 lê.
+
+```powershell
+python -m pip install "audio-separator[gpu]==0.49.1" audioread
+audio-separator "musica.flac" --model_filename "BS-Roformer-SW.ckpt" --model_file_dir "./models" --output_format WAV --output_dir "./stems"
+```
+
+Preferir o bootstrap do AutochartStemHQ (variante CUDA do PyTorch). Para comparação rigorosa, registrar opções efetivas e hash de checkpoint/YAML. Verificar a licença dos pesos antes de redistribuir.
+
+## 4. Hipóteses e riscos (reavaliados)
+
+| Parte | Possível benefício | Possível regressão |
+|---|---|---|
+| Guitarra | Menos notas falsas por vazamento de baixo/piano/teclas | Guitarras secundárias ou harmônicos removidos; Mel "limpo demais" fora da distribuição |
+| Baixo | Fundamentais mais claras | Graves confundidos com bumbo/synth |
+| Bateria | Transientes mais distinguíveis | Ataques suavizados, pratos/ghost notes perdidos |
+| Vocal | Menos interferência no pitch e no reconhecimento de palavras (o LM lê áudio de verdade, onde o ganho potencial é maior) | Consoantes/respirações alteradas; o LM foi treinado com vocal "mascarado" |
+| Tempo | **Nenhum efeito**: o MD Beat lê a mistura | — |
+
+**Distribution shift confirmado:** os modelos de nota e o vocal foram treinados com Mel/áudio derivados do Melsplit (§2.1). Dois efeitos esperados de stems SW:
+
+1. **Stem > mix em algumas bandas.** Uma separação real pode exceder o Mel da mistura onde há cancelamento de fase, coisa que uma máscara nunca produz. Isso gera valores fora do domínio visto no treino.
+2. **Leakage menor que o do Melsplit.** O modelo pode ter aprendido a "descontar" vazamento típico; sem ele, pode mudar a densidade de notas.
+
+Por isso o adaptador deve oferecer pelo menos duas variantes de entrada (§5.2): Mel SW cru e Mel SW **limitado à mistura** (`min(stem, mix)`, equivalente a uma máscara SW no domínio Mel). Um SDR maior não garante uma chart melhor.
+
+## 5. Estratégia para o fork
+
+Manter Melsplit como padrão. O experimento tem **dois eixos independentes**:
+
+```mermaid
+flowchart TD
+    A[Música + stems externos WAV<br/>AutochartStemHQ / MVSep / estúdio] --> X{Uso}
+    X -->|Eixo 1: geração| G[stem WAV → mel-80-1 → mel-tables<br/>variante crua ou limitada à mistura]
+    G --> N[Fretformer 3 / Vocals]
+    X -->|Eixo 2: exportação| E[guitar/bass/drums/vocals.ogg = stems HQ<br/>song.ogg = original − Σ stems]
+    M[Melsplit nativo] --> N
+    M --> E2[exportação atual por máscara]
+```
+
+### 5.1. Pontos de integração (localizados)
+
+| Necessidade | Ponto no código |
+|---|---|
+| Decidir o backend de separação | `melStemsSeparate` em [engine/bin/autochart-engine.cjs](../engine/bin/autochart-engine.cjs). Ao lado de `separateWithMelStems`, criar um ramo "stems externos" |
+| Stems WAV → tabelas | `makeMelTables` / `stemMelTables` ([pipeline.mjs](../engine/lib/onnx/pipeline.mjs), [buildBeatMel.mjs](../engine/lib/onnx/buildBeatMel.mjs)), já existentes |
+| Identidade da tabela | `melTableSpec(manifest).recipe`: anexar uma tag do backend (ex.: `+ext-bsrsw-<hash>[-clamp]`) para que tabelas SW nunca sejam lidas como Melsplit e vice-versa |
+| Pasta de cache | `stemCacheSubdir` / `stemSetFor`: subdir próprio (ex.: `stems_ext_<id>`, que passa na regex `^stems_[a-z0-9_]{1,48}$`) |
+| Vocal com áudio HQ | passar `y16` (vocal SW reamostrado a 16 kHz) a `writeVocalTake`, em vez de `vocalWave16`; manter `vocalDb` das tabelas SW para a energia |
+| Exportação HQ | `writeStemAudio` em [electron/stemExport.cjs](../electron/stemExport.cjs): se houver stems externos alinhados, usá-los no lugar do `splitInWorker` e manter `song.ogg` como residual |
+| Configuração | `electron/settingsStore.cjs` (persistência), job JSON via `electron/engineManager.cjs` |
+| Desktop apenas | o motor web (`engine/web/`) fica fora do primeiro corte |
+
+### 5.2. Contrato de áudio e características
+
+- Stems externos devem cobrir a **mesma variante de áudio** que o job usa (mesmo lead-in, mesma duração ±0,1 s, como `LENGTH_SLACK` em stemSplit.js). Se o AutochartStemHQ separou o arquivo original sem lead-in, aplicar o mesmo padding nos stems antes de importar. O lead-in não deve ser aplicado duas vezes.
+- Converter cada stem para 22.05 kHz mono com o mesmo resampler do engine (`decodeStemMono` / `resample.mjs`). Nunca alimentar o modelo com OGG de distribuição.
+- O canal `full` continua sendo o Mel da **mistura original**, não a soma dos stems: a referência dB do transcritor é o pico desse Mel.
+- Variantes de adaptador:
+  - `raw`: Mel de cada stem SW pelo `mel-80-1`;
+  - `clamp`: `min(stemDb, mixDb)` por banda/frame (respeita o invariante do Melsplit).
+- O modo experimental falha com diagnóstico explícito (stem ausente, duração divergente, NaN). Sem fallback silencioso para Melsplit em A/B.
+- Primeiro teste de identidade: renderizar os stems WAV do próprio Melsplit (`keepStems`), importá-los pelo caminho novo e comparar as tabelas com as originais. Não vão ser idênticas, porque re-passar o render pelo Mel não é inverso exato; o teste serve para medir o "ruído do caminho" e ter um piso de comparação.
+
+### 5.3. Cache
+
+O formato e a validação de `mel-tables.bin` estão confirmados (§2.3). Não sobrescrever tabelas Melsplit: usar subdir e recipe distintos. A chave deve distinguir sha do áudio (já é o nome da pasta), backend, hash do checkpoint/YAML, variante (`raw`/`clamp`) e versão do adaptador.
+
+### 5.4. Configuração proposta (não existe no upstream)
+
+```json
+{
+  "separationBackend": "melsplit",
+  "externalStemsDir": null,
+  "externalStemsLabel": "bs-roformer-sw",
+  "externalStemsAdapter": "clamp",
+  "externalStemsForVocals": true,
+  "externalStemsForExport": false
+}
+```
+
+`separationBackend`: `melsplit` | `external` (e, numa fase posterior, `bs_roformer_sw` via subprocesso Python). Nomes em camelCase, como o restante do `settingsStore`. Parâmetros de inferência do SW ficam no AutochartStemHQ enquanto a importação for o mecanismo.
+
+## 6. Exportação para YARG e Clone Hero
+
+O comportamento atual já é bom estruturalmente: só as partes chartadas viram arquivo próprio e `song.ogg` é o residual. A soma reconstitui o original, que é o que os jogos precisam para "mutar no erro". Com stems HQ:
+
+| Arquivo | Origem |
+|---|---|
+| guitar.ogg / bass.ogg / drums.ogg / vocals.ogg | stem SW correspondente (só partes chartadas) |
+| keys/piano | SW `piano`, se houver chart de keys; senão vai para o residual |
+| song.ogg | `original − Σ stems exportados`, em float |
+
+Manter o residual (e não `piano + other`) como padrão: garante a reconstrução exata e absorve o que a separação não atribuiu a nenhum stem. O vazamento que sobra fica no `song.ogg`, que nunca é mutado. Testar `piano + other` só como alternativa de audição. Com os stems HQ, essa melhora é independente do eixo de geração e pode ser entregue mesmo que o A/B de notas dê negativo.
+
+## 7. Experimento A/B controlado
+
+| Grupo | Entrada para geração | Áudio de avaliação |
+|---|---|---|
+| A — baseline | Melsplit | mesmo áudio HQ |
+| B1 — SW raw | stems SW → Mel cru | mesmo áudio HQ |
+| B2 — SW clamp | stems SW → Mel limitado à mistura | mesmo áudio HQ |
+| C — opcional | MVSep Multi / stems de estúdio | mesmo áudio HQ |
+
+O timing é idêntico entre grupos por construção (MD Beat lê a mistura). Ainda assim, congelar o cache de timing do baseline e reutilizá-lo garante isso.
+
+Procedimento:
+
+1. 10–20 músicas variadas (rock simples, metal denso, baixo destacado, bateria rápida, vocal limpo, harmonias), de preferência com charts humanas da mesma gravação.
+2. Fixar commit, modelos, áudio, dificuldade, knobs e seed. Rodar o baseline duas vezes: o F3 amostra e redesenha compassos, então é estocástico e a variabilidade A−A define o ruído mínimo.
+3. Teste de identidade do caminho de importação (§5.2).
+4. Conferir tabelas antes do transcritor: valores finitos, distribuição por canal, fração de células com stem > mix (só em B1), alinhamento de frames.
+5. Gerar A/B1/B2 com o mesmo condicionamento; avaliar às cegas quando possível.
+6. Registrar tudo, inclusive resultados desfavoráveis.
+
+Métricas:
+
+- Precisão/recall/F1 de onsets com pareamento 1:1 (±50 ms; sensibilidade em ±25/100 ms); onset MAE; notas extras/omitidas; sustains. Separar métricas temporais de lane/acorde.
+- Bateria: por peça/lane, confusões, rolls.
+- Vocal: erro de pitch (cents), acurácia de notas, WER/CER com letras de referência, erro de alinhamento. Fornecer as mesmas letras a todos os grupos ou a nenhum.
+- Jogabilidade e revisão humana.
+- Operação: tempo de separação SW, tempo de geração, VRAM/RAM, espaço em cache.
+
+```csv
+song_id,commit,backend,adapter,model_hash,instrument,difficulty,seed,onset_tolerance_ms,precision,recall,f1,onset_mae_ms,review_score,separation_s,generation_s,peak_vram_mb,notes
+```
+
+Critério de adoção (definir limiares antes): ganho de B sobre A **maior que a variabilidade A−A**, sem regressão relevante. Se o som melhorar mas a chart piorar, usar SW só na exportação. Se o ganho for por instrumento, permitir seleção por parte. Fine-tuning só com dados e licenças adequados, e nunca como primeiro passo.
+
+## 8. Ordem de implementação recomendada
+
+- [x] Mapear separação, frontend, cache, timing e contratos (este documento).
+- [x] Ferramenta de separação adaptada: [tools/autochart-stemhq](../tools/autochart-stemhq/README.md) (`setup` / `check` / `separate`; 6 FLAC 24-bit alinhados + `stemhq.json`, eventos JSON no stdout, modo fake para testes).
+- [x] Rodar `python main.py setup` e validar uma separação real na GPU (30 s de áudio em ~5,5 s na RTX 4070, mais ~5,6 s carregando o modelo).
+- [x] **Fase 2 (geração):** `AUTOCHART_SEPARATION=stemhq` (ver §8.1). Smoke tests de guitarra, baixo e bateria passam; o vocal ouve o áudio SW; cache, variantes `clamp`/`raw` e cancelamento verificados.
+- [ ] **Fase 1 (exportação HQ):** importar uma pasta de stems externos por projeto, validar duração/alinhamento e usá-la no `writeStemAudio`. Ganho audível imediato e baixo risco.
+- [x] Ferramenta de A/B: `npm run ab:stemhq` ([scripts/stemhq-ab.cjs](../scripts/stemhq-ab.cjs)), ver §8.2.
+- [ ] Vocal: A/B separado (`AUTOCHART_STEMHQ_VOCALS=audio` × `mask`).
+- [ ] Rodar o A/B em Expert, depois nas demais dificuldades.
+- [ ] Se justificar: separação SW automática via subprocesso Python, liberando VRAM antes da inferência ONNX, com cancelamento e cache isolado.
+- [ ] Documentar resultados positivos e negativos.
+
+### 8.1. Como rodar (Fase 2)
+
+Pré-requisito: `python main.py setup` em `tools/autochart-stemhq` (uma vez). Depois, no PowerShell:
+
+```powershell
+$env:AUTOCHART_SEPARATION = "stemhq"      # melsplit (padrão) | stemhq
+$env:AUTOCHART_STEMHQ_ADAPTER = "clamp"   # clamp (padrão) | raw
+$env:AUTOCHART_STEMHQ_VOCALS = "audio"    # audio (padrão) | mask
+npm run electron:dev
+```
+
+Para voltar ao Melsplit, feche o app, rode `Remove-Item Env:AUTOCHART_SEPARATION` (ou abra outro terminal) e inicie de novo. Os dois caches convivem: o do Melsplit em `stems_mel_stems/`, o do SW em `<cache>/stemhq/<música>/` (FLACs + `tables_<adapter>/`). Trocar de backend não apaga nada. O timing é o mesmo nos dois.
+
+No log do job (console do Generate), as linhas `stemhq:` mostram backend, adaptador, tempos, pico de VRAM e se a separação veio do cache. Sem interface, também é possível rodar pelo smoke test:
+
+```bash
+AUTOCHART_SEPARATION=stemhq node engine/test/generate-onnx-smoke.cjs --generator autochart.fretformer.v3-guitar-onnx --models-folder "$PWD/local-models" --audio <música> --seed 7 --keep-output
+```
+
+Limitações atuais: a exportação e a aba Separation continuam usando as tabelas do Melsplit (Fase 1), e as seções da música (`sections.json`) ficam no cache de timing, compartilhado entre os backends.
+
+### 8.2. Rodando o A/B
+
+```powershell
+npm run ab:stemhq -- --songs "D:\Charts\Musica A" --songs "D:\Charts\Musica B" --parts guitar,bass,drums --seeds 7,8 --review
+```
+
+- `--songs`: arquivo de áudio, pasta de música (Clone Hero/YARG) ou lista `.txt` (um caminho por linha). Numa pasta com várias faixas (`song.ogg`, `guitar.ogg`...) a mistura é a soma delas. Se a pasta tiver `notes.chart` ou `notes.mid`, ele vira a **referência**.
+- `--variants`: `melsplit,clamp,raw` (padrão); para o vocal há também `clamp-mask` e `raw-mask`; `roundtrip` e `roundtrip-clamp` passam os stems do próprio Melsplit pelo conversor do Fretformer 2, sem SW (isolam o conversor). `--parts guitar,bass,drums,vocals` (padrão: só guitarra). `--difficulty expert`. `--models-folder` (padrão: `local-models/`).
+- Cada execução usa as configurações padrão do app para a parte, com seed fixa. O cache é por música, então cada separação e o grid de batidas são feitos uma vez só e compartilhados por todas as variantes.
+- `--lyrics <pasta>` e `--language pt|en|es|ja`: letra dada ao vocal, igual em todas as variantes. Um arquivo por música, com o nome do áudio: `Decida.txt` ou `Decida.lrc` (no LRC os tempos são ignorados). Sem arquivo, o modelo escreve as próprias palavras. Use `--dry-run` para conferir quais letras foram encontradas.
+- `--cache <pasta>`: reaproveita as separações e grids de uma rodada anterior (`ab-results/<data>/cache`).
+- Saída em `ab-results/<data>/` (fora do git): `results.csv` (uma linha por execução), `summary.md`, as charts e logs de cada execução em `runs/` e, com `--review`, pastas de música com letras às cegas (`review/`, gabarito em `key.json`) para jogar no Clone Hero/YARG. O vocal vai como `notes.mid` (PART VOCALS), as outras partes como `notes.chart`. Quando há separação SW da música no cache, todas as letras recebem os mesmos stems SW (`guitar/bass/drums/vocals.ogg` e o restante em `song.ogg`), para ouvir cada instrumento e mutar no erro.
+
+Métricas (tolerância `--tolerance-ms`, padrão 50):
+
+| Métrica | O que mede |
+|---|---|
+| concordância com melsplit (onset / estrito) | F1 entre a variante e o Melsplit na mesma música e seed; "estrito" exige as mesmas casas (guitarra/baixo) |
+| melsplit A-A | o próprio Melsplit entre seeds: o ruído de amostragem. Diferença menor que isso não é efeito do separador |
+| ref F1 / precisão / recall / MAE | contra a chart de referência: onsets (guitarra/baixo), peça por peça com pratos separados (bateria), notas e altura (vocal) |
+| Δ ref F1 vs melsplit | diferença pareada (mesma música e seed) |
+
+Charts humanas são interpretações: o F1 contra elas é um indício, não um veredito. A revisão às cegas no jogo completa a avaliação.
+
+### 8.3. Resultados até aqui (guitarra Expert, 3 músicas, sem chart de referência)
+
+Músicas: Decida (brega, teclado dominante), Diga sim pra mim (forró), Eu Vi Tudo (rock). Avaliação às cegas no YARG por um jogador, mais as métricas do script.
+
+| Música | Escolhida às cegas | SW (`clamp`) vs Melsplit | `roundtrip` vs Melsplit |
+|---|---|---|---|
+| Decida | Melsplit (nas duas rodadas) | +19% notas, overcharted; stem de guitarra difere 7 dB | ≈ Melsplit (−2% notas, concordância no nível do ruído entre seeds), julgada "equivalente" |
+| Diga sim pra mim | Melsplit | +13% notas, overcharted | +21% notas, concordância abaixo do ruído (não jogado) |
+| Eu Vi Tudo | SW (`clamp`) | sem diferença além do ruído | sem diferença |
+
+Leitura:
+- **Na guitarra, o Melsplit continua sendo a melhor escolha.** Fora do rock, o SW faz o modelo ver mais "guitarra" (parte do teclado vai para o stem) e gera notas demais.
+- **O conversor do Fretformer 2 não explica o overcharting em Decida**: o `roundtrip` saiu equivalente ao Melsplit. Em Diga a conversão (somada à renderização das máscaras) também mexe na densidade: o modelo, fora do rock, é sensível a pequenas mudanças no Mel.
+- No rock (Eu Vi Tudo) nenhuma variante muda o resultado de forma mensurável.
+- Indício, não conclusão: 3 músicas, uma parte, um avaliador.
+
+#### Vocal, baixo e bateria (seed 7 jogada às cegas; vocal com letra, `--language pt`, modelo pequeno)
+
+| Parte | Decida | Diga sim pra mim | Eu Vi Tudo | Leitura |
+|---|---|---|---|---|
+| Vocal | Melsplit errou mais palavras; SW encaixou melhor a letra, mas marcou um trecho cantado inteiro (53–70 s) como falado | SW escolhido (clamp-mask ≈ clamp); Melsplit o pior | as três boas | **SW igual ou melhor** |
+| Baixo | iguais | iguais | SW +6% notas, sem overcharting | indiferente |
+| Bateria | iguais | iguais | SW com batidas fantasmas (concordância 0,935) | **Melsplit** |
+
+- Notas faladas (talky) só aparecem com o SW: 0 no Melsplit nas três músicas. Acertou o narrador de Diga, errou um segmento de ~24 s de Decida.
+- `clamp` e `clamp-mask` concordam entre si 0,89–0,98 e com o Melsplit 0,81–0,89: o ganho vem do SW localizar a voz (a máscara), não de o modelo ouvir o áudio SW.
+- Palavras em espanhol apareceram com os dois separadores: limitação do modelo pequeno, não do separador.
+- Áudio: os stems SW (OGG, até ~10 MB) soaram muito mais limpos que os da exportação atual.
+
+#### Baixo em Otherside (rock, baixo protagonista)
+
+O SW foi escolhido às cegas nas duas seeds (7 e 8). Não pela quantidade de notas abertas (seed 7: Melsplit 1 × SW 33; seed 8: Melsplit 30 × SW 13), mas pelo encaixe geral. Concordância SW × Melsplit 0,971 / 0,947, contra 0,956 do Melsplit entre seeds. Ressalva: o SW caiu na letra B nas duas rodadas.
+
+**Desenho resultante:** geração com Melsplit na guitarra e na bateria e SW no vocal e no baixo (o SW não piorou o baixo em nenhuma música e melhorou onde ele é protagonista); exportação com os stems SW em todas as partes. A separação deve ser escolhida por parte.
+
+Pendente: modelo vocal grande.
+
+## 9. Plano de implementação no app (desktop, uso local)
+
+Decisões tiradas do A/B (§8.3):
+
+- A separação passa a ser **escolhida a cada geração, por parte**, ao lado do modelo. Ela deixa de ser fixada pelo modelo. Assim dá para gerar a mesma parte e dificuldade com separações (e modelos) diferentes e comparar os takes.
+- Padrão sugerido: Melsplit na guitarra e na bateria, SW no baixo e no vocal. É só o padrão; a escolha final é feita ao gerar.
+- **A exportação usa os stems SW**, seja qual for a separação com que cada take foi gerado.
+- Só no desktop. O navegador não tem Python e não mostra a opção.
+
+### 9.1. O que já existe e é reaproveitado
+
+| Peça | Onde | Situação |
+|---|---|---|
+| Seletor de modelo por parte | `Console.jsx` (`model-plate`), `partPicks` em `useGenerateProject.js` | Já existe: cada parte tem o seu modelo, lembrado por pessoa. Só aparece quando há mais de um modelo instalado para a parte |
+| Vários takes por parte e comparação | `TakesDeck.jsx`, `partTakes.js` | Já existe. Cada take guarda `meta.generatorId` e `settings.generation` |
+| Separação com vários conjuntos de stems | o artefato de separação guarda `stemSets[<id>] = { stems, melTables }` (`engineManager.cjs` `separationStemSets`, `projectRun.js` `separationStemSet`) | Já existe: o SW entra como mais um conjunto, `stemhq_sw` |
+| Separação no engine | `stemhqSeparate` / `roundtripSeparate` em `autochart-engine.cjs`, `engine/lib/stemhq.cjs` | Pronto, mas ligado pela variável de ambiente |
+| Exportação "mutar no erro" | `electron/stemExport.cjs` `writeStemAudio`, chamada em `libraryStore.cjs` | Renderiza os stems a partir das tabelas Mel (a origem do ruído) |
+
+### 9.2. Etapas
+
+**Etapa 1: engine lê a escolha do job** (sem UI)
+- `job.generation.separation = { backend: "melsplit" | "stemhq" }`. `stemhqConfig` passa a ler o job. A variável `AUTOCHART_SEPARATION` continua valendo como sobreposição, para o script de A/B.
+- Adaptador fixo em `clamp`. O vocal ouve o áudio SW (`audio`). `clamp-mask` e `raw` ficam só pela variável de ambiente.
+- Os FLACs e as tabelas do SW passam a ficar **dentro do workspace da separação** (`<workspace>/stemhq_sw/`), não mais em `<cacheDir>/stemhq/`. Assim o `separationStemSets` do Electron encontra o conjunto como encontra os outros: os 6 FLACs servem de `stems` e o `mel-tables.bin` de `melTables`.
+- `prepare-demucs` também aceita `backend: "stemhq"`, para separar sem gerar. É usado pela exportação e pela aba Separation.
+
+**Etapa 2: Electron conhece a ferramenta**
+- Configuração `settings.stemhq = { toolDir }`. O padrão é `tools/autochart-stemhq` dentro do repositório; o Python é sempre o `.venv` dela.
+- O estado da ferramenta vem de `main.py check` (pronta, GPU, problema). Ele é guardado em cache e atualizado ao abrir Settings, e chega ao renderer pelo preload.
+- Em Settings, uma linha "Separação BS-RoFormer SW" com o estado e o botão "Verificar". Instalar pela UI fica fora desta etapa (ver §9.4).
+
+**Etapa 3: escolha ao gerar**
+- No console de cada parte, um seletor "Separação: Melsplit / BS-RoFormer SW" ao lado do modelo. Ele aparece só para modelos que leem os stems Mel (Fretformer 3 e Vocals) e só com a ferramenta pronta.
+- A escolha é lembrada por parte, como o modelo (`partPicks`). O padrão é o da lista acima.
+- O take grava `settings.generation.separation`, e o nome ganha "(SW)". "Usar configurações" de um take restaura também a separação.
+- A fila da Library (`QueuePanel.jsx` `ModelPick`) segue a mesma escolha por parte.
+- O Inpaint de um take usa a separação desse take, porque as tabelas precisam ser as mesmas com que ele foi gerado.
+
+**Etapa 4: exportação com os stems SW**
+- Se a separação da música (no lead-in da exportação) tem o conjunto `stemhq_sw` com os FLACs, cada parte exportada é **o arquivo SW** (dividido pelo ganho de `stemhq.json`). O `song.ogg` é a mistura menos os stems exportados. O que o SW deixou de fora fica no `song.ogg`, e a soma dos arquivos continua sendo a música.
+- Se a música ainda não tem separação SW e a ferramenta está pronta, a exportação roda o SW antes (`prepare-demucs` com `stemhq`; 30–60 s numa música de 5 min). Se a ferramenta não está pronta, a exportação usa as máscaras, como hoje.
+- Ao reabrir uma exportação, `mixStemFiles` continua funcionando: a divisão é linear, e a soma dos arquivos reconstrói a música.
+
+**Etapa 5: aba Separation**
+- O conjunto `stemhq_sw` aparece como mais uma linha de stems (`stemSets.js`), tocado a partir dos FLACs, que dispensam a renderização das máscaras.
+
+**Etapa 6: testes e documentação**
+- Um harness `scripts/test-stemhq.cjs` com `AUTOCHART_STEMHQ_FAKE=1` (sem GPU). Ele cobre: a escolha do job até as tabelas certas, o cache por conjunto, a exportação a partir dos arquivos (o resto mais os stems reconstroem a mistura), a falta da ferramenta caindo nas máscaras e o take guardando a separação.
+- `npm run test:i18n` para os textos novos (es e pt-BR); `test:clone-hero-export` e `test:generation-navigation` seguem passando.
+- `tools/autochart-stemhq` fica fora do pacote: confirmar com `artifact:check`.
+
+### 9.3. Ordem e tamanho
+
+| Etapa | Depende de | Tamanho |
+|---|---|---|
+| 1 Engine lê o job | — | pequeno |
+| 2 Electron e Settings | 1 | pequeno |
+| 3 Escolha ao gerar | 1, 2 | médio (UI, i18n, projeto) |
+| 4 Exportação SW | 1, 2 | médio |
+| 5 Aba Separation | 1 | pequeno |
+| 6 Testes | todas | médio |
+
+As etapas 3 e 4 são independentes. A 4 dá o ganho de áudio mesmo sem a 3.
+
+### 9.4. Fora deste plano
+
+- A instalação pela UI (Python portátil, pasta de dados do usuário, download do PyTorch e do modelo com progresso) e a distribuição. Depois disso, confirmar a licença do checkpoint SW.
+- A versão web.
+- Opções avançadas (`raw`, `clamp-mask`) na UI.
+- Corrigir no modelo vocal os trechos inteiros marcados como falados (Decida, 53–70 s).
+
+## 10. Referências e limites
+
+- [Autochart — repositório](https://github.com/dvar0/autochart) · [modelos](https://autochart.org/docs/models/) · [geração](https://autochart.org/docs/generate/) · [changelog](https://autochart.org/docs/changelog/)
+- [Model card histórico Fretformer 1/2](https://huggingface.co/Dvaro/autochart-models)
+- [Python Audio Separator](https://github.com/nomadkaraoke/python-audio-separator) · [catálogo](https://github.com/nomadkaraoke/python-audio-separator/blob/main/audio_separator/models.json) · [checksums](https://github.com/nomadkaraoke/python-audio-separator/blob/main/audio_separator/model-checksums.json)
+- [MSST](https://github.com/ZFTurbo/Music-Source-Separation-Training) · [BS-RoFormer](https://github.com/lucidrains/BS-RoFormer) · [MVSep](https://mvsep.com/)
+
+Licenças: a aplicação é AGPL-3.0-or-later. O Melsplit e os modelos F3 declaram **"Fretformer 3 Model License 1.0", uso comercial não permitido**, com atribuição "Built with Autochart" (ver `LICENSE-MODELS.md` nos modelos). O uso experimental local é compatível. A redistribuição de modelos derivados exige seguir esses termos. Confirmar separadamente a licença do checkpoint SW.
+
+Este documento foi revisado contra o checkout local (commit `5d23510`) e os manifests em `local-models/`. Os resultados comparativos estão na §8.3; o plano de implementação, na §9.

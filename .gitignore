@@ -26,3 +26,8 @@ engine/models-onnx/**/transcriber_manifest.json
 
 # Local mirror of the downloaded model files (scripts/mirror-models.cjs)
 /local-models/
+
+# A/B runs of the experimental SW separation (scripts/stemhq-ab.cjs): charts and audio of local songs
+/ab-results/
+# Local test songs for the SW A/B (copyrighted audio: never commit)
+/tools/songs-test/

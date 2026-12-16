@@ -262,11 +262,11 @@ export function melTableSpec(manifest) {
 }
 
 // A separation's mel tables from its stems (22.05 kHz mono), made on the CPU
-// so every device stores the same ones.
-export async function makeMelTables({ manifest, fullMono, stemMonos, log = null }) {
+// so every device stores the same ones. clampToMix: see stemMelTables.
+export async function makeMelTables({ manifest, fullMono, stemMonos, log = null, clampToMix = false }) {
   const { channelOrder, refOnlyMixes, recipe } = melTableSpec(manifest);
   const melSession = await loadMelSession(manifest, "cpu");
-  return stemMelTables({ melSession, fullMono22050: fullMono, stemMonos22050: stemMonos, channelOrder, refOnlyMixes, recipe, log });
+  return stemMelTables({ melSession, fullMono22050: fullMono, stemMonos22050: stemMonos, channelOrder, refOnlyMixes, recipe, log, clampToMix });
 }
 
 // A model that reads only the mix (Lite) skips separation.
@@ -441,13 +441,13 @@ export async function transcribe({
   manifest, device, settings, knobNames,
   fullMono, stemMonos = null, melTables = null, audioDuration,
   beatTimes, resolution, offset = 0, syncLines = null,
-  log = null, onDevice = null, onPartial = null, onDiffusion = null,
+  log = null, onDevice = null, onPartial = null, onDiffusion = null, loadVocalY16 = null,
 }) {
   if (settings.inpaint) requireInpaintMode(manifest, { allowFim: false });
   if (isVocalLmModel(manifest)) {
     return transcribeVocalLm({
       manifest, device, settings, fullMono, stemMonos, melTables, audioDuration,
-      beatTimes, resolution, offset, syncLines, log, onDevice, onPartial, onDiffusion,
+      beatTimes, resolution, offset, syncLines, log, onDevice, onPartial, onDiffusion, loadVocalY16,
     });
   }
   if (beatDiffusionStage(manifest) && SINGLE_LANE_PARTS[instrumentOf(manifest)]) {
@@ -1769,11 +1769,14 @@ async function transcribeSingleLane({
 // with their syllables, and the aligner re-places them. The result has no
 // tokens; vocalTake holds the notes and words (chartFromTokens reads it).
 // The live board gets the beat grid, then the model's own events.
+// loadVocalY16: async () => the vocal at 16 kHz mono, when the separation made
+// vocal audio of its own (tools/autochart-stemhq); otherwise the vocal is the
+// stem mask applied to the mix (vocalWave16).
 async function transcribeVocalLm({
   manifest, device, settings,
   fullMono, stemMonos = null, melTables = null, audioDuration,
   beatTimes, resolution, offset = 0, syncLines = null,
-  log = null, onDevice = null, onPartial = null, onDiffusion = null,
+  log = null, onDevice = null, onPartial = null, onDiffusion = null, loadVocalY16 = null,
 }) {
   const stage = transcriberStageOf(manifest);
   const maxBeats = Number(stage.modelConfig?.maxBeats || 1280);
@@ -1814,7 +1817,10 @@ async function transcribeVocalLm({
   const sendPartial = makePartialEmitter({ onPartial, nBeats, resolution, syncLines: finalSyncLines, offset, instrument: VOCAL_INSTRUMENT });
   const emitPartial = (progress, done = false) => sendPartial(progress, done, () => ({ eventCount: noteCount }));
 
+  const y16 = loadVocalY16 ? await loadVocalY16() : null;
+  if (y16 && log) log(`vocals: hearing the separation's own vocal audio (${(y16.length / 16000).toFixed(1)}s)`);
   const take = await writeVocalTake({
+    y16,
     manifest, device, mono: fullMono, vocalDb: db.vocals, fullDb: db.full, nMels: 80, nFrames: nFramesFinal,
     beatTimes, nBeats, beatMel, beatMelShape,
     settings: { lyrics: settings.lyrics, language: settings.lyricsLanguage, seed: settings.seed },

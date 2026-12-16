@@ -14,6 +14,7 @@ const {
   tickToSeconds,
 } = require("../lib/chartTiming.mjs");
 const { finishProcess } = require("../lib/finishProcess.cjs");
+const stemhq = require("../lib/stemhq.cjs");
 const {
   DEFAULT_TRANSCRIBER_SETTINGS,
   MD_TIMING_DETECTOR,
@@ -374,6 +375,17 @@ async function onnxSeparate(job, jobPath, { command, generator = null }) {
   const tablesPath = path.join(stemDir, onnxLib.MEL_TABLES_FILE);
   const keepStems = Boolean(job.keepStems || job.needStems);
   if (onnxLib.usesMelStems(manifest)) {
+    const stemhqSettings = stemhq.stemhqConfig(ENGINE_ROOT);
+    if (stemhqSettings?.backend === "roundtrip") {
+      return roundtripSeparate(onnxLib, manifest, job, stemhqSettings, {
+        cacheDir, workspace, stemDir, tablesPath, outputDir, prepareResultPath, requestedDevice, keepStems,
+      });
+    }
+    if (stemhqSettings) {
+      return stemhqSeparate(onnxLib, manifest, job, stemhqSettings, {
+        cacheDir, workspace, outputDir, prepareResultPath, requestedDevice, keepStems, melsplitTablesPath: tablesPath,
+      });
+    }
     return melStemsSeparate(onnxLib, manifest, job, {
       cacheDir, workspace, stemDir, tablesPath, outputDir, prepareResultPath, requestedDevice, keepStems,
     });
@@ -658,6 +670,291 @@ async function melStemsSeparate(onnxLib, manifest, job, ctx) {
   emit({ type: "stage", stage: "demucs", status: "completed", backend: "onnxruntime-node", device: executionProvider, requestedDevice, ...(ran ? {} : { cache: "hit", cacheHit: true }) });
   const songMapShown = ran ? true : await emitStoredSongMap(onnxLib, stemDir);
   return { ...prepareOutput, melTables, demucsModel: recipe.model, songMapShown };
+}
+
+// Experimental (engine/lib/stemhq.cjs, AUTOCHART_SEPARATION=stemhq): a model
+// whose stems come from Melsplit gets them from BS-RoFormer SW instead. The
+// SW stems are kept as FLAC under <cacheDir>/stemhq/<song>/ (outside the
+// separation workspaces, so the app never takes them for its own), and each
+// adapter's tables beside them in tables_<adapter>/. Timing is untouched: the
+// beat finder reads the mix.
+async function stemhqSeparate(onnxLib, manifest, job, config, ctx) {
+  const { cacheDir, workspace, outputDir, prepareResultPath, requestedDevice, keepStems } = ctx;
+  const log = (message) => emit({ type: "log", stage: "demucs", stream: "stdout", message });
+  const running = (fields = {}) => emit({
+    type: "stage", stage: "demucs", status: "running", backend: "onnxruntime-node", separation: "stemhq", requestedDevice, ...fields,
+  });
+  const audioPath = path.resolve(job.audioPath);
+  await assertFileExists(audioPath, "Audio for stem separation");
+  const songDir = await demucsWorkspaceSafety.ensureContainedDirectory(
+    cacheDir, path.join(cacheDir, "stemhq", demucsCacheSlug(job))
+  );
+  const tablesDir = await demucsWorkspaceSafety.ensureContainedDirectory(
+    cacheDir, path.join(songDir, `tables_${config.adapter}`)
+  );
+  const tablesPath = path.join(tablesDir, onnxLib.MEL_TABLES_FILE);
+  log(`stemhq: EXPERIMENTAL separation with BS-RoFormer SW (adapter=${config.adapter}, vocals=${config.vocals}, tool=${config.toolDir})`);
+
+  const audioSha256 = await sha256File(audioPath);
+  let separation = job.forceDemucs ? null : stemhq.readSeparation(songDir);
+  if (separation && separation.source?.sha256 !== audioSha256) {
+    log("stemhq: the stored separation is of other audio; separating again");
+    separation = null;
+  }
+  const separated = !separation;
+  let seconds = separation?.seconds || null;
+  if (!separation) {
+    running({ progress: 0 });
+    const t0 = Date.now();
+    separation = await stemhq.runSeparation(config, {
+      input: audioPath,
+      outputDir: songDir,
+      ffmpeg: process.env.AUTOCHART_FFMPEG_PATH || null,
+      onLog: (line) => log(`stemhq: ${line}`),
+      onEvent: (event) => {
+        if (event.type === "stage") {
+          log(`stemhq: ${event.stage}${event.device ? ` on ${event.device}` : ""}${event.seconds ? ` (${event.seconds}s of audio)` : ""}`);
+          if (event.seconds) seconds = event.seconds;
+          if (event.stage === "separate") running({ progress: 0.05, audioSeconds: seconds || undefined });
+          if (event.stage === "write") running({ progress: 0.9, audioSeconds: seconds || undefined });
+        } else if (event.type === "progress") {
+          running({ progress: 0.05 + 0.85 * Number(event.fraction || 0), audioSeconds: seconds || undefined });
+        }
+      },
+    });
+    log(`stemhq: separated in ${((Date.now() - t0) / 1000).toFixed(1)}s (separation ${separation.timings?.separate}s, peak VRAM ${separation.peakVramMb ?? "?"} MB, stem gain ${separation.gain})`);
+  } else {
+    log(`stemhq: reusing the stored separation (${separation.model?.name}, ${separation.createdAt})`);
+  }
+
+  const spec = onnxLib.melTableSpec(manifest);
+  const key = stemhq.tablesKey(separation, config.adapter, spec.recipe);
+  let melTables = null;
+  if (!separated && stemhq.sameKey(stemhq.readTablesInfo(tablesDir), key)) {
+    melTables = await readMelTables(onnxLib, manifest, tablesPath);
+  }
+  const tablesMade = !melTables;
+  if (tablesMade) {
+    running({ progress: 0.92 });
+    const t0 = Date.now();
+    const mix = await onnxLib.decodeStereoF32(audioPath, { sampleRate: onnxLib.TRANSCRIBER_RATE });
+    const fullMono = onnxLib.averageMono(mix.left, mix.right);
+    const stemMonos = {};
+    for (const name of stemhq.STEMS) {
+      const decoded = await onnxLib.decodeStereoF32(separation.files[name], { sampleRate: onnxLib.TRANSCRIBER_RATE });
+      const mono = onnxLib.averageMono(decoded.left, decoded.right);
+      const undo = 1 / separation.gain;
+      if (undo !== 1) for (let i = 0; i < mono.length; i += 1) mono[i] *= undo;
+      if (Math.abs(mono.length - fullMono.length) > 64) {
+        throw new Error(`stemhq: ${name} is ${mono.length} samples at 22.05 kHz, the mix ${fullMono.length}: not the audio this job separates`);
+      }
+      stemMonos[name] = mono;
+    }
+    melTables = await onnxLib.makeMelTables({
+      manifest, fullMono, stemMonos, clampToMix: config.adapter === "clamp", log,
+    });
+    const bytes = await onnxLib.encodeMelTables(melTables);
+    await demucsWorkspaceSafety.assertSafeLeaf(tablesDir, tablesPath);
+    await writeVerifiedAtomic(tablesPath, Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), {
+      rootDirectory: cacheDir,
+      label: "Stem mel tables",
+    });
+    await writeVerifiedAtomic(path.join(tablesDir, onnxLib.MAP_FILE), JSON.stringify(
+      await stemhqSongMap(onnxLib, manifest, mix, fullMono, melTables)
+    ), { rootDirectory: cacheDir, label: "Song map" });
+    await writeVerifiedAtomic(path.join(tablesDir, stemhq.TABLES_INFO_FILE), `${JSON.stringify(key, null, 2)}\n`, {
+      rootDirectory: cacheDir,
+      label: "Stem tables provenance",
+    });
+    log(`stemhq: mel tables (${config.adapter}) made in ${((Date.now() - t0) / 1000).toFixed(1)}s, ${(bytes.byteLength / 1e6).toFixed(1)} MB`);
+  }
+  await logTablesVsMelsplit(onnxLib, manifest, melTables, ctx.melsplitTablesPath, log);
+
+  const stems = {};
+  if (keepStems) {
+    for (const name of stemhq.STEMS) {
+      const read = await inspectVerifiedFile(separation.files[name], { label: `${name} stem` });
+      stems[name] = { path: read.path, identity: read.identity, format: "flac", mime: "audio/flac" };
+    }
+  }
+  const prepareOutput = {
+    detail: separated ? "stemhq" : "stemhq-cached",
+    demucsRan: separated,
+    featuresWritten: false,
+    stems,
+    melTablesPath: tablesPath,
+    executionProvider: separated ? "cuda" : null,
+    cacheHit: !separated && !tablesMade,
+    requestedDevice,
+    cache: { workspace, stemDir: songDir, featurePath: null, featureMetaPath: null },
+  };
+  await writeVerifiedAtomic(prepareResultPath, `${JSON.stringify(prepareOutput, null, 2)}\n`, {
+    rootDirectory: outputDir,
+    label: "Stem separation metadata",
+  });
+  emit({
+    type: "stage", stage: "demucs", status: "completed", backend: "onnxruntime-node", separation: "stemhq", requestedDevice,
+    ...(prepareOutput.cacheHit ? { cache: "hit", cacheHit: true } : {}),
+  });
+  const songMapShown = await emitStoredSongMap(onnxLib, tablesDir);
+  return {
+    ...prepareOutput,
+    melTables,
+    demucsModel: `bs-roformer-sw+${config.adapter}`,
+    songMapShown,
+    stemhq: {
+      adapter: config.adapter,
+      vocals: config.vocals,
+      vocalsPath: separation.files.vocals,
+      gain: separation.gain,
+    },
+  };
+}
+
+// Experimental (AUTOCHART_SEPARATION=roundtrip): checks the stem-audio path
+// stemhq uses. Melsplit's own stems are rendered to audio (renderStem, the
+// stems the Separation tab plays) and made into tables again by makeMelTables,
+// the conversion Fretformer 2's Demucs stems and the SW stems go through. If
+// charts from these tables differ from Melsplit's own beyond seed-to-seed
+// noise, the conversion changes what the note model hears; if not, a
+// difference with SW comes from the SW stems themselves.
+async function roundtripSeparate(onnxLib, manifest, job, config, ctx) {
+  const { cacheDir, workspace, outputDir, prepareResultPath, requestedDevice, keepStems, tablesPath: melsplitTablesPath } = ctx;
+  const log = (message) => emit({ type: "log", stage: "demucs", stream: "stdout", message });
+  log(`roundtrip: EXPERIMENTAL Melsplit stems rendered to audio and made into tables again (makeMelTables, adapter=${config.adapter})`);
+  const base = await melStemsSeparate(onnxLib, manifest, { ...job, keepStems: true }, { ...ctx, keepStems: true });
+  const dir = await demucsWorkspaceSafety.ensureContainedDirectory(
+    cacheDir, path.join(cacheDir, "stemhq", demucsCacheSlug(job), `roundtrip_${config.adapter}`)
+  );
+  const tablesPath = path.join(dir, onnxLib.MEL_TABLES_FILE);
+  const spec = onnxLib.melTableSpec(manifest);
+  const key = {
+    backend: "roundtrip", adapter: config.adapter, adapterVersion: stemhq.ADAPTER_VERSION, recipe: spec.recipe,
+    melsplitTablesBytes: fsSync.statSync(melsplitTablesPath).size,
+  };
+  let melTables = !job.forceDemucs && stemhq.sameKey(stemhq.readTablesInfo(dir), key)
+    ? await readMelTables(onnxLib, manifest, tablesPath)
+    : null;
+  if (!melTables) {
+    const t0 = Date.now();
+    const fullMono = await decodeFullMono(onnxLib, path.resolve(job.audioPath));
+    const stemMonos = {};
+    for (const name of stemhq.STEMS) {
+      const stem = base.stems[name];
+      if (!stem) throw new Error(`roundtrip: Melsplit rendered no ${name} stem`);
+      stemMonos[name] = await decodeStemMono(onnxLib, name, stem);
+    }
+    melTables = await onnxLib.makeMelTables({ manifest, fullMono, stemMonos, clampToMix: config.adapter === "clamp", log });
+    const bytes = await onnxLib.encodeMelTables(melTables);
+    await demucsWorkspaceSafety.assertSafeLeaf(dir, tablesPath);
+    await writeVerifiedAtomic(tablesPath, Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), {
+      rootDirectory: cacheDir,
+      label: "Stem mel tables",
+    });
+    await writeVerifiedAtomic(path.join(dir, stemhq.TABLES_INFO_FILE), `${JSON.stringify(key, null, 2)}\n`, {
+      rootDirectory: cacheDir,
+      label: "Stem tables provenance",
+    });
+    log(`roundtrip: tables made in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
+  } else {
+    log("roundtrip: reusing the stored tables");
+  }
+  await logTablesVsMelsplit(onnxLib, manifest, melTables, melsplitTablesPath, log);
+  const prepareOutput = {
+    detail: "roundtrip",
+    demucsRan: Boolean(base.demucsRan),
+    featuresWritten: false,
+    stems: keepStems ? base.stems : {},
+    melTablesPath: tablesPath,
+    executionProvider: base.executionProvider ?? null,
+    cacheHit: Boolean(base.cacheHit),
+    requestedDevice,
+    cache: { workspace, stemDir: dir, featurePath: null, featureMetaPath: null },
+  };
+  await writeVerifiedAtomic(prepareResultPath, `${JSON.stringify(prepareOutput, null, 2)}\n`, {
+    rootDirectory: outputDir,
+    label: "Stem separation metadata",
+  });
+  return { ...prepareOutput, melTables, demucsModel: `roundtrip+${config.adapter}`, songMapShown: base.songMapShown };
+}
+
+// Logs how a run's tables differ from Melsplit's for the same audio, per stem:
+// the mean difference in dB (this minus Melsplit: positive = louder) and the
+// mean absolute difference, over the cells within 60 dB of the loudest stem.
+// The A/B script (scripts/stemhq-ab.cjs) reads this line.
+async function logTablesVsMelsplit(onnxLib, manifest, melTables, melsplitTablesPath, log) {
+  const melsplit = melsplitTablesPath ? await readMelTables(onnxLib, manifest, melsplitTablesPath) : null;
+  if (!melsplit) {
+    log("tables vs melsplit: no Melsplit tables for this audio yet (run melsplit first to compare)");
+    return;
+  }
+  const floor = Math.max(melTables.peak, melsplit.peak) - 60;
+  const parts = [];
+  for (const name of stemhq.STEMS) {
+    const a = melTables.mels[name], b = melsplit.mels[name];
+    if (!a || !b || a.nMels !== b.nMels) continue;
+    const frames = Math.min(a.nFrames, b.nFrames);
+    let sum = 0, abs = 0, n = 0;
+    for (let m = 0; m < a.nMels; m += 1) {
+      for (let t = 0; t < frames; t += 1) {
+        const x = a.mel[m * a.nFrames + t], y = b.mel[m * b.nFrames + t];
+        if (x < floor && y < floor) continue;
+        const d = Math.max(x, floor) - Math.max(y, floor);
+        sum += d;
+        abs += Math.abs(d);
+        n += 1;
+      }
+    }
+    parts.push(n ? `${name}=${sum / n >= 0 ? "+" : ""}${(sum / n).toFixed(2)}/${(abs / n).toFixed(2)}` : `${name}=silent`);
+  }
+  log(`tables vs melsplit (dB, this - melsplit, mean/mean abs): ${parts.join(" ")}`);
+}
+
+// The board's song map for a stemhq separation: the mix's levels, and each
+// stem's share of them from the tables (as melStemsSeparate's windows report).
+async function stemhqSongMap(onnxLib, manifest, mix, fullMono, melTables) {
+  const rate = onnxLib.TRANSCRIBER_RATE;
+  const melSession = await onnxLib.loadMelSession(manifest, "cpu");
+  const fullMel = await onnxLib.runMelGraph(melSession, fullMono);
+  const nMels = fullMel.nMels;
+  const nFrames = fullMel.nFrames;
+  const stems = {};
+  for (const name of stemhq.STEMS) {
+    const table = melTables.mels[name];
+    const frames = Math.min(table.nFrames, nFrames);
+    const mel = new Float32Array(nMels * nFrames).fill(-200);
+    for (let m = 0; m < nMels; m += 1) mel.set(table.mel.subarray(m * table.nFrames, m * table.nFrames + frames), m * nFrames);
+    stems[name] = mel;
+  }
+  const mixPower = onnxLib.framePower([mix.left, mix.right], rate, 0, mix.left.length).power;
+  const { levels } = onnxLib.melStemLevels({
+    stems, fullDb: fullMel.mel, nMels, nFrames, melRate: rate / 512, mixPower, from: 0, settled: nFrames,
+  });
+  return {
+    rate: onnxLib.MAP_RATE,
+    seconds: mix.left.length / rate,
+    mix: onnxLib.mixLevels([mix.left, mix.right], rate),
+    stems: levels,
+  };
+}
+
+// The vocal of a stemhq separation at 16 kHz mono, at the separation's own level.
+async function stemhqVocalY16(onnxLib, info) {
+  const decoded = await onnxLib.decodeStereoF32(info.vocalsPath, { sampleRate: 16000 });
+  const mono = onnxLib.averageMono(decoded.left, decoded.right);
+  const undo = 1 / info.gain;
+  if (undo !== 1) for (let i = 0; i < mono.length; i += 1) mono[i] *= undo;
+  return mono;
+}
+
+function sha256File(filePath) {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash("sha256");
+    fsSync.createReadStream(filePath)
+      .on("data", (chunk) => hash.update(chunk))
+      .on("error", reject)
+      .on("end", () => resolve(hash.digest("hex")));
+  });
 }
 
 // A separation's stored map, for a run that reuses it. False when it has none
@@ -1348,6 +1645,7 @@ async function generateOnnx(job, jobPath, { lifecycle = createGenerationLifecycl
       fullMono,
       stemMonos: {},
       melTables: demucsStage.melTables || null,
+      loadVocalY16: demucsStage.stemhq?.vocals === "audio" ? () => stemhqVocalY16(onnxLib, demucsStage.stemhq) : null,
       audioDuration,
       beatTimes,
       resolution,
@@ -1770,13 +2068,15 @@ async function alignLyricsOnnx(job, jobPath, { lifecycle = createGenerationLifec
         for (let m = 0; m < nMels; m += 1) out.set(mel.subarray(m * from, m * from + nFrames), m * nFrames);
         return out;
       };
-      const y16 = onnxLib.vocalWave16({
-        mono: fullMono,
-        vocalDb: restride(vocalTable.mel, vocalTable.nFrames),
-        fullDb: restride(fullMel.mel, fullMel.nFrames),
-        nMels,
-        nFrames,
-      });
+      const y16 = demucsStage.stemhq?.vocals === "audio"
+        ? await stemhqVocalY16(onnxLib, demucsStage.stemhq)
+        : onnxLib.vocalWave16({
+          mono: fullMono,
+          vocalDb: restride(vocalTable.mel, vocalTable.nFrames),
+          fullDb: restride(fullMel.mel, fullMel.nFrames),
+          nMels,
+          nFrames,
+        });
       const separated = Math.round((Date.now() - t0) / 100) / 10;
       emit({ type: "log", stage: "transcription", stream: "stdout", message: `align: vocal ${(y16.length / 16000).toFixed(1)}s in ${separated}s` });
       const session = await onnxLib.loadAligner(manifest, runtime.device);

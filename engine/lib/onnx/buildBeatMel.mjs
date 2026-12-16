@@ -159,6 +159,9 @@ const DEFAULT_REF_ONLY_MIXES = Object.freeze({ non_drums: ["bass", "vocals", "ot
 
 // The stem channels' mel tables (see melTables.mjs), rounded as they are
 // stored. Every channel, the mix included, is padded to the longest one.
+// clampToMix: each stem's mel is held at or under the mix's, band by band and
+// frame by frame, as a mask-made separation's always is (melStems.mjs); for
+// separations made outside the app (tools/autochart-stemhq).
 async function stemMelTables({
   melSession,
   fullMono22050,
@@ -167,6 +170,7 @@ async function stemMelTables({
   refOnlyMixes = DEFAULT_REF_ONLY_MIXES,
   recipe = melRecipe(null),
   log = null,
+  clampToMix = false,
 }) {
   const stemNames = channelOrder.filter((name) => name !== "full");
   const channels = {};
@@ -200,6 +204,19 @@ async function stemMelTables({
     if (log) log(`  mel: graph on channel ${name} (${mono.length} samples = ${(mono.length / 22050).toFixed(1)}s)`);
     mels[name] = await runMelGraph(melSession, mono);
     if (mels[name].nMels !== 80) throw new Error(`transcriber mel: expected 80 mels, got ${mels[name].nMels}`);
+  }
+  if (clampToMix) {
+    const full = await runMelGraph(melSession, padded(fullMono22050));
+    let clamped = 0, total = 0;
+    for (const name of stemNames) {
+      const { mel, nFrames } = mels[name];
+      if (nFrames !== full.nFrames) throw new Error(`buildBeatMel: ${name} has ${nFrames} frames, the mix ${full.nFrames}`);
+      for (let i = 0; i < mel.length; i += 1) {
+        if (mel[i] > full.mel[i]) { mel[i] = full.mel[i]; clamped += 1; }
+      }
+      total += mel.length;
+    }
+    if (log) log(`  mel: stems held under the mix (${((100 * clamped) / Math.max(1, total)).toFixed(2)}% of cells were louder)`);
   }
   return roundMelTables(mels, {
     recipe,
