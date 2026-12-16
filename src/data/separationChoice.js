@@ -47,6 +47,10 @@ export function pickedSeparation(part) {
   }
 }
 
+// Everyone showing a part's pick hears when it changes: the project's
+// consoles and the Library queue's part settings pick the same thing.
+const pickListeners = new Set();
+
 export function rememberSeparation(part, value) {
   if (!SEPARATIONS.includes(value)) return;
   try {
@@ -54,6 +58,13 @@ export function rememberSeparation(part, value) {
   } catch {
     /* the pick just isn't remembered */
   }
+  for (const listener of pickListeners) listener(part, value);
+}
+
+// listener(part, value) on each pick; returns the unsubscribe.
+export function subscribeSeparation(listener) {
+  pickListeners.add(listener);
+  return () => pickListeners.delete(listener);
 }
 
 // What the part's console shows: the pick, else the part's default.

@@ -131,6 +131,7 @@ import {
   runSeparation,
   shownSeparation,
   stemhqReady,
+  subscribeSeparation,
   takesSeparationChoice,
 } from "../../data/separationChoice.js";
 import { loadStemhqStatus, stemhqStatusNow } from "../../services/stemhqStatus.js";
@@ -780,6 +781,10 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
   const [separationPicks, setSeparationPicks] = useState(() =>
     Object.fromEntries(["guitar", "drums", "bass", "vocals"].map((part) => [part, pickedSeparation(part)]))
   );
+  // A pick made elsewhere (the Library queue's part settings) shows here too.
+  useEffect(() => subscribeSeparation((part, value) => {
+    setSeparationPicks((current) => (current[part] === value ? current : { ...current, [part]: value }));
+  }), []);
   // Each part's difficulty picks when Generate makes several at once
   // (difficultiesFor below): { anchor, ids }, the ids picked while the
   // console's difficulty was `anchor`. Once the console's difficulty changes

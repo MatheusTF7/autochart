@@ -9757,3 +9757,10 @@ html.is-dragging-take * { cursor: grabbing !important; }
 .q-reviewed { display: inline-flex; color: var(--green-fg); flex: none; }
 .q-reviewed svg { width: 13px; height: 13px; }
 .q-row-head .q-row-title { min-width: 0; }
+
+/* The queue's part settings: the separation pick, as the project's console has it. */
+.q-part-foot.is-gear-only { justify-content: flex-end; }
+.queue-separation { display: flex; flex-direction: column; gap: 6px; }
+.queue-separation .field-line { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.queue-separation .field-line small { color: var(--text-dim); font-size: var(--fs-xs); }
+.queue-separation .seed-mode { margin: 0; }

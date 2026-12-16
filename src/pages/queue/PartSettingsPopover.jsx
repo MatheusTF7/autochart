@@ -1,5 +1,16 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { generationPresetsFor } from "../../data/generationSettings.js";
+import {
+  SEPARATIONS,
+  SEPARATION_LABELS,
+  STEMHQ,
+  rememberSeparation,
+  shownSeparation,
+  stemhqReady,
+  subscribeSeparation,
+  takesSeparationChoice,
+} from "../../data/separationChoice.js";
+import { useStemhqStatus } from "../../hooks/useStemhqStatus.js";
 import { PART_BY_ID } from "../../data/modelFamilies.js";
 import { I } from "../../icons.jsx";
 import { t } from "../../i18n/index.js";
@@ -11,6 +22,27 @@ import {
 } from "../../services/generationQueue.js";
 import StyleFader, { KNOB_COLORS } from "../generate/StyleFader.jsx";
 
+// Whether the queue's part can pick its separation: its model reads mel stems
+// and the BS-RoFormer SW tool is ready here (vocals from timed lyrics have no
+// model, so none).
+export function queuePartSeparationOffered(part, queue, status) {
+  if (part === "vocals" && queue.settings.parts.vocals?.mode === "timed") return false;
+  return stemhqReady(status) && takesSeparationChoice(queuePartGenerator(part, queue));
+}
+
+// The part's separation pick, as the project's consoles keep it (one pick a
+// part, src/data/separationChoice.js), following a pick made in either.
+export function useSeparationPick(part) {
+  const [pick, setPick] = useState(() => shownSeparation(part));
+  useEffect(() => {
+    setPick(shownSeparation(part));
+    return subscribeSeparation((changed, value) => {
+      if (changed === part) setPick(value);
+    });
+  }, [part]);
+  return pick;
+}
+
 export default function PartSettingsPopover({ part, queue, anchor = null, onClose }) {
   const ref = useRef(null);
   const cfg = queue.settings.parts[part];
@@ -18,6 +50,9 @@ export default function PartSettingsPopover({ part, queue, anchor = null, onClos
   const running = queue.running;
   const hasSampling = generator?.capabilities?.sampling !== false;
   const hasKnobs = Boolean(generator?.capabilities?.descriptorKnobs);
+  const stemhqStatus = useStemhqStatus();
+  const separationOffered = queuePartSeparationOffered(part, queue, stemhqStatus);
+  const separation = useSeparationPick(part);
   const style = queuePartStyle(part, queue);
   const allAuto = style.every(({ value }) => value === "auto");
 
@@ -56,7 +91,31 @@ export default function PartSettingsPopover({ part, queue, anchor = null, onClos
       </div>
 
       <div className="q-part-pop-body">
-        {hasSampling && (
+        {separationOffered && (
+          <div className="queue-separation">
+            <div className="field-line">
+              <span className="queue-style-label" id={`q-separation-${part}`}>{t("Separation")}</span>
+              <small>{separation === STEMHQ ? t("Cleaner stems, separated once per song") : t("The model's own stems")}</small>
+            </div>
+            <div className="seed-mode" role="radiogroup" aria-labelledby={`q-separation-${part}`}>
+              {SEPARATIONS.map((id) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="radio"
+                  aria-checked={separation === id}
+                  className={separation === id ? "active" : ""}
+                  onClick={() => rememberSeparation(part, id)}
+                  disabled={running}
+                >
+                  {SEPARATION_LABELS[id]}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {hasSampling && generator && (
           <div className="preset-grid" role="group" aria-label={t("Sampling")}>
             {generationPresetsFor(part).map((preset) => (
               <button

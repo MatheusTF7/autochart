@@ -48,6 +48,7 @@ async function main() {
   const awake = [];
   // Lookups for the song a project sends to sing without lyrics.
   let deltaLyricsRequests = 0;
+  let stemhqReadyNow = false;
   let win;
   let exportTaken = new Set();
   const audio = await fs.readFile(path.join(ROOT, "fixtures/demo/autochart-demo-30s.wav"));
@@ -132,25 +133,27 @@ async function main() {
           id: "autochart.fretformer.v3-drums-onnx",
           label: "Fretformer 3 Drums",
           setup: { ready: true },
-          separation: { cacheSubdir: "stems_mel_stems", stemSet: "mel_stems" },
+          separation: { model: "mel-stems", cacheSubdir: "stems_mel_stems", stemSet: "mel_stems" },
           capabilities: { instrument: "drums", difficulties: ["easy", "medium", "hard", "expert"], usesStemCache: true },
         },
         {
           id: "autochart.fretformer.v3-bass-onnx",
           label: "Fretformer 3 Bass",
           setup: { ready: false, status: "missing" },
-          separation: { cacheSubdir: "stems_mel_stems", stemSet: "mel_stems" },
+          separation: { model: "mel-stems", cacheSubdir: "stems_mel_stems", stemSet: "mel_stems" },
           capabilities: { instrument: "bass", difficulties: ["easy", "medium", "hard", "expert"], usesStemCache: true },
         },
         {
           id: "autochart.fretformer.v3-vocals-large-onnx",
           label: "Vocals Large",
           setup: { ready: true },
-          separation: { cacheSubdir: "stems_mel_stems", stemSet: "mel_stems" },
+          separation: { model: "mel-stems", cacheSubdir: "stems_mel_stems", stemSet: "mel_stems" },
           capabilities: { instrument: "vocals", difficulties: ["expert"], usesStemCache: true, lyrics: true, sampling: false },
         },
       ],
     }));
+    // The BS-RoFormer SW tool: not set up until step 15 says it is.
+    ipcMain.handle("engine:stemhqStatus", () => ({ ready: stemhqReadyNow }));
     ipcMain.handle("engine:keepAwake", (_event, on) => {
       awake.push(on);
     });
@@ -172,7 +175,7 @@ async function main() {
       absWorkingDir: ROOT,
       // The queue service is the app's own instance, reached the way a project
       // page reaches it (queueProjectRecipe), until the project sends songs itself.
-      stdin: { contents: 'import React from "react"; import {createRoot} from "react-dom/client"; import App from "./src/App.jsx"; import * as queueService from "./src/services/generationQueue.js"; import { getSongRecord } from "./src/services/songLibrary.js"; window.__queueTest = { ...queueService, getSongRecord }; createRoot(document.getElementById("root")).render(<React.StrictMode><App /></React.StrictMode>);', resolveDir: ROOT, loader: "jsx" },
+      stdin: { contents: 'import React from "react"; import {createRoot} from "react-dom/client"; import App from "./src/App.jsx"; import * as queueService from "./src/services/generationQueue.js"; import { getSongRecord } from "./src/services/songLibrary.js"; import { loadStemhqStatus } from "./src/services/stemhqStatus.js"; window.__queueTest = { ...queueService, getSongRecord, loadStemhqStatus }; createRoot(document.getElementById("root")).render(<React.StrictMode><App /></React.StrictMode>);', resolveDir: ROOT, loader: "jsx" },
       bundle: true, outfile: path.join(temp, "app.js"), format: "iife", platform: "browser", jsx: "automatic",
       alias: { "@autochart/chart-writer": path.join(ROOT, "shared/chartWriter.js") },
       define: { "process.env.NODE_ENV": '"development"', "import.meta.env.DEV": "true" }, logLevel: "silent",
@@ -753,6 +756,42 @@ async function main() {
     await evaluate(`${reviewedToggle}.click()`);
     await waitFor(async () => !(await song("delta")).meta?.reviewedAt, "the mark cleared");
     console.log("reviewed: marked by hand, queue runs keep the final chart, Library and queue marks, the count, cleared by hand passed");
+
+    // 15. With the SW tool ready, the queue's part settings pick the
+    // separation of a model that reads mel stems: vocals get a gear for it,
+    // each gear names its part's pick, and a pick made there is the
+    // project's console's too (and back), one pick a part.
+    stemhqReadyNow = true;
+    await evaluate(`window.__queueTest.loadStemhqStatus({ refresh: true }).then(() => true)`);
+    await evaluate('document.querySelector(".rail-item[title=Library]").click()');
+    const gearOf = (part) => `document.querySelector('.q-part[data-part="${part}"] .q-part-gear')`;
+    await waitFor(() => evaluate(`Boolean(${gearOf("vocals")}) && !${gearOf("vocals")}.disabled`), "the vocals gear for the separation");
+    assert.match(await evaluate(`${gearOf("vocals")}.title`), /BS-RoFormer SW$/, "vocals' pick (SW by default)");
+    assert.match(await evaluate(`${gearOf("drums")}.title`), /Melsplit$/, "drums' pick (Melsplit by default)");
+    assert.doesNotMatch(await evaluate(`${gearOf("guitar")}.title`), /Melsplit|BS-RoFormer/, "a model with no choice named a separation");
+    await evaluate(`${gearOf("drums")}.click()`);
+    await waitFor(() => evaluate(`Boolean(document.querySelector(".q-part-pop .queue-separation"))`), "the separation in drums' settings");
+    const popChecked = () => evaluate(`document.querySelector(".q-part-pop .queue-separation [role=radio][aria-checked=true]")?.textContent.trim()`);
+    assert.equal(await popChecked(), "Melsplit", "drums' settings show their pick");
+    await evaluate(`[...document.querySelectorAll(".q-part-pop .queue-separation [role=radio]")].find(b => b.textContent.trim() === "BS-RoFormer SW").click()`);
+    await waitFor(async () => (await popChecked()) === "BS-RoFormer SW", "drums on SW in the queue");
+    assert.equal(await evaluate(`localStorage.getItem("autochart.separation.drums")`), "stemhq", "the pick kept");
+    assert.match(await evaluate(`${gearOf("drums")}.title`), /BS-RoFormer SW$/, "the drums gear follows the pick");
+    await evaluate(`document.querySelector(".q-part-pop .q-pop-close").click()`);
+    // The project's drums console has it too, and a pick there comes back.
+    await evaluate(`document.querySelector('.q-row[data-song-id="delta"] .q-row-title').click()`);
+    await waitFor(() => evaluate(`Boolean(${pill("Drums")})`), "Delta's project");
+    await openPart("Drums");
+    const consoleChecked = () => evaluate(`document.querySelector(".separation-field [role=radio][aria-checked=true]")?.textContent.trim()`);
+    await waitFor(async () => (await consoleChecked()) === "BS-RoFormer SW", "the drums console has the queue's pick");
+    await evaluate(`[...document.querySelectorAll(".separation-field [role=radio]")].find(b => b.textContent.trim() === "Melsplit").click()`);
+    await waitFor(async () => (await consoleChecked()) === "Melsplit", "drums back on Melsplit in the console");
+    await evaluate('document.querySelector(".rail-item[title=Library]").click()');
+    await waitFor(async () => /Melsplit$/.test(await evaluate(`${gearOf("drums")}?.title || ""`)), "the queue follows the console's pick");
+    stemhqReadyNow = false;
+    await evaluate(`window.__queueTest.loadStemhqStatus({ refresh: true }).then(() => true)`);
+    await waitFor(() => evaluate(`!document.querySelector('.q-part[data-part="vocals"] .q-part-gear')`), "no vocals gear once the tool isn't ready");
+    console.log("queue separation: picked in the part settings where the model takes it, named on the gear, one pick with the project's console passed");
 
     assert.deepEqual(errors, [], "renderer errors");
     console.log("generation queue: multi-part panel, lyrics, song-by-song, pause, auto-save, recovery and restore passed");

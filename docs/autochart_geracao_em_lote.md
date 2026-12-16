@@ -192,6 +192,12 @@ Antes de implementar, conferir o que a geração individual de vocals faz hoje s
 - **Quando aparece:** quando o modelo aceita (`takesSeparationChoice`) e a ferramenta está pronta.
 - **O que grava:** a mesma escolha do console (`rememberSeparation`).
 
+> **Implementado (E6).** Como ficou:
+> - **No popover da parte** (`PartSettingsPopover.jsx`): uma seção "Separação" com Melsplit / BS-RoFormer SW, acima do sampling, com a mesma frase do console. Aparece quando o modelo lê mel stems e a ferramenta está pronta (`queuePartSeparationOffered`). Fica desligada enquanto a fila roda, como o resto do popover.
+> - **Vocals:** antes não tinha engrenagem, porque o modelo não tem sampling nem estilo. Agora ganha uma quando a separação pode ser escolhida (menos no modo letra com tempos, que não usa modelo).
+> - **Visível sem abrir:** a dica da engrenagem diz a escolha ("Drums settings · BS-RoFormer SW").
+> - **Uma escolha por parte:** a fila e os consoles do projeto usam a mesma, e `rememberSeparation` agora avisa quem mostra (`subscribeSeparation`). Escolher no popover muda o console do projeto aberto, e o inverso também. Uma música mandada pelo projeto continua com a separação da receita dela.
+
 ## 6. Etapas
 
 | Etapa | Conteúdo | Tamanho | Depende de |
@@ -201,7 +207,7 @@ Antes de implementar, conferir o que a geração individual de vocals faz hoje s
 | E3 | Configuração por parte no projeto (§5.2) — **feito** | L | — |
 | E4 | Gerar todas as partes + aviso de letra (§5.4, §5.5) — **feito** | M | E1, E3 |
 | E5 | Revisado (§5.7) — **feito** | S–M | — |
-| E6 | Separação no popover da fila (§5.8) | S | — |
+| E6 | Separação no popover da fila (§5.8) — **feito** | S | — |
 
 **Ordem sugerida:** E1 → E2 → E3 → E4 → E5 → E6. E5 e E6 não dependem das outras e podem ir antes, se ajudar no uso.
 
@@ -228,12 +234,13 @@ E2 entrega o FD logo, ainda com a configuração compartilhada, porque a escolha
 
 Lembrete do AGENTS.md: os testes Electron podem sair com código 0 mesmo quando falham. Conferir a linha final "passed".
 
-### 7.1. Estado dos testes (E1 a E5, 16/12/2026)
+### 7.1. Estado dos testes (E1 a E6, 16/12/2026)
 
 - **`test:generation-queue`:** passa, incluindo os cenários novos:
   - passo 10: receita mandada direto pelo serviço
   - passo 11: pela interface do projeto. Três dificuldades, linha de andamento, Stop da parte.
   - passo 12: console por parte. Preset e dificuldade de drums não mexem na guitar, o lead-in é da música, o job de drums leva os controles de drums, e tudo volta depois de recarregar o app.
+  - passo 15: separação na fila. Com o SW pronto, Vocals ganha engrenagem, a dica de cada engrenagem diz a escolha, a escolha no popover vale no console de Drums do projeto, e a do console volta para a fila. Sem a ferramenta, a engrenagem de Vocals some.
   - passo 14: revisada. O botão marca a música; três dificuldades mandadas pela fila entram como takes sem mudar o chart final; os selos na Library e na fila e a contagem aparecem; o botão desmarca.
   - passo 13: aviso de letra no Generate de vocals (Cancelar não roda nada, "Gerar sem letra" roda sem letra e não pergunta de novo). "Todas as partes": as linhas do resumo, a Bass sem modelo desligada, o aviso, "Buscar na internet" abrindo a busca no console de Vocals, uma parte desmarcada ficando de fora, uma receita só com `lyrics: "none"` e nenhuma busca de letra.
 - **`test:imported-final-chart`:** passa, com o caso novo da música revisada (guitar e drums sem mudar slot pela fila, a página do projeto ainda preenchendo, a fila voltando a preencher depois de desmarcar). Como outros testes em Node, ele lê o idioma do sistema e falha num Windows em português, também no código original. Rodado com `navigator.languages = ["en-US"]` (`node -r <shim>`); `test:v010:backend` tem o mesmo problema e passa do mesmo jeito.

@@ -37,7 +37,9 @@ import { subscribeModelInstalls } from "../services/modelSetup.js";
 import { generatorDifficultyIds } from "../services/projectRun.js";
 import { PartIcon } from "./generate/parts.jsx";
 import LyricsPopover from "./queue/LyricsPopover.jsx";
-import PartSettingsPopover from "./queue/PartSettingsPopover.jsx";
+import PartSettingsPopover, { queuePartSeparationOffered, useSeparationPick } from "./queue/PartSettingsPopover.jsx";
+import { useStemhqStatus } from "../hooks/useStemhqStatus.js";
+import { SEPARATION_LABELS } from "../data/separationChoice.js";
 import { t, tn } from "../i18n/index.js";
 import { modelLabel } from "../data/humanLabels.js";
 
@@ -376,8 +378,27 @@ function PartRow({ part, queue, settingsOpen, onToggleSettings, modelsLoading })
       : t(PART_BY_ID[part].noModelInstalled || "No model is installed.")
     : "";
 
-  // The gear holds sampling and style, for a model that reads either.
-  const hasSettings = Boolean(generator && (generator.capabilities?.sampling !== false || generator.capabilities?.descriptorKnobs));
+  // The gear holds the separation, sampling and style, for a model that
+  // takes any of them.
+  const separationOffered = queuePartSeparationOffered(part, queue, useStemhqStatus());
+  const separation = useSeparationPick(part);
+  const hasSettings = Boolean(generator && (separationOffered || generator.capabilities?.sampling !== false || generator.capabilities?.descriptorKnobs));
+  const gearTitle = separationOffered
+    ? `${t("{part} settings", { part: partLabel })} · ${SEPARATION_LABELS[separation]}`
+    : t("{part} settings", { part: partLabel });
+  const gear = (
+    <button
+      type="button"
+      className={"q-part-gear" + (settingsOpen ? " is-sel" : "")}
+      onClick={(event) => onToggleSettings(event.currentTarget)}
+      disabled={!hasSettings}
+      aria-expanded={settingsOpen}
+      aria-label={t("{part} settings", { part: partLabel })}
+      title={gearTitle}
+    >
+      <I.gear aria-hidden="true" />
+    </button>
+  );
 
   const toggleDifficulty = (diffId) => {
     const current = cfg.difficulties;
@@ -422,18 +443,13 @@ function PartRow({ part, queue, settingsOpen, onToggleSettings, modelsLoading })
               );
             })}
           </div>
-          <button
-            type="button"
-            className={"q-part-gear" + (settingsOpen ? " is-sel" : "")}
-            onClick={(event) => onToggleSettings(event.currentTarget)}
-            disabled={!hasSettings}
-            aria-expanded={settingsOpen}
-            aria-label={t("{part} settings", { part: partLabel })}
-            title={t("{part} settings", { part: partLabel })}
-          >
-            <I.gear aria-hidden="true" />
-          </button>
+          {gear}
         </div>
+      )}
+      {/* Vocals have one difficulty: their foot holds only the gear, for
+          the separation, when the model takes the choice. */}
+      {part === "vocals" && separationOffered && (
+        <div className="q-part-foot is-gear-only">{gear}</div>
       )}
     </div>
   );
