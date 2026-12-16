@@ -115,6 +115,15 @@ Esta é a etapa mais arriscada: `useGenerateProject.js` tem mais de 4000 linhas,
 - **Duas ou mais:** o botão vira "Gerar N dificuldades" e manda a receita só daquela parte para a fila (§5.1).
 - **Andamento:** o console mostra, a partir das execuções da música na fila (`partRunState`), algo como Expert ✓ · Hard ▶ · Medium · Easy.
 
+> **Implementado (E2).** Como ficou:
+> - **Escolha:** os botões de dificuldade ligam e desligam (`aria-pressed`), sempre com pelo menos uma escolhida. A dificuldade do console acompanha: fica a que já estava, se continuar escolhida, senão a mais difícil. Assim, uma escolha só roda direto, como antes. Se a dificuldade do console mudar por outro caminho (abrir o projeto, "Use settings"), as escolhas voltam a ser só ela. Na E3 isso passa a ser salvo por parte.
+> - **Quando aparece:** só no desktop, com a música salva (`queueAvailable`).
+> - **O que é enviado:** "Gerar N dificuldades" manda `recipePart` com o modelo, os controles, as dificuldades e a escolha de separação do console (`queueDifficulties` no hook).
+> - **Quando o projeto mostra a fila:** a linha "Fila da Biblioteca: Medium ✓ · Hard ▶ · Expert ·" e o botão "Tirar da fila" aparecem só para músicas que o projeto mandou. Uma música colocada pelo painel continua como antes.
+> - **Stop:** numa execução acompanhada de uma música mandada pelo projeto, o Stop para só aquela parte (`stopQueuedSong`). O job atual é cancelado, as dificuldades que esperam saem, o que ficou pronto fica, e a fila segue. Para as outras músicas, o Stop continua parando a fila. O job parado aparece como cancelado, não como erro. Uma parte parada não volta no `plan()`. Ela volta se for mandada de novo, ou se uma execução dela que falhou for repetida.
+> - **Paridade:** o projeto e a fila montam as configurações pela mesma função (`src/services/projectRecipe.js`). `npm run test:project-recipe` compara os dois caminhos em 520 combinações: todos os modelos do manifest, com e sem chart importado, cinco conjuntos de controles, com e sem SW.
+>   - O teste achou uma diferença real: a fila trocava o beat finder padrão pela sincronia com o chart importado. Agora uma receita mantém o beat finder do console (`timingFromControls` em `runInput.js`).
+
 ### 5.4. Todas as partes (FB)
 
 - **Botão "Gerar todas as partes":** fica na barra do projeto (`ProjectBar.jsx`) e abre um resumo antes de confirmar. Cada parte com modelo instalado aparece numa linha:
@@ -194,9 +203,12 @@ E2 entrega o FD logo, ainda com a configuração compartilhada, porque a escolha
 
 Lembrete do AGENTS.md: os testes Electron podem sair com código 0 mesmo quando falham. Conferir a linha final "passed".
 
-### 7.1. Estado dos testes (E1, 16/12/2026)
+### 7.1. Estado dos testes (E1 e E2, 16/12/2026)
 
-- **`test:generation-queue`:** passa, incluindo o cenário novo (passo 10).
+- **`test:generation-queue`:** passa, incluindo os cenários novos:
+  - passo 10: receita mandada direto pelo serviço
+  - passo 11: pela interface do projeto. Três dificuldades, linha de andamento, Stop da parte.
+- **`test:project-recipe`:** passa (paridade entre o projeto e a fila).
   - O harness agora força a interface em inglês (`--lang=en-US`); antes falhava num Windows em português.
   - Erro intermitente: `ENOENT` em `projects/<id>/notes.chart` dentro de `copyProjectContents` (save da biblioteca), visto em 2 de 6 execuções, sempre nas execuções da música nova. Leituras e escritas do projeto são serializadas, e nada no save apaga o arquivo. A suspeita é o Windows (antivírus/indexador) mexendo na pasta temporária, mas não está provado. Investigar à parte.
 - **`test:i18n`:** passa.

@@ -116,6 +116,10 @@ export function buildPartRunSettings({
   part = "guitar",
   // "stemhq" for stems from the BS-RoFormer SW tool (src/data/separationChoice.js).
   separation = "",
+  // True for a project's controls (a recipe, projectRecipe.js): their beat
+  // finder stands as the console had it, the default one included, as on the
+  // project page, where the imported chart's sync is the console's own pick.
+  timingFromControls = false,
 }) {
   const versions = Array.isArray(record?.versions) ? record.versions : [];
   const sourceChart = sourceChartPayloadFromVersions(versions, record);
@@ -130,10 +134,13 @@ export function buildPartRunSettings({
     ...DEFAULT_GENERATION_CONTROLS,
     ...controls,
     // A song with an imported chart syncs to it, unless the controls ask for
-    // another detector (the defaults they carry don't count).
-    timingDetector: controls.timingDetector && controls.timingDetector !== DEFAULT_TIMING_DETECTOR_ID
-      ? controls.timingDetector
-      : defaultTimingDetector,
+    // another detector (the defaults they carry don't count, except a
+    // project's).
+    timingDetector: timingFromControls
+      ? controls.timingDetector || DEFAULT_TIMING_DETECTOR_ID
+      : controls.timingDetector && controls.timingDetector !== DEFAULT_TIMING_DETECTOR_ID
+        ? controls.timingDetector
+        : defaultTimingDetector,
     difficulty: requestedDifficulty,
   };
   const built = buildGenerationSettings({
@@ -202,6 +209,7 @@ export function buildPartJobInput({
   replaceFinal = false,
   sourceTransform = NO_LEAD_IN,
   separation = "",
+  timingFromControls = false,
 }) {
   const partRun = Boolean(PART_BY_ID[part]?.ownTakes);
   const runSettings = buildPartRunSettings({
@@ -212,6 +220,7 @@ export function buildPartJobInput({
     sourceTransform,
     part,
     separation,
+    timingFromControls,
   });
   const { title, artist, album, year, genre } = record?.meta || {};
   return {

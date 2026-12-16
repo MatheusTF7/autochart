@@ -36,18 +36,16 @@ import {
 } from "./liteOffer.js";
 import { updateAppSettings } from "../../services/appSettings.js";
 import { count, editFlush, editOp } from "../../services/usageCounts.js";
-import { isWebApp } from "../../services/runtimeBridge.js";
+import { hasElectronEngine, isWebApp } from "../../services/runtimeBridge.js";
 import { difficultyName as difficultyKey, guitarTakeCounts } from "../../../shared/usageFields.js";
 import { withStoredParts } from "../../../shared/takeMerge.js";
 import { activeModelInstalls, installAssets, subscribeModelInstallEvents, subscribeModelInstalls } from "../../services/modelSetup.js";
 import { formatSize, generationDownloadSize } from "../../data/generationCatalog.js";
 import {
   DEFAULT_GENERATION_CONTROLS,
-  DEFAULT_GENERATOR_ID,
   DEFAULT_TIMING_DETECTOR_ID,
   SOURCE_CHART_TIMING_DETECTOR_ID,
   TRANSCRIBER_MODEL,
-  buildGenerationSettings,
   controlsForGenerationPreset,
   controlsFromSavedGeneration,
   descriptorKnobsForGenerator,
@@ -112,7 +110,8 @@ import {
 import { DEFAULT_DEMUCS_ID, newSongId } from "../../services/songSchema.js";
 import { flushPendingSaves, registerPendingSave } from "../../services/pendingSaves.js";
 import { initialPartSlots, matchedLyricsTake, withLyrics } from "../../services/runInput.js";
-import { queueJobFor, queueJobIdFor, queueRunByJob, stopQueue, subscribeQueue, subscribeQueueRecords } from "../../services/generationQueue.js";
+import { projectRunGeneration, recipePart } from "../../services/projectRecipe.js";
+import { getQueue, queueJobFor, queueJobIdFor, queueProjectRecipe, queueRunByJob, queueSongRuns, stopQueue, stopQueuedSong, subscribeQueue, subscribeQueueRecords } from "../../services/generationQueue.js";
 import {
   generatorDifficultyIds,
   generatorStemSetId,
@@ -767,6 +766,11 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
   const [separationPicks, setSeparationPicks] = useState(() =>
     Object.fromEntries(["guitar", "drums", "bass", "vocals"].map((part) => [part, pickedSeparation(part)]))
   );
+  // Each part's difficulty picks when Generate makes several at once
+  // (difficultiesFor below): { anchor, ids }, the ids picked while the
+  // console's difficulty was `anchor`. Once the console's difficulty changes
+  // some other way (a project opens, Use settings), the picks give way to it.
+  const [difficultyPicks, setDifficultyPicks] = useState({});
   // Whether the SW tool can run here; undefined until the first answer.
   const stemhqStatus = useStemhqStatus();
   // The stems the Separation tab shows for a model that takes the choice:
@@ -1821,18 +1825,15 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
   // samples with the drums preset table, resolved from the shared controls.
   const buildRunSettings = (activeId = null, runGenerator = null, part = "guitar") => {
     const selectedRunGenerator = runGenerator || effectiveGenerator(generators, generatorId, generatorPreferences);
-    // A part's model with one difficulty (vocals) makes that one, whatever
-    // the guitar's difficulty is.
-    const partDifficulties = runGenerator ? generatorDifficultyIds(runGenerator) : null;
-    // NPS is the guitar's control: a part run never sends a target, whatever
-    // the guitar's NPS setting says.
-    const runControls = runGenerator ? { ...generationControls, nps: "auto" } : generationControls;
-    const generationSettings = buildGenerationSettings({
-      generatorId: selectedRunGenerator?.id || generatorId || DEFAULT_GENERATOR_ID,
-      controls: partDifficulties?.length === 1 ? { ...runControls, difficulty: partDifficulties[0] } : runControls,
+    // The run's settings as a run sent to the queue resolves them too
+    // (src/services/projectRecipe.js): NPS only on guitar, a model with one
+    // difficulty (vocals) making that one.
+    const generationSettings = projectRunGeneration({
       generator: selectedRunGenerator,
-      defaultTimingDetector: projectDefaultTimingDetector,
+      generatorId,
+      controls: generationControls,
       part,
+      defaultTimingDetector: projectDefaultTimingDetector,
       // The tool's answer as it stands now (a run waits for it first).
       separation: runSeparation({ part, generator: selectedRunGenerator, status: stemhqStatusNow(), picked: separationPicks[part] }),
     });
@@ -2748,7 +2749,9 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
     const jobId = genRun.jobId;
     setGenRun((run) => (run && !run.finishedAt ? { ...run, stopping: true } : run));
     if (genRun.watching) {
-      stopQueue();
+      // A song this project sent stops just this part's runs there; the
+      // queue carries on. Another queued song's run stops the queue.
+      if (!songQueue.fromProject || !stopQueuedSong(songId, genRun.part || "guitar")) stopQueue();
       return;
     }
     try {
@@ -3087,6 +3090,84 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
     const place = partQueue.findIndex((item) => item.part === part);
     return place < 0 ? 0 : place + 1;
   };
+
+  // ---- Several difficulties at once, through the Library queue ----
+  // (docs/autochart_geracao_em_lote.md §5.3). A project with a saved song
+  // on desktop can send a part's difficulties to the Library queue, which
+  // charts them one job at a time with this console's settings; one
+  // difficulty still runs here, as before.
+  const queueAvailable = Boolean(songId) && hasElectronEngine() && !isWebApp();
+  const partModel = (part) => (part === "guitar" ? effectiveGenerator(generators, generatorId, generatorPreferences) : partGenerators[part]);
+  // A part's picked difficulties, in slot order: the console's difficulty
+  // alone unless several were picked since it last changed. Always one or more.
+  const difficultiesFor = (part) => {
+    const supported = generatorDifficultyIds(partModel(part));
+    const single = supported.includes(generationControls.difficulty)
+      ? generationControls.difficulty
+      : supported.includes("expert") ? "expert" : supported[supported.length - 1];
+    const own = difficultyPicks[part];
+    const ids = queueAvailable && own?.anchor === generationControls.difficulty ? own.ids : [single];
+    const kept = FINAL_SLOT_ORDER.filter((difficulty) => ids.includes(difficulty) && supported.includes(difficulty));
+    return kept.length ? kept : [single];
+  };
+  // Turns a difficulty on or off for the part's next Generate; the last one
+  // stays. The console's difficulty follows: kept while it's still picked,
+  // else the hardest one picked, so one pick runs here as it always did.
+  const toggleDifficulty = (part, difficulty) => {
+    const now = difficultiesFor(part);
+    const next = now.includes(difficulty)
+      ? now.length > 1 ? now.filter((id) => id !== difficulty) : now
+      : FINAL_SLOT_ORDER.filter((id) => id === difficulty || now.includes(id));
+    const anchor = next.includes(generationControls.difficulty) ? generationControls.difficulty : next[next.length - 1];
+    if (anchor !== generationControls.difficulty) updateGenerationControl("difficulty", anchor);
+    setDifficultyPicks((current) => ({ ...current, [part]: { anchor, ids: next } }));
+  };
+
+  // This song's runs in the Library queue when this project sent it, for
+  // each console's progress line and Stop. A song the Library's panel
+  // queued runs with the panel's settings, so its consoles stay as they were.
+  const queueSnapshot = useSyncExternalStore(subscribeQueue, getQueue);
+  const songQueue = songId ? queueSongRuns(songId, queueSnapshot) : { fromProject: false, runs: [] };
+  const queueRunsFor = (part) => (songQueue.fromProject ? songQueue.runs.filter((run) => run.part === part) : []);
+  const queuePendingFor = (part) => queueRunsFor(part).some((run) => run.status === "waiting" || run.status === "running");
+
+  // Sends a part's picked difficulties to the Library queue with this
+  // console's settings as they stand: its model, controls (lead-in, beat
+  // finder, sampling, knobs) and separation pick.
+  const queueDifficulties = async (part) => {
+    if (!queueAvailable || !modelsResolved) return false;
+    const generator = partModel(part);
+    if (!generator) {
+      setStatusMsg(t(PART_BY_ID[part].noModelInstalled || "No model is installed."));
+      return false;
+    }
+    await flushSongPartsRef.current?.();
+    const record = await getSongRecord(songId);
+    if (!record) {
+      setStatusMsg(t("This project is gone from the library."));
+      return false;
+    }
+    const sent = await queueProjectRecipe(record, {
+      parts: {
+        [part]: recipePart({
+          generator,
+          controls: generationControls,
+          difficulties: difficultiesFor(part),
+          separationPick: separationPicks[part],
+        }),
+      },
+    });
+    if (!sent.ok) {
+      setStatusMsg(sent.reason === "running"
+        ? t("This song is generating in the Library queue. Stop it there or wait for it to finish.")
+        : t("The Library queue couldn't take this song."));
+      return false;
+    }
+    setStatusMsg("");
+    return true;
+  };
+  // Stops what the Library queue still has to make of this part.
+  const stopQueuedPart = (part) => stopQueuedSong(songId, part);
 
   // While parts wait, or one of this song's runs is in flight, the song
   // holds the engine turn between its runs, so the Library's queue can't
@@ -4147,6 +4228,14 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
     partQueuePlace,
     queuePartRun,
     removeFromPartQueue,
+    // several difficulties at once, through the Library queue
+    queueAvailable,
+    difficultiesFor,
+    toggleDifficulty,
+    queueDifficulties,
+    queueRunsFor,
+    queuePendingFor,
+    stopQueuedPart,
     partLocked,
     partSlotsRef,
     handleStopGenerate,

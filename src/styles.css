@@ -4865,6 +4865,19 @@ video.bg-layer {
 }
 .diff-seg:hover { color: var(--text); }
 .diff-seg:disabled { opacity: .58; cursor: not-allowed; }
+/* A part's difficulties in the Library queue, under the picker. */
+.diff-queue-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-top: 6px;
+  font-size: var(--fs-sm);
+  color: var(--text-faint);
+}
+.diff-queue-item { color: var(--text-dim); font-weight: 600; }
+.diff-queue-item.is-running { color: var(--text); }
+.diff-queue-item.is-done { color: var(--text-faint); }
+.diff-queue-item.is-failed { color: var(--red-fg); }
 .diff-seg.active.tone-green { background: var(--green-solid); color: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.18); }
 .diff-seg.active.tone-amber { background: var(--amber-solid); color: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.18); }
 .diff-seg.active.tone-peach { background: var(--peach-solid); color: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.18); }

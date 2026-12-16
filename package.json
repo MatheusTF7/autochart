@@ -45,6 +45,7 @@
     "test:highway": "node scripts/test-highway.cjs",
     "test:highway-playback": "electron scripts/test-highway-playback-electron.cjs",
     "test:generation-queue": "electron scripts/test-generation-queue.cjs",
+    "test:project-recipe": "node scripts/test-project-recipe.mjs",
     "test:generation-navigation": "electron scripts/test-generation-navigation.cjs",
     "test:library-folder-prompt": "electron scripts/test-library-folder-prompt-electron.cjs",
     "test:library-recovery": "node scripts/test-library-recovery.cjs",

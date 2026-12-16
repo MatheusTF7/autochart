@@ -507,6 +507,51 @@ async function main() {
     assert.ok(deltaSlots.hard && deltaSlots.expert, `the project's difficulties didn't fill their slots: ${JSON.stringify(deltaSlots)}`);
     console.log("project recipe: its parts, difficulties, controls and lead-in, first in line, guitar filling empty slots, no lyrics lookup, project-only start passed");
 
+    // 11. From the project page: several difficulties picked in the guitar
+    // console go to the Library queue with that console's settings, its
+    // progress shows under the picker, and Stop ends what's left of that
+    // part without stopping the queue as a whole or reporting an error.
+    await evaluate(`document.querySelector('.q-row[data-song-id="delta"] .q-row-title').click()`);
+    await waitFor(() => hasButton("Generate chart"), "Delta's project open");
+    const diffSeg = (name) => `[...document.querySelectorAll('.difficulty-segments[role=group] .diff-seg')].find(b => b.textContent.trim() === ${JSON.stringify(name)})`;
+    await waitFor(() => evaluate(`Boolean(${diffSeg("Hard")})`), "the difficulty picker takes several");
+    const pressed = () => evaluate(`[...document.querySelectorAll('.difficulty-segments[role=group] .diff-seg[aria-pressed=true]')].map(b => b.textContent.trim())`);
+    const startPicks = await pressed();
+    assert.equal(startPicks.length, 1, `one difficulty picked to begin with: ${startPicks}`);
+    for (const name of ["Medium", "Hard", "Expert"]) {
+      if (!(await pressed()).includes(name)) await evaluate(`${diffSeg(name)}.click()`);
+    }
+    for (const name of ["Easy"]) {
+      if ((await pressed()).includes(name)) await evaluate(`${diffSeg(name)}.click()`);
+    }
+    await waitFor(async () => JSON.stringify(await pressed()) === JSON.stringify(["Medium", "Hard", "Expert"]), "Medium, Hard and Expert picked");
+    const jobsBeforeMulti = jobs.length;
+    await click("Generate 3 difficulties");
+    await expectJobs(jobsBeforeMulti + 1, "the first of the project's difficulties started");
+    const multiFirst = jobs[jobsBeforeMulti];
+    assert.equal(multiFirst.payload.audio.projectId, "delta", "another song ran instead of the project's");
+    assert.equal(multiFirst.payload.part || "guitar", "guitar", "the console's part");
+    assert.equal(multiFirst.payload.difficulty, "medium", "the difficulties run in slot order");
+    assert.equal(multiFirst.payload.replaceFinal, false, "a run from the project page replaced the final chart's slot");
+    assert.equal(multiFirst.payload.generatorId, "autochart.fretformer.v2-onnx", "the console's model");
+    const queueLine = () => evaluate(`document.querySelector(".diff-queue-line")?.innerText || ""`);
+    await waitFor(async () => /Medium ▶/.test(await queueLine()) && /Hard ·/.test(await queueLine()), "the queue's progress under the picker");
+    finish(multiFirst);
+    await expectJobs(jobsBeforeMulti + 2, "the project's second difficulty started");
+    assert.equal(jobs[jobsBeforeMulti + 1].payload.difficulty, "hard", "the second difficulty");
+    await waitFor(async () => /Medium ✓/.test(await queueLine()), "a finished difficulty marked done");
+    // The console shows the queue's run as its own: Stop ends this part there.
+    await click("Stop");
+    await waitFor(() => evaluate(`!window.__queueTest.getQueue().running`), "the queue stopped once the project's part was stopped");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal(jobs.length, jobsBeforeMulti + 2, "Expert ran after the part was stopped");
+    const deltaRuns = await evaluate(`window.__queueTest.queueSongRuns("delta").runs.filter(r => r.part === "guitar").map(r => r.difficulty + ":" + r.status)`);
+    assert.deepEqual(deltaRuns, ["medium:done"], "what the stopped part kept in the queue");
+    await waitFor(async () => !(await queueLine()), "the progress line goes once nothing is left");
+    await waitFor(() => hasButton("Generate 3 difficulties"), "Generate is back after Stop");
+    assert.equal(await evaluate(`Boolean(document.querySelector(".rail-toast[role=alert]"))`), false, "Stop showed a failure");
+    console.log("project page: several difficulties through the Library queue, progress under the picker, Stop for the part passed");
+
     assert.deepEqual(errors, [], "renderer errors");
     console.log("generation queue: multi-part panel, lyrics, song-by-song, pause, auto-save, recovery and restore passed");
   } finally {

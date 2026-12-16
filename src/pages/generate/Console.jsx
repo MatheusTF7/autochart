@@ -14,10 +14,22 @@ import { changedSettingsSummary } from "./MoreSettings.jsx";
 import WorkTabs from "./WorkTabs.jsx";
 import { LyricsField } from "./vocals/LyricSets.jsx";
 import { PART_BY_ID, isBetaGenerator } from "../../data/modelFamilies.js";
-import { t } from "../../i18n/index.js";
+import { msg, t } from "../../i18n/index.js";
 import { modelLabel } from "../../data/humanLabels.js";
 import { generatorDifficultyIds } from "../../services/projectRun.js";
 import { SEPARATIONS, SEPARATION_LABELS, STEMHQ } from "../../data/separationChoice.js";
+import { FINAL_SLOT_ORDER } from "../../services/finalChart.js";
+
+// A difficulty's state in the Library queue, under the picker: a mark, and
+// what it means for the tooltip.
+const QUEUE_STATUS_MARKS = { done: "✓", running: "▶", waiting: "·", failed: "✕", skipped: "–" };
+const QUEUE_STATUS_LABELS = {
+  done: msg("Done"),
+  running: msg("Generating now"),
+  waiting: msg("Waiting"),
+  failed: msg("Failed"),
+  skipped: msg("Skipped"),
+};
 
 // The drum model's prompt flags: whether the generated part marks ghost notes
 // and accents, fills, and rolls and swells. Each is Off / On / Auto (the model
@@ -170,11 +182,23 @@ export default function Console({ project, parts = null }) {
         : spaceShort
           ? t("Not enough space on this device: the model needs {needed} MB, about {free} MB is free.", { needed: spaceShort.neededMb, free: spaceShort.freeMb })
           : "";
+  // Several difficulties go to the Library queue (desktop, saved song); one
+  // runs here. The queue's runs of this part show under the picker.
+  const multiDifficulty = Boolean(project.queueAvailable) && visibleDifficulties.length > 1;
+  const pickedDifficulties = multiDifficulty ? project.difficultiesFor(part) : [generationControls.difficulty];
+  const multiCount = multiDifficulty && pickedDifficulties.length > 1 ? pickedDifficulties.length : 0;
+  const queueRuns = project.queueRunsFor ? project.queueRunsFor(part) : [];
+  const inLibraryQueue = Boolean(project.queuePendingFor?.(part)) && !runningHere;
+  // Shown while the queue still has some of this part to make, and after it
+  // if a run failed there.
+  const queueLine = queueRuns.some((run) => run.status === "waiting" || run.status === "running" || run.status === "failed")
+    ? [...queueRuns].sort((a, b) => FINAL_SLOT_ORDER.indexOf(a.difficulty) - FINAL_SLOT_ORDER.indexOf(b.difficulty))
+    : [];
   const generateDisabledReason = runningHere
     ? stopping
       ? t("Stopping the current generation.")
       : t("Stop the current generation.")
-    : queued
+    : queued || inLibraryQueue
       ? ""
       : busyElsewhere
         ? t("Wait for the current generation operation to finish.")
@@ -300,25 +324,57 @@ export default function Console({ project, parts = null }) {
               <div className="variant-field generation-field">
                 <div className="field-line">
                   <label>{t("Difficulty")}</label>
-                  {visibleDifficulties.length === 1 && <small>{t("Set by this model")}</small>}
+                  {visibleDifficulties.length === 1
+                    ? <small>{t("Set by this model")}</small>
+                    : multiDifficulty && <small>{t("Pick one or more")}</small>}
                 </div>
-                <div className="difficulty-segments" role="radiogroup" aria-label={t("Chart difficulty")}>
-                  {visibleDifficulties.map((option) => (
-                    <button
-                      key={option.id}
-                      className={
-                        `diff-seg tone-${option.tone}` +
-                        (generationControls.difficulty === option.id ? " active" : "")
-                      }
-                      onClick={() => updateGenerationControl("difficulty", option.id)}
-                      disabled={lock}
-                      role="radio"
-                      aria-checked={generationControls.difficulty === option.id}
-                    >
-                      {t(option.name)}
-                    </button>
-                  ))}
-                </div>
+                {multiDifficulty ? (
+                  <div className="difficulty-segments" role="group" aria-label={t("Chart difficulties")}>
+                    {visibleDifficulties.map((option) => {
+                      const on = pickedDifficulties.includes(option.id);
+                      return (
+                        <button
+                          key={option.id}
+                          type="button"
+                          className={`diff-seg tone-${option.tone}` + (on ? " active" : "")}
+                          onClick={() => project.toggleDifficulty(part, option.id)}
+                          disabled={lock}
+                          aria-pressed={on}
+                        >
+                          {t(option.name)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="difficulty-segments" role="radiogroup" aria-label={t("Chart difficulty")}>
+                    {visibleDifficulties.map((option) => (
+                      <button
+                        key={option.id}
+                        className={
+                          `diff-seg tone-${option.tone}` +
+                          (generationControls.difficulty === option.id ? " active" : "")
+                        }
+                        onClick={() => updateGenerationControl("difficulty", option.id)}
+                        disabled={lock}
+                        role="radio"
+                        aria-checked={generationControls.difficulty === option.id}
+                      >
+                        {t(option.name)}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {queueLine.length > 0 && (
+                  <div className="diff-queue-line" aria-live="polite">
+                    <span>{t("Library queue")}</span>
+                    {queueLine.map(({ difficulty, status }) => (
+                      <span key={difficulty} className={`diff-queue-item is-${status}`} title={t(QUEUE_STATUS_LABELS[status] || "Waiting")}>
+                        {t(GENERATION_DIFFICULTIES.find((option) => option.id === difficulty)?.name || difficulty)} {QUEUE_STATUS_MARKS[status] || "·"}
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
 
@@ -483,7 +539,7 @@ export default function Console({ project, parts = null }) {
               <button
                 className={
                   "gen-cta" +
-                  (!sourceAudioFile && !runningHere && !queued && !modelDownload ? " needs-input" : "") +
+                  (!sourceAudioFile && !runningHere && !queued && !inLibraryQueue && !modelDownload ? " needs-input" : "") +
                   (runningHere ? " is-stop" : "")
                 }
                 onClick={
@@ -491,18 +547,22 @@ export default function Console({ project, parts = null }) {
                     ? handleStopGenerate
                     : queued
                       ? () => project.removeFromPartQueue(part)
-                      : modelDownload
-                        ? () => (project.downloadModel ? project.downloadModel(modelDownload.packId) : downloadSelectedModel())
-                        : anotherRunning
-                          ? queuePart
-                          : onPart
-                            ? () => handleGenerate({ part, partSlots: parts.slotsByPart[part], lyrics: onVocals ? parts.lyrics.forModel : null })
-                            : () => handleGenerate()
+                      : inLibraryQueue
+                        ? () => project.stopQueuedPart(part)
+                        : modelDownload
+                          ? () => (project.downloadModel ? project.downloadModel(modelDownload.packId) : downloadSelectedModel())
+                          : multiCount
+                            ? () => project.queueDifficulties(part)
+                            : anotherRunning
+                              ? queuePart
+                              : onPart
+                                ? () => handleGenerate({ part, partSlots: parts.slotsByPart[part], lyrics: onVocals ? parts.lyrics.forModel : null })
+                                : () => handleGenerate()
                 }
                 disabled={
                   runningHere
                     ? stopping
-                    : queued
+                    : queued || inLibraryQueue
                       ? false
                       : modelDownload
                         ? busyElsewhere || modelDownload.installing || modelDownload.waiting || modelDownload.downloadable === false
@@ -511,12 +571,17 @@ export default function Console({ project, parts = null }) {
                 aria-describedby="generate-cta-reason"
                 title={generateDisabledReason
                   || (modelDownload ? modelDownload.action
-                    : queued ? t("Remove from the queue")
+                    : queued || inLibraryQueue ? t("Remove from the queue")
+                    : multiCount ? t("Each difficulty is generated in the Library queue, one after another")
                     : anotherRunning ? t("Add to the queue")
                     : t("Generate a chart"))}
               >
-                {!modelsLoading && !generatorId && !runningHere && !queued ? (
+                {!modelsLoading && !generatorId && !runningHere && !queued && !inLibraryQueue ? (
                   onPart ? noPartModel : t("Engine unavailable")
+                ) : inLibraryQueue ? (
+                  <>
+                    <I.close /> {t("Remove from the queue")}
+                  </>
                 ) : modelDownload?.installing && !runningHere && !queued ? (
                   <>
                     <ProgressRing value={modelDownload.percent} /> {modelDownload.percent != null ? t("Downloading {percent}%", { percent: modelDownload.percent }) : t("Downloading…")}
@@ -541,6 +606,10 @@ export default function Console({ project, parts = null }) {
                   </>
                 ) : selectedGeneratorSetup?.ready === false ? (
                   t("Setup required")
+                ) : multiCount ? (
+                  <>
+                    <I.boltFill /> {t("Generate {count} difficulties", { count: multiCount })}
+                  </>
                 ) : anotherRunning ? (
                   <>
                     <I.plus /> {t("Add to the queue")}

@@ -37,6 +37,7 @@ import { generatorDifficultyIds, readsStems, runStemSetId } from "./projectRun.j
 import { SEPARATIONS, runSeparation } from "../data/separationChoice.js";
 import { loadStemhqStatus, stemhqStatusNow } from "./stemhqStatus.js";
 import { NO_LEAD_IN, buildPartJobInput, buildTimedLyricsTake, initialPartSlots, leadInTransform } from "./runInput.js";
+import { recipeRunControls } from "./projectRecipe.js";
 import { hasElectronEngine, isWebApp } from "./runtimeBridge.js";
 import { count } from "./usageCounts.js";
 import { getSongRecord, getStoredAssetSource, readSongAudioSeconds, updateSongRecord } from "./songLibrary.js";
@@ -287,6 +288,7 @@ function persist() {
         hardwareMode: item.hardwareMode,
         saved: item.saved,
         ...(item.recipe ? { recipe: item.recipe } : {}),
+        ...(item.stoppedParts.length ? { stoppedParts: item.stoppedParts } : {}),
         lyrics: {
           ...item.lyrics,
           status: item.lyrics.status === "loading" ? "idle" : item.lyrics.status,
@@ -342,9 +344,11 @@ function restoredRun(run) {
   };
 }
 
-function newItem({ songId, title, artist, durationSec, separated, disabledParts, lyrics, recipe = null }) {
+function newItem({ songId, title, artist, durationSec, separated, disabledParts, lyrics, recipe = null, stoppedParts = [] }) {
   return {
     recipe: normalizeRecipe(recipe),
+    // Parts its project stopped (stopQueuedSong).
+    stoppedParts: Array.isArray(stoppedParts) ? stoppedParts.filter((p) => QUEUE_PARTS.includes(p)) : [],
     songId,
     title: title || "Untitled",
     artist: artist || "",
@@ -533,7 +537,10 @@ function vocalsUsesLyricsLookup(queue = state) {
 function plan(item) {
   const kept = item.runs.filter((run) => run.status !== "waiting");
   const activeParts = QUEUE_PARTS.filter(
-    (part) => itemPartListed(item, part, state) && !item.disabledParts.includes(part)
+    (part) => itemPartListed(item, part, state)
+      && !item.disabledParts.includes(part)
+      // Stopped from its project: what it made stays, nothing more is planned.
+      && !item.stoppedParts.includes(part)
   );
   const timedVocals = itemVocalsTimed(item);
   const stemSetsReady = new Set(item.separated);
@@ -1228,6 +1235,7 @@ export async function queueProjectRecipe(record, rawRecipe) {
     // earlier batch made.
     runs: [],
     disabledParts: [],
+    stoppedParts: [],
     hardwareMode: recipe.hardwareMode,
     saved: false,
     saveError: "",
@@ -1278,7 +1286,43 @@ export function queueJobFor(songId) {
 }
 
 export function queueRunByJob(jobId) {
-  return state.items.flatMap((item) => item.runs).find((run) => run.jobId === jobId) || null;
+  return state.items.flatMap((item) => item.runs).find((run) => run.jobId === jobId)
+    // A run its project stopped leaves the song; it ended as stopped.
+    || (stoppedJobs.has(jobId) ? { jobId, status: "waiting" } : null);
+}
+
+// Jobs a project stopped (stopQueuedSong), for queueRunByJob.
+const stoppedJobs = new Set();
+
+// The runs of one song in the queue, for its project page: { part,
+// difficulty, status } each, and whether its project sent it.
+export function queueSongRuns(songId, queue = getQueue()) {
+  const item = queue.items.find((candidate) => candidate.songId === songId);
+  if (!item) return { fromProject: false, runs: [] };
+  return {
+    fromProject: Boolean(item.recipe),
+    runs: item.runs.map(({ part, difficulty, status }) => ({ part, difficulty, status })),
+  };
+}
+
+// Stops a song its project sent, one part or all of them: the part's run
+// being charted is canceled and its waiting runs leave; what it made stays,
+// and the queue carries on with the rest. Answers whether anything stopped.
+export function stopQueuedSong(songId, part = null) {
+  const item = getQueue().items.find((candidate) => candidate.songId === songId);
+  if (!item?.recipe) return false;
+  const parts = part ? [part] : QUEUE_PARTS;
+  const pending = (run) => parts.includes(run.part) && (run.status === "waiting" || run.status === "running");
+  if (!item.runs.some(pending)) return false;
+  item.stoppedParts = [...new Set([...item.stoppedParts, ...parts.filter((p) => QUEUE_PARTS.includes(p))])];
+  if (current?.item === item && parts.includes(current.run.part) && current.run.jobId) {
+    stoppedJobs.add(current.run.jobId);
+    cancelGeneration(current.run.jobId).catch(() => {});
+  }
+  // The run being charted leaves when its cancel comes back (runPartJob).
+  item.runs = item.runs.filter((run) => !(parts.includes(run.part) && run.status === "waiting"));
+  changed();
+  return true;
 }
 
 // ---------- execution ----------
@@ -1462,14 +1506,8 @@ async function buildJobForRun(item, run) {
   let controls;
   if (item.recipe) {
     // The project's controls as its console had them, at this run's
-    // difficulty. NPS is the guitar's: the project's other parts never send
-    // a target (buildRunSettings in useGenerateProject.js).
-    controls = {
-      ...DEFAULT_GENERATION_CONTROLS,
-      ...item.recipe.parts[part].controls,
-      difficulty: run.difficulty,
-      ...(part === "guitar" ? {} : { nps: "auto" }),
-    };
+    // difficulty, as a run on its page sends them (projectRecipe.js).
+    controls = recipeRunControls(item.recipe.parts[part], { part, generator, difficulty: run.difficulty });
   } else {
     const partCfg = state.settings.parts[part];
     const styleEntries = queuePartStyle(part).map(({ knob, value }) => [knob.key, value]);
@@ -1493,6 +1531,9 @@ async function buildJobForRun(item, run) {
     separation: runSeparation({ part, generator, status: stemhqStatus, ...itemSeparationPick(item, part) }),
     // A project's lead-in comes with its controls; the panel has none.
     sourceTransform: item.recipe ? leadInTransform(controls.leadInSilenceSeconds) : NO_LEAD_IN,
+    // A project's console says which beat finder runs, imported chart sync
+    // included or not; the panel's runs sync to an imported chart.
+    timingFromControls: Boolean(item.recipe),
     jobId: run.jobId,
     hardwareMode: item.hardwareMode,
     // From the panel, guitar replaces the final chart's slot; a project's run
@@ -1520,7 +1561,9 @@ async function runPartJob(item, run) {
     }
     const input = await buildJobForRun(item, run);
     await waitForProjects(item);
-    if (stopRequested) {
+    // Stopped before it reached the engine (its project may have stopped
+    // just this part): it goes back to waiting, and plan drops it if so.
+    if (stopRequested || item.stoppedParts.includes(run.part)) {
       run.status = "waiting";
       return;
     }
@@ -1664,6 +1707,9 @@ export function retryQueueItem(songId, { cpu = false } = {}) {
   const item = queue.items.find((candidate) => candidate.songId === songId);
   if (!item) return;
   if (cpu) item.hardwareMode = "cpu";
+  // A part its project stopped comes back when one of its runs is retried.
+  const failedParts = new Set(item.runs.filter((run) => run.status === "failed").map((run) => run.part));
+  item.stoppedParts = item.stoppedParts.filter((part) => !failedParts.has(part));
   for (const run of item.runs) {
     if (run.status === "failed") Object.assign(run, newRun(run.part, run.difficulty));
   }
