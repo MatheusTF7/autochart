@@ -204,6 +204,8 @@ async function startChart(input) {
     versionName: input.versionName,
     parentVersionId: input.parentVersionId,
     replaceFinal: Boolean(input.replaceFinal),
+    // A queue run: a song marked reviewed keeps its slots (electron/generatedTake.cjs).
+    ...(input.keepReviewedSlots ? { keepReviewedSlots: true } : {}),
     // "drums", "bass" or "vocals": the take is saved in that part of the song
     ...(PART_RUNS.includes(input.part) ? { part: input.part } : {}),
     // A song with no sections gets them from the run (the main process asks

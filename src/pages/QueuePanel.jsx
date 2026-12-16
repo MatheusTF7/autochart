@@ -252,14 +252,19 @@ function QueueSongRow({ item, song, queue, theme, locked, modelsLoading, lyricsO
       </button>
 
       <div className="q-row-copy">
-        <button
-          type="button"
-          className="q-row-title"
-          onClick={() => onOpen(item.songId)}
-          title={t("Open {title}", { title: item.title })}
-        >
-          {item.title}
-        </button>
+        <div className="q-row-head">
+          <button
+            type="button"
+            className="q-row-title"
+            onClick={() => onOpen(item.songId)}
+            title={t("Open {title}", { title: item.title })}
+          >
+            {item.title}
+          </button>
+          {song?.reviewed && (
+            <span className="q-reviewed" title={t("Reviewed")} aria-label={t("Reviewed")}><I.check aria-hidden="true" /></span>
+          )}
+        </div>
         {sub}
       </div>
 
@@ -525,6 +530,13 @@ export default function QueuePanel({ songs, folderGate, onOpen, onAddAll, canAdd
                 {tn(summary.charts, "{count} chart", "{count} charts")}
                 {" · "}
                 {t("{count} done", { count: summary.done })}
+                {" · "}
+                <span className="queue-reviewed">
+                  {t("{reviewed}/{count} reviewed", {
+                    reviewed: items.filter((item) => songs?.get?.(item.songId)?.reviewed).length,
+                    count: summary.songs,
+                  })}
+                </span>
               </>
             ) : (
               t("No songs yet")

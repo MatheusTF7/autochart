@@ -292,6 +292,8 @@ export function migrateRecord(raw) {
       durationSec: meta.durationSec ?? 0,
       availableDifficulties: meta.availableDifficulties || [],
       favorite: Boolean(meta.favorite ?? meta.fav ?? raw.favorite ?? raw.fav),
+      // The person's mark that the song's charts are checked (when, or null).
+      reviewedAt: Number(meta.reviewedAt) > 0 ? Number(meta.reviewedAt) : null,
     },
     settings: raw.settings || {
       difficulty: meta.difficulty || "expert",

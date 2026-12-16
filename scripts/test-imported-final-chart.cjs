@@ -170,6 +170,33 @@ const { persistGeneratedTake } = require("../electron/generatedTake.cjs");
       assert.equal(finalSlotsFromRecord({ arrangements: [{ id: "arr_final", slots: { expert: "gone" } }] }, [original]).expert, "guitar_imported_expert",
         "slots whose takes are all gone are picked again");
     }
+    // A song marked reviewed (meta.reviewedAt): a Library queue run
+    // (keepReviewedSlots) adds its take and leaves every slot as it was, for
+    // guitar and the parts alike; a run that isn't the queue's, or a song no
+    // longer marked, fills them as before.
+    {
+      const emptySlots = { easy: "", medium: "", hard: "", expert: "" };
+      const original = { id: "original", source: "imported-chart", chart: { text: expert }, settings: { difficulty: "expert" } };
+      await library.saveSong(context, { record: { id: "reviewed", source: "imported-chart", meta: { reviewedAt: 1 }, settings: {},
+        chart: { text: expert }, versions: [original], arrangements: [{ id: "arr_final", slots: emptySlots }],
+        parts: { drums: { takes: [], slots: emptySlots } } } });
+      const queued = { keepReviewedSlots: true };
+      const guitarTake = await persistGeneratedTake(context, "reviewed", { status: "completed", jobId: "reviewed_guitar", chartText: expert }, { difficulty: "expert", replaceFinal: true, ...queued });
+      const drumTake = await persistGeneratedTake(context, "reviewed", { status: "completed", jobId: "reviewed_drums", chartText: expert + "[ExpertDrums]\n{\n  0 = N 0 0\n}\n" }, { difficulty: "expert", part: "drums", ...queued });
+      let after = await library.getSong(context, "reviewed");
+      assert.deepEqual(after.arrangements[0].slots, emptySlots, "a queue run filled a reviewed song's guitar slot");
+      assert.deepEqual(after.parts.drums.slots, emptySlots, "a queue run filled a reviewed song's drums slot");
+      assert.ok(after.versions.some((version) => version.id === guitarTake.savedVersion.id), "the reviewed song's guitar take is kept");
+      assert.ok(after.parts.drums.takes.some((take) => take.id === drumTake.savedVersion.id), "the reviewed song's drums take is kept");
+      // From the project page (no keepReviewedSlots) a run still fills its slot.
+      const pageTake = await persistGeneratedTake(context, "reviewed", { status: "completed", jobId: "reviewed_page", chartText: easy }, { difficulty: "easy" });
+      after = await library.getSong(context, "reviewed");
+      assert.equal(after.arrangements[0].slots.easy, pageTake.savedVersion.id, "a run from the project page filled no slot");
+      // No longer marked: the queue's runs fill slots again.
+      await library.patchSong(context, { record: { id: "reviewed", meta: { reviewedAt: null } } });
+      const unmarked = await persistGeneratedTake(context, "reviewed", { status: "completed", jobId: "reviewed_unmarked", chartText: expert }, { difficulty: "expert", ...queued });
+      assert.equal((await library.getSong(context, "reviewed")).arrangements[0].slots.expert, unmarked.savedVersion.id, "an unmarked song's slot stayed empty");
+    }
     // A vocals run that hears nothing keeps its take out of the slots; one
     // that hears singing fills them. A take's length is the audio the run heard.
     {

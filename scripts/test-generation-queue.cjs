@@ -709,6 +709,51 @@ async function main() {
     await waitFor(() => evaluate(`!${allPartsButton}.disabled`), "All parts back once the song is done");
     console.log("project page: vocals warn without lyrics, All parts sums up, warns, leaves a part out and sends one recipe passed");
 
+    // 14. Reviewed, by hand only: the project bar's toggle marks the song
+    // (meta.reviewedAt); the Library queue's runs then add takes and leave
+    // its final chart as it was; the Library's card and the queue's row show
+    // the mark, and the queue counts it; clearing it is the toggle again.
+    const reviewedToggle = `document.querySelector(".bar-reviewed")`;
+    await waitFor(() => evaluate(`Boolean(${reviewedToggle})`), "the Reviewed toggle");
+    assert.equal(await evaluate(`${reviewedToggle}.getAttribute("aria-pressed")`), "false", "a song starts reviewed");
+    await evaluate(`${reviewedToggle}.click()`);
+    await waitFor(async () => Boolean((await song("delta")).meta?.reviewedAt), "the mark saved with the song");
+    assert.equal(await evaluate(`${reviewedToggle}.getAttribute("aria-pressed")`), "true", "the toggle shows the mark");
+    const before = await song("delta");
+    const slotsBefore = (before.arrangements || []).find((arrangement) => arrangement.id === "arr_final")?.slots || {};
+    const takesBefore = (before.versions || []).length;
+    await openPart("Guitar");
+    await waitFor(() => hasButton("Generate 3 difficulties"), "the guitar's three difficulties");
+    const jobsBeforeReviewed = jobs.length;
+    await click("Generate 3 difficulties");
+    for (let i = 0; i < 3; i += 1) {
+      await expectJobs(jobsBeforeReviewed + i + 1, `the reviewed song's run ${i + 1} of 3`);
+      assert.equal(jobs[jobsBeforeReviewed + i].payload.keepReviewedSlots, true, "a queue run didn't ask to keep a reviewed song's slots");
+      finish(jobs[jobsBeforeReviewed + i]);
+    }
+    await waitFor(() => evaluate(`!window.__queueTest.getQueue().running`), "the queue stopped after the reviewed song");
+    await waitFor(async () => ((await song("delta")).versions || []).length === takesBefore + 3, "the reviewed song's new takes");
+    const after = await song("delta");
+    assert.deepEqual(
+      (after.arrangements || []).find((arrangement) => arrangement.id === "arr_final")?.slots || {},
+      slotsBefore,
+      "the queue changed a reviewed song's final chart"
+    );
+    assert.equal(await evaluate(`${reviewedToggle}.getAttribute("aria-pressed")`), "true", "a run cleared the mark");
+    // The Library's card and the queue's row, and the count.
+    await evaluate('document.querySelector(".rail-item[title=Library]").click()');
+    await waitFor(() => evaluate(`Boolean(document.querySelector('.tile[data-song-id="delta"] .reviewed-mark, .row[data-song-id="delta"] .reviewed-mark'))`), "the card's mark");
+    assert.equal(await evaluate(`Boolean(document.querySelector('.tile[data-song-id="bravo"] .reviewed-mark, .row[data-song-id="bravo"] .reviewed-mark'))`), false, "an unmarked card shows the mark");
+    await waitFor(() => evaluate(`Boolean(document.querySelector('.q-row[data-song-id="delta"] .q-reviewed'))`), "the queue row's mark");
+    const queued = await evaluate(`window.__queueTest.getQueue().items.length`);
+    assert.equal(await evaluate(`document.querySelector(".queue-reviewed")?.textContent.trim()`), `1/${queued} reviewed`, "the queue's count");
+    // Cleared by hand: the toggle again.
+    await evaluate(`document.querySelector('.q-row[data-song-id="delta"] .q-row-title').click()`);
+    await waitFor(() => evaluate(`${reviewedToggle}?.getAttribute("aria-pressed") === "true"`), "Delta's project with its mark");
+    await evaluate(`${reviewedToggle}.click()`);
+    await waitFor(async () => !(await song("delta")).meta?.reviewedAt, "the mark cleared");
+    console.log("reviewed: marked by hand, queue runs keep the final chart, Library and queue marks, the count, cleared by hand passed");
+
     assert.deepEqual(errors, [], "renderer errors");
     console.log("generation queue: multi-part panel, lyrics, song-by-song, pause, auto-save, recovery and restore passed");
   } finally {

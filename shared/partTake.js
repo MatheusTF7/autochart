@@ -80,8 +80,11 @@ export function partTakeUpdate(record, result, input = {}) {
   const slots = PART_INFO[partName].exported
     ? partSlotIds(record, partName)
     : { easy: "", medium: "", hard: "", expert: "", ...(part.slots || {}) };
-  // A vocals run that heard no singing keeps its take but fills no slot.
-  const fills = partName !== "vocals" || hasVocalNotes(savedVersion.vocals);
+  // A vocals run that heard no singing keeps its take but fills no slot; nor
+  // does a Library queue run on a song marked reviewed (meta.reviewedAt): its
+  // final chart stays as it was reviewed.
+  const fills = !(input.keepReviewedSlots && record.meta?.reviewedAt)
+    && (partName !== "vocals" || hasVocalNotes(savedVersion.vocals));
   for (const slot of !fills ? [] : PART_INFO[partName].allSlots ? Object.keys(slots) : [difficulty]) {
     slots[slot] = (input.replaceFinal ? "" : slots[slot]) || savedVersion.id;
   }

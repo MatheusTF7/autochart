@@ -180,6 +180,12 @@ Antes de implementar, conferir o que a geração individual de vocals faz hoje s
   - contagem no topo da fila: "7/20 revisadas".
 - **Proteção:** uma música revisada nunca tem o slot final da guitar trocado pela fila (`replaceFinal: false`). Ela pode ser gerada de novo, mas os takes novos só entram como takes; os slots ficam como estão.
 
+> **Implementado (E5).** Como ficou:
+> - **Onde fica:** `meta.reviewedAt` (data ou `null`), ao lado de `meta.favorite`, gravado por `setSongReviewed` / `updateSongRecord`. O `migrateRecord` (`songSchema.js`) monta o `meta` com uma lista fixa de campos e passou a incluir este; sem isso, a marca sumia dos cards e do projeto reaberto.
+> - **Botão "Revisada"** (`.bar-reviewed`) na barra do projeto, só para música salva. Fica verde quando marcado, e a dica explica a proteção. Só ele marca e desmarca.
+> - **Onde aparece:** um selo verde no card da Library (grade e lista) e no painel de detalhes; um ✓ ao lado do título na linha da fila; e "N/M revisadas" no topo da fila, contando as músicas da fila.
+> - **Proteção:** todo job da fila vai com `keepReviewedSlots: true`. Na hora de gravar (`electron/generatedTake.cjs` para guitar, `shared/partTake.js` para drums, bass e vocals), se a música estiver revisada **naquele momento**, o take entra e nenhum slot muda. Marcar uma música enquanto ela espera na fila já vale. A vocals por letra com tempos da fila segue a mesma regra. Gerar pela página do projeto, um job por vez, continua preenchendo slot vazio como antes, porque ali a pessoa está no projeto e decide.
+
 ### 5.8. Separação visível na fila
 
 - **Onde:** no popover de configuração da parte (`src/pages/queue/PartSettingsPopover.jsx`), a escolha Melsplit / BS-RoFormer SW.
@@ -194,7 +200,7 @@ Antes de implementar, conferir o que a geração individual de vocals faz hoje s
 | E2 | Várias dificuldades no console + enviar para a fila + andamento por dificuldade (§5.3, §5.6) — **feito** | M | E1 |
 | E3 | Configuração por parte no projeto (§5.2) — **feito** | L | — |
 | E4 | Gerar todas as partes + aviso de letra (§5.4, §5.5) — **feito** | M | E1, E3 |
-| E5 | Revisado (§5.7) | S–M | — |
+| E5 | Revisado (§5.7) — **feito** | S–M | — |
 | E6 | Separação no popover da fila (§5.8) | S | — |
 
 **Ordem sugerida:** E1 → E2 → E3 → E4 → E5 → E6. E5 e E6 não dependem das outras e podem ir antes, se ajudar no uso.
@@ -222,13 +228,15 @@ E2 entrega o FD logo, ainda com a configuração compartilhada, porque a escolha
 
 Lembrete do AGENTS.md: os testes Electron podem sair com código 0 mesmo quando falham. Conferir a linha final "passed".
 
-### 7.1. Estado dos testes (E1 a E4, 16/12/2026)
+### 7.1. Estado dos testes (E1 a E5, 16/12/2026)
 
 - **`test:generation-queue`:** passa, incluindo os cenários novos:
   - passo 10: receita mandada direto pelo serviço
   - passo 11: pela interface do projeto. Três dificuldades, linha de andamento, Stop da parte.
   - passo 12: console por parte. Preset e dificuldade de drums não mexem na guitar, o lead-in é da música, o job de drums leva os controles de drums, e tudo volta depois de recarregar o app.
+  - passo 14: revisada. O botão marca a música; três dificuldades mandadas pela fila entram como takes sem mudar o chart final; os selos na Library e na fila e a contagem aparecem; o botão desmarca.
   - passo 13: aviso de letra no Generate de vocals (Cancelar não roda nada, "Gerar sem letra" roda sem letra e não pergunta de novo). "Todas as partes": as linhas do resumo, a Bass sem modelo desligada, o aviso, "Buscar na internet" abrindo a busca no console de Vocals, uma parte desmarcada ficando de fora, uma receita só com `lyrics: "none"` e nenhuma busca de letra.
+- **`test:imported-final-chart`:** passa, com o caso novo da música revisada (guitar e drums sem mudar slot pela fila, a página do projeto ainda preenchendo, a fila voltando a preencher depois de desmarcar). Como outros testes em Node, ele lê o idioma do sistema e falha num Windows em português, também no código original. Rodado com `navigator.languages = ["en-US"]` (`node -r <shim>`); `test:v010:backend` tem o mesmo problema e passa do mesmo jeito.
 - **`test:project-recipe`:** passa (paridade entre o projeto e a fila, mais as funções do console por parte).
   - O harness agora força a interface em inglês (`--lang=en-US`); antes falhava num Windows em português.
   - Erro intermitente: `ENOENT` em `projects/<id>/notes.chart` dentro de `copyProjectContents` (save da biblioteca), visto em 2 de 6 execuções, sempre nas execuções da música nova. Leituras e escritas do projeto são serializadas, e nada no save apaga o arquivo. A suspeita é o Windows (antivírus/indexador) mexendo na pasta temporária, mas não está provado. Investigar à parte.

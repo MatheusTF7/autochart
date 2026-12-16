@@ -64,7 +64,11 @@ async function persistGeneratedTake(context, projectId, result, input = {}) {
     // A take from the queue was asked for to be played, so it becomes the final
     // chart's; the take it replaces stays in the project. Otherwise what the
     // slot holds (an imported difficulty too) stays.
-    slots[difficulty] = (input.replaceFinal ? "" : slots[difficulty]) || savedVersion.id;
+    // A Library queue run on a song marked reviewed (meta.reviewedAt) only
+    // adds its take: the final chart stays as it was reviewed.
+    if (!(input.keepReviewedSlots && record.meta?.reviewedAt)) {
+      slots[difficulty] = (input.replaceFinal ? "" : slots[difficulty]) || savedVersion.id;
+    }
     const nextFinal = { ...final, slots, status: "ready", updatedAt: now, difficulties: Object.keys(slots).filter(key => slots[key]) };
     if (finalIndex < 0) arrangements.push(nextFinal);
     else arrangements[finalIndex] = nextFinal;

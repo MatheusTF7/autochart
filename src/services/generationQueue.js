@@ -1443,9 +1443,10 @@ async function runTimedLyricsVocals(item, run) {
     const savedVocals = record.parts?.vocals || {};
     const takes = Array.isArray(savedVocals.takes) ? savedVocals.takes : [];
     const baseSlots = savedVocals.slots || initialPartSlots(record, "vocals") || {};
-    const nextSlots = Object.fromEntries(
-      FINAL_SLOT_ORDER.map((difficulty) => [difficulty, baseSlots[difficulty] || take.id])
-    );
+    // A song marked reviewed keeps its final chart: the take is only added.
+    const nextSlots = record.meta?.reviewedAt
+      ? baseSlots
+      : Object.fromEntries(FINAL_SLOT_ORDER.map((difficulty) => [difficulty, baseSlots[difficulty] || take.id]));
     await patchRecord(item.songId, {
       parts: {
         vocals: {
@@ -1540,6 +1541,8 @@ async function buildJobForRun(item, run) {
     // fills only an empty one, as a run on its page does. Drums, bass and
     // vocals always fill only empty slots.
     replaceFinal: part === "guitar" && !item.recipe,
+    // A song marked reviewed keeps its final chart: the run only adds a take.
+    keepReviewedSlots: true,
   });
 }
 

@@ -207,6 +207,7 @@ export function buildPartJobInput({
   jobId,
   hardwareMode = "auto",
   replaceFinal = false,
+  keepReviewedSlots = false,
   sourceTransform = NO_LEAD_IN,
   separation = "",
   timingFromControls = false,
@@ -237,6 +238,7 @@ export function buildPartJobInput({
     metadata: { title, artist, album, year, genre, charter: "Autochart" },
     versionName: partVersionName(record, part, generator, runSettings.generation),
     replaceFinal: Boolean(replaceFinal),
+    ...(keepReviewedSlots ? { keepReviewedSlots: true } : {}),
     ...(runSettings.lyricsOrigin ? { lyricsOrigin: runSettings.lyricsOrigin } : {}),
     ...(partRun ? { part, songId: record?.id } : {}),
   };

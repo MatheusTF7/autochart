@@ -369,6 +369,13 @@ export async function setSongFavorite(id, favorite) {
   return updateSongRecord(id, { meta: { favorite: next } });
 }
 
+// The person's own mark that a song's charts are checked (meta.reviewedAt:
+// when, or null). Nothing else sets or clears it; while it's set, the
+// Library queue's runs add takes without touching the final chart.
+export async function setSongReviewed(id, reviewed) {
+  return updateSongRecord(id, { meta: { reviewedAt: reviewed ? Date.now() : null } });
+}
+
 // --- UI helpers ---
 
 const assetUrlCache = new Map();
@@ -432,6 +439,7 @@ export async function recordToCard(r) {
     added: ADDED_DATE.format(new Date(r.createdAt)),
     status: r.status || "charted",
     fav: Boolean(r.meta?.favorite),
+    reviewed: Boolean(r.meta?.reviewedAt),
     diff: s.difficulty || "expert",
     style: s.style || "default",
     artSeed: coverArtSeed(m.title, m.artist),

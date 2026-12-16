@@ -370,6 +370,19 @@ export default function ProjectBar({ project, parts }) {
           </section>
         </BarPopover>
 
+        {songId && (
+          <button
+            className={"bar-btn bar-reviewed" + (project.reviewed ? " is-set" : "")}
+            onClick={project.toggleReviewed}
+            aria-pressed={project.reviewed}
+            title={project.reviewed
+              ? t("Reviewed. The Library queue adds new takes without changing this song's final chart. Click to clear.")
+              : t("Mark this song as reviewed once its charts are checked")}
+          >
+            <I.check />
+            <span>{t("Reviewed")}</span>
+          </button>
+        )}
         {project.queueAvailable && parts && (
           <button
             className="bar-btn bar-all-parts"

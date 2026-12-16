@@ -129,6 +129,16 @@ function FavoriteButton({ song, onToggleFavorite, className = "" }) {
   );
 }
 
+// A song marked reviewed on its project page (meta.reviewedAt).
+function ReviewedMark({ label = false }) {
+  return (
+    <span className={"reviewed-mark" + (label ? " has-label" : "")} title={t("Reviewed")} aria-label={label ? undefined : t("Reviewed")}>
+      <I.check aria-hidden="true" />
+      {label && <span>{t("Reviewed")}</span>}
+    </span>
+  );
+}
+
 function queueClass(mark) {
   return mark ? ` q-${mark.split(":")[0]}` : "";
 }
@@ -165,6 +175,7 @@ const GridTile = memo(function GridTile({ song, selected, queueMark, onSelect, o
       >
         <div className="tile-art">
           <SongCover song={song} />
+          {song.reviewed && <ReviewedMark />}
           <QueueBadge mark={queueMark} />
         </div>
         <div className="tile-title">{song.title}</div>
@@ -198,6 +209,7 @@ const ListRow = memo(function ListRow({ song, selected, queueMark, onSelect, onT
           <div>
             <div className="rt-title">
               <span className="ttl">{song.title}</span>
+              {song.reviewed && <ReviewedMark />}
             </div>
             <div className="rt-sub">{song.artist}</div>
           </div>
@@ -260,6 +272,7 @@ function DetailPanel({
           </div>
           <div className="detail-artist">{song.artist}</div>
           <div className="detail-updated">{t("Updated {date}", { date: summary.updated })}</div>
+          {song.reviewed && <ReviewedMark label />}
           {!song.fav && <FavoriteButton song={song} onToggleFavorite={onToggleFavorite} />}
         </div>
       </div>

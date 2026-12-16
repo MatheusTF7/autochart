@@ -9722,3 +9722,38 @@ html.is-dragging-take * { cursor: grabbing !important; }
 .all-parts-warn span { color: var(--text-dim); }
 .all-parts-warn-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: 4px; }
 .all-parts-warn-actions svg { width: 14px; height: 14px; }
+
+/* A song marked reviewed: the project bar's toggle, the Library's mark, the queue's. */
+.bar-reviewed.is-set { background: var(--green-bg); color: var(--green-fg); }
+.bar-reviewed.is-set:hover { background: var(--green-bg); color: var(--green-fg); filter: brightness(1.05); }
+.reviewed-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background: var(--green-solid);
+  color: #fff;
+  flex: none;
+}
+.reviewed-mark svg { width: 12px; height: 12px; }
+.tile-art .reviewed-mark { position: absolute; top: 8px; left: 8px; box-shadow: 0 1px 4px rgb(0 0 0 / .25); }
+.rt-title .reviewed-mark { width: 16px; height: 16px; margin-left: 6px; vertical-align: -3px; }
+.rt-title .reviewed-mark svg { width: 10px; height: 10px; }
+.reviewed-mark.has-label {
+  width: auto;
+  height: auto;
+  padding: 2px 8px 2px 6px;
+  margin-top: 6px;
+  align-self: flex-start;
+  background: var(--green-bg);
+  color: var(--green-fg);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+.q-row-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.q-reviewed { display: inline-flex; color: var(--green-fg); flex: none; }
+.q-reviewed svg { width: 13px; height: 13px; }
+.q-row-head .q-row-title { min-width: 0; }

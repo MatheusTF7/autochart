@@ -3240,6 +3240,28 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
   // Stops what the Library queue still has to make of this part.
   const stopQueuedPart = (part) => stopQueuedSong(songId, part);
 
+  // The song's reviewed mark (meta.reviewedAt): set and cleared only here, by
+  // hand. While it's set, the Library queue's runs add takes and leave the
+  // final chart as it is.
+  const savedReviewedAt = importedSong?.meta?.reviewedAt || null;
+  const [reviewedAt, setReviewedAt] = useState(savedReviewedAt);
+  useEffect(() => {
+    setReviewedAt(savedReviewedAt);
+  }, [songId, savedReviewedAt]);
+  const toggleReviewed = async () => {
+    if (!songId) return;
+    const before = reviewedAt;
+    const next = before ? null : Date.now();
+    setReviewedAt(next);
+    try {
+      await updateSongRecord(songId, { meta: { reviewedAt: next } });
+      onSaved?.();
+    } catch (err) {
+      setReviewedAt(before);
+      reportSaveError(songId, err);
+    }
+  };
+
   // "Generate all parts" (docs/autochart_geracao_em_lote.md §5.4): what each
   // part would send, for the summary to show before anything goes. A part
   // whose model isn't installed can't go.
@@ -4357,6 +4379,8 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
     queueDifficulties,
     allPartsPlan,
     queueAllParts,
+    reviewed: Boolean(reviewedAt),
+    toggleReviewed,
     songInLibraryQueue: songQueue.fromProject && songQueue.runs.some((run) => run.status === "waiting" || run.status === "running"),
     queueRunsFor,
     queuePendingFor,
