@@ -118,9 +118,23 @@ import {
   generatorStemSetId,
   hasSeparation,
   readsStems,
+  runStemSetId,
   separationStemSet,
   sourceChartPayloadFromVersions,
 } from "../../services/projectRun.js";
+import {
+  MELSPLIT,
+  SEPARATIONS,
+  STEMHQ,
+  pickedSeparation,
+  rememberSeparation,
+  runSeparation,
+  shownSeparation,
+  stemhqReady,
+  takesSeparationChoice,
+} from "../../data/separationChoice.js";
+import { loadStemhqStatus, stemhqStatusNow } from "../../services/stemhqStatus.js";
+import { useStemhqStatus } from "../../hooks/useStemhqStatus.js";
 import { msg, t, tn } from "../../i18n/index.js";
 import { modelLabel } from "../../data/humanLabels.js";
 import { isGuitarTake, isImportedGuitarTake } from "../../../shared/finalSlots.js";
@@ -333,9 +347,10 @@ export function separationStemsFor(artifact, generator = null) {
 // Demucs, so the live card must not claim it's "separating stems" — that only
 // happens for a fresh separation (e.g. a new lead-in variant, or a model with
 // its own stems on a separation it hasn't used yet).
-function separationIsCached(artifact, generator = null) {
+function separationIsCached(artifact, generator = null, generation = null) {
   if (!artifact) return false;
-  if (generatorStemSetId(generator) !== "htdemucs") return hasSeparation(artifact, generatorStemSetId(generator));
+  const stemSetId = runStemSetId(generator, generation);
+  if (stemSetId !== "htdemucs") return hasSeparation(artifact, stemSetId);
   if (artifact.cache?.workspace) return true;
   return hasSeparation(artifact);
 }
@@ -746,6 +761,13 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
     }
     return picks;
   });
+  // Each part's separation pick (src/data/separationChoice.js): the model's
+  // own (Melsplit) or the BS-RoFormer SW tool's stems, remembered per person.
+  const [separationPicks, setSeparationPicks] = useState(() =>
+    Object.fromEntries(["guitar", "drums", "bass", "vocals"].map((part) => [part, pickedSeparation(part)]))
+  );
+  // Whether the SW tool can run here; undefined until the first answer.
+  const stemhqStatus = useStemhqStatus();
   const [setupStatus, setSetupStatus] = useState(cachedGeneratorState.setupStatus);
   const [engineError, setEngineError] = useState(cachedGeneratorState.engineError);
   // False until the first model list arrives. A list already loaded (the idle
@@ -1807,6 +1829,8 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
       generator: selectedRunGenerator,
       defaultTimingDetector: projectDefaultTimingDetector,
       part,
+      // The tool's answer as it stands now (a run waits for it first).
+      separation: runSeparation({ part, generator: selectedRunGenerator, status: stemhqStatusNow(), picked: separationPicks[part] }),
     });
     const sourceTransform = generationSettings.generation.resolved.timingDetector === SOURCE_CHART_TIMING_DETECTOR_ID
       ? sourceTransformFromKey()
@@ -1898,6 +1922,18 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
     if (!partGeneratorChoices(generators, part).some((generator) => generator.id === id)) return;
     setPartPicks((current) => ({ ...current, [part]: id }));
     try { localStorage.setItem(partPickKey(part), id); } catch { /* the pick just isn't remembered */ }
+  };
+  // The separation the part's console offers: shown only where the part's
+  // model reads mel stems and the SW tool is ready here.
+  const separationFor = (part) => {
+    const generator = part === "guitar" ? effectiveGenerator(generators, generatorId, generatorPreferences) : partGenerators[part];
+    const offered = stemhqReady(stemhqStatus) && takesSeparationChoice(generator);
+    return { offered, value: offered ? shownSeparation(part, separationPicks[part]) : MELSPLIT };
+  };
+  const selectSeparation = (part, value) => {
+    if (!SEPARATIONS.includes(value)) return;
+    setSeparationPicks((current) => ({ ...current, [part]: value }));
+    rememberSeparation(part, value);
   };
   const partDemucsArtifactFor = (part) => demucsArtifactForKey(
     currentSourceTransform.key,
@@ -2359,8 +2395,11 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
     // without one, the console as it stands. Its lead-in picks the
     // separation, not whatever the console shows now.
     let runSettings = settingsSnapshot || withLyrics(buildRunSettings(null, runPartGenerator, part), runPartGenerator, lyrics);
-    const runDemucsArtifact = settingsSnapshot
-      ? demucsArtifactForKey(runSettings.sourceTransform?.key || currentSourceTransform.key, generatorStemSetId(runGenerator))
+    // A run with the BS-RoFormer SW tool's stems reads that stem set, so it
+    // looks its separation up by it, as a queued run does.
+    const runsStemhq = runSettings.generation?.separation === STEMHQ;
+    const runDemucsArtifact = settingsSnapshot || runsStemhq
+      ? demucsArtifactForKey(runSettings.sourceTransform?.key || currentSourceTransform.key, runStemSetId(runGenerator, runSettings.generation))
       : partRun ? partDemucsArtifactFor(part) : activeDemucsArtifact;
     if ((runDemucsArtifact?.engineId || runDemucsArtifact?.id) !== DEFAULT_DEMUCS_ID && !runDemucsArtifact?.cache?.workspace) {
       setDeckTab("demucs");
@@ -2502,7 +2541,7 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
         runtimeFallback: null,
         hardwareMode: hardwareMode === "cpu" ? "cpu" : "auto",
         waitingForQueue: queueSongRunning(),
-        willSeparate: readsStems(runGenerator) && !separationIsCached(runDemucsSeparation, runGenerator),
+        willSeparate: readsStems(runGenerator) && !separationIsCached(runDemucsSeparation, runGenerator, runSettings.generation),
         generatorId: runSettings.generation.generatorId,
         // What a download in the run is for (the browser version fetches
         // what the model needs on its first run).
@@ -2526,6 +2565,7 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
           runUsesSourceChartSync ? null : runTimingSmoothing ? "smoothing on" : "smoothing off",
           runSourceTransform.label,
           readsStems(runGenerator) ? runDemucsSeparation?.name || "Default separation" : null,
+          runsStemhq ? "BS-RoFormer SW" : null,
           selectedPreset.name,
           runSeed == null ? "random seed" : `seed ${runSeed}`,
         ].filter(Boolean).join(" · "),
@@ -3010,6 +3050,12 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
   // model that reads lyrics carries them too. One waiting run per part.
   const queuePartRun = (part, lyrics = null) => {
     if (partQueue.some((item) => item.part === part) || runningPart === part) return;
+    // The run's separation depends on the SW tool's answer (the console
+    // holds Generate until it's in).
+    if (stemhqStatusNow() === undefined) {
+      void loadStemhqStatus();
+      return;
+    }
     const settings = part === "guitar"
       ? buildRunSettings()
       : withLyrics(buildRunSettings(null, partGenerators[part], part), partGenerators[part], lyrics);
@@ -3089,6 +3135,9 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
       setGeneratorId(takeGeneratorId);
     }
     setGenerationControls(controls);
+    // Its separation too, where the model takes the choice: the SW tool's
+    // stems, or the model's own.
+    if (takesSeparationChoice(takeGenerator)) selectSeparation("guitar", generation.separation === STEMHQ ? STEMHQ : MELSPLIT);
     const demucsId = version.meta?.demucsId || version.provenance?.sourceSeparation?.id || version.settings?.demucsSeparation?.id || "";
     if (demucsId && demucsArtifacts.some((artifact) => artifact.id === demucsId) && demucsId !== activeDemucsArtifact?.id) {
       void selectDemucsSeparation(demucsId);
@@ -3100,6 +3149,7 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
       badge: decorated?.badge || version.badge,
       controls: JSON.stringify(controls),
       generatorId: generatorAvailable ? takeGeneratorId : generatorId,
+      separation: generation.separation === STEMHQ ? STEMHQ : MELSPLIT,
     });
     setStatusMsg(generatorAvailable || !takeGeneratorId ? "" : t("That take's model isn't installed. Its other settings are loaded."));
   };
@@ -3107,6 +3157,7 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
     reusedFrom
       && reusedFrom.generatorId === generatorId
       && reusedFrom.controls === JSON.stringify(generationControls)
+      && (!reusedFrom.separation || reusedFrom.separation === separationFor("guitar").value)
   );
   const currentRunSettings = buildRunSettings();
   const currentGeneration = currentRunSettings.generation;
@@ -4166,6 +4217,9 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
     partGenerators,
     partGeneratorChoicesFor,
     selectPartGenerator,
+    separationFor,
+    selectSeparation,
+    stemhqStatus,
     partInpaints: (part) => partCanInpaint(generators, part),
     toggleCompareMode,
     exitCompare,

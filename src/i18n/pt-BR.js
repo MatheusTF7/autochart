@@ -1745,4 +1745,16 @@ export default {
   "Vocals Small": "Voz Pequena",
   "Vocals Large": "Voz Grande",
   "The parts this export saved as their own files couldn't be put back into the song, so its audio is missing them.": "As partes que esta exportação salvou em arquivos separados não puderam voltar para a música, então o áudio dela está sem elas.",
+
+  // BS-RoFormer SW separation (Generate consoles, Settings)
+  "Cleaner stems, separated once per song": "Faixas mais limpas, separadas uma vez por música",
+  "The model's own stems": "As faixas do próprio modelo",
+  "Checking the stem separation tool…": "Verificando a ferramenta de separação de faixas…",
+  "Ready on {gpu}": "Pronta na {gpu}",
+  "Not set up yet: run “python main.py setup” in its folder": "Ainda não preparada: rode “python main.py setup” na pasta dela",
+  "Can't separate here: {problem}": "Não consegue separar aqui: {problem}",
+  "unknown problem": "problema desconhecido",
+  "Stem separation": "Separação de faixas",
+  "Check again": "Verificar de novo",
+  "Fretformer 3 and Vocals models can read their stems from it: pick it per part in Generate.": "Os modelos Fretformer 3 e Voz podem ler as faixas dela: escolha por parte em Gerar.",
 };

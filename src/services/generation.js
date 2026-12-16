@@ -4,6 +4,7 @@ import { exportCover } from "../lib/coverArt/exportCover.js";
 import { getSongRecord, loadCoverBlob, updateSongRecord } from "./songLibrary.js";
 import { partTakeUpdate, wantsSongSections } from "../../shared/partTake.js";
 import { noteInstalledGenerators } from "../data/generationSettings.js";
+import { separationPayload } from "../data/separationChoice.js";
 import {
   electronEngine,
   electronFiles,
@@ -211,6 +212,9 @@ async function startChart(input) {
     // Where the vocals run's lyrics came from: a count field only.
     ...(input.lyricsOrigin ? { lyricsOrigin: input.lyricsOrigin } : {}),
     demucsSeparation: input.demucsSeparation,
+    // BS-RoFormer SW in place of the model's own separation (desktop only):
+    // the run's generation settings say (src/data/separationChoice.js).
+    ...(separationPayload(input.generation) ? { separation: separationPayload(input.generation) } : {}),
     sourceTransform: input.sourceTransform,
     sourceChart: input.sourceChart,
     title: input.metadata?.title,
@@ -298,8 +302,21 @@ export async function prepareDemucs(input) {
       sourceTransform: input.sourceTransform,
       title: input.metadata?.title,
       needStems: Boolean(input.needStems),
+      ...(input.separation?.backend === "stemhq" ? { separation: { backend: "stemhq" } } : {}),
     });
   });
+}
+
+// Whether the BS-RoFormer SW separation can run on this computer:
+// { installed, ready, problem, gpu, toolDir, stemSet }, or null outside the
+// desktop app. The answer is kept; refresh asks the tool again.
+export async function getStemhqStatus({ refresh = false } = {}) {
+  if (!hasElectronEngine() || !electronEngine()?.stemhqStatus) return null;
+  try {
+    return await electronEngine().stemhqStatus({ refresh: Boolean(refresh) });
+  } catch {
+    return null;
+  }
 }
 
 // Stores the mel tables an exported project brought (tables: [{ stemSet,

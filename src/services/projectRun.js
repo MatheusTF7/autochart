@@ -10,6 +10,14 @@ export function generatorStemSetId(generator = null) {
   return separation.cacheSubdir ? String(separation.stemSet || separation.cacheSubdir) : "htdemucs";
 }
 
+// The stem set a run's stems come from: the BS-RoFormer SW set when its
+// generation settings ask for that separation (src/data/separationChoice.js),
+// else the generator's own.
+export const STEMHQ_STEM_SET_ID = "stemhq_sw";
+export function runStemSetId(generator = null, generation = null) {
+  return generation?.separation === "stemhq" ? STEMHQ_STEM_SET_ID : generatorStemSetId(generator);
+}
+
 // False for a model that reads only the mix (Lite): its runs skip separation.
 export function readsStems(generator) {
   return generator?.capabilities?.usesStemCache !== false;

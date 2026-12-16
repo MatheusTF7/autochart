@@ -635,6 +635,9 @@ export function buildGenerationSettings({
   generator = null,
   defaultTimingDetector = DEFAULT_TIMING_DETECTOR_ID,
   part = "guitar",
+  // "stemhq": the run's stems come from the BS-RoFormer SW tool
+  // (src/data/separationChoice.js); anything else is the model's own.
+  separation = "",
 } = {}) {
   const preset = generatorHasSampling(generator)
     ? getGenerationPreset(controls.presetId, part)
@@ -649,6 +652,7 @@ export function buildGenerationSettings({
       // A part run stamps its part, so take names and recipes read the
       // sampling table that part ran with.
       ...(part !== "guitar" ? { part } : {}),
+      ...(separation === "stemhq" ? { separation: "stemhq" } : {}),
       modified: isGenerationModified(controls, generator, { defaultTimingDetector, part }),
       controls: {
         difficulty: resolved.difficulty,
@@ -705,6 +709,8 @@ function generationDisplayParts(generation, { compact = false, generator = null 
   const allowsSampling = generator ? generatorHasSampling(generator) : part !== "vocals";
   const parts = [];
   if (difficulty) parts.push(t(getGenerationDifficulty(difficulty).name));
+  // Stems from the BS-RoFormer SW tool (a proper name, the same in every language).
+  if (generation.separation === "stemhq") parts.push(compact ? "SW" : "BS-RoFormer SW");
   if (allowsSampling && (generation.presetName !== "Standard" || preset.id !== "standard")) {
     parts.push(t(generation.presetName || preset.name));
   }

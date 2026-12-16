@@ -1,14 +1,17 @@
 "use strict";
 
-// Experimental, desktop only: BS-RoFormer SW separation (tools/autochart-stemhq)
-// in place of Fretformer 3 Melsplit, for models whose stems come from a mel
-// stem model. Off unless AUTOCHART_SEPARATION=stemhq. The six stems come back
-// as audio (FLAC), go through the transcriber's mel graph as Fretformer 2's
-// Demucs stems do (makeMelTables), and the note models read those tables.
-// See docs/autochart_integracao_stems_hq.md.
+// Desktop only: BS-RoFormer SW separation (tools/autochart-stemhq) in place
+// of Fretformer 3 Melsplit, for models whose stems come from a mel stem
+// model. The six stems come back as audio (FLAC), go through the
+// transcriber's mel graph as Fretformer 2's Demucs stems do (makeMelTables),
+// and the note models read those tables. See docs/autochart_integracao_stems_hq.md.
 //
-//   AUTOCHART_SEPARATION      melsplit (default) | stemhq | roundtrip (Melsplit's
-//                             own stems rendered to audio and made into tables
+// The app asks for it per job: job.separation = { backend: "stemhq", toolDir }
+// (electron/stemhqTool.cjs). These variables override the job, for the A/B
+// script (scripts/stemhq-ab.cjs) and other experiments:
+//
+//   AUTOCHART_SEPARATION      melsplit | stemhq | roundtrip (Melsplit's own
+//                             stems rendered to audio and made into tables
 //                             the way SW stems are: tests that conversion)
 //   AUTOCHART_STEMHQ_ADAPTER  clamp (default: each stem's mel held under the
 //                             mix's, as Melsplit's always is) | raw
@@ -17,6 +20,8 @@
 //                             the mix, as with Melsplit)
 //   AUTOCHART_STEMHQ_DIR      the tool's folder (default <repo>/tools/autochart-stemhq)
 //   AUTOCHART_STEMHQ_PYTHON   its Python (default the folder's .venv)
+//
+// A job's separation (not the variables) always runs clamp + audio.
 
 const fs = require("fs");
 const path = require("path");
@@ -40,24 +45,54 @@ function choice(env, key, allowed) {
   return raw;
 }
 
-// The experiment's settings, or null when the app's own separation runs.
-function stemhqConfig(engineRoot, env = process.env) {
-  const backend = String(env.AUTOCHART_SEPARATION || "").trim().toLowerCase();
-  if (!backend || backend === "melsplit") return null;
-  if (backend === "roundtrip") {
-    return { backend, adapter: choice(env, "AUTOCHART_STEMHQ_ADAPTER", ["raw", "clamp"]), vocals: "mask" };
-  }
-  if (backend !== "stemhq") throw new Error(`AUTOCHART_SEPARATION must be melsplit, stemhq or roundtrip (got ${backend})`);
-  const toolDir = path.resolve(env.AUTOCHART_STEMHQ_DIR || path.join(engineRoot, "..", "tools", "autochart-stemhq"));
-  const venvPython = path.join(toolDir, ".venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
+// The separation as the app keeps it: one stem set beside the mel stem
+// model's, in its own folder of the separation workspace
+// (electron/engineManager.cjs manifestStemSets lists it).
+const STEM_SET_ID = "stemhq_sw";
+const STEM_CACHE_SUBDIR = "stems_stemhq_sw";
+// The adapter and vocal source a job's separation runs with.
+const APP_ADAPTER = "clamp";
+const APP_VOCALS = "audio";
+const BACKENDS = Object.freeze(["melsplit", "stemhq"]);
+
+function defaultToolDir(engineRoot) {
+  return path.resolve(engineRoot, "..", "tools", "autochart-stemhq");
+}
+
+function toolPython(toolDir) {
+  return path.join(toolDir, ".venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
+}
+
+function toolConfig(toolDir, env, adapter, vocals) {
   return {
-    backend,
+    backend: "stemhq",
     toolDir,
     script: path.join(toolDir, "main.py"),
-    python: path.resolve(env.AUTOCHART_STEMHQ_PYTHON || venvPython),
-    adapter: choice(env, "AUTOCHART_STEMHQ_ADAPTER", ADAPTERS),
-    vocals: choice(env, "AUTOCHART_STEMHQ_VOCALS", VOCAL_SOURCES),
+    python: path.resolve(env.AUTOCHART_STEMHQ_PYTHON || toolPython(toolDir)),
+    adapter,
+    vocals,
   };
+}
+
+// The separation a job runs with, or null for the model's own (Melsplit).
+// The environment, when it names one, overrides the job.
+function stemhqConfig(engineRoot, job = null, env = process.env) {
+  const backend = String(env.AUTOCHART_SEPARATION || "").trim().toLowerCase();
+  if (backend) {
+    if (backend === "melsplit") return null;
+    if (backend === "roundtrip") {
+      return { backend, adapter: choice(env, "AUTOCHART_STEMHQ_ADAPTER", ["raw", "clamp"]), vocals: "mask" };
+    }
+    if (backend !== "stemhq") throw new Error(`AUTOCHART_SEPARATION must be melsplit, stemhq or roundtrip (got ${backend})`);
+    const toolDir = path.resolve(env.AUTOCHART_STEMHQ_DIR || job?.separation?.toolDir || defaultToolDir(engineRoot));
+    return toolConfig(toolDir, env, choice(env, "AUTOCHART_STEMHQ_ADAPTER", ADAPTERS), choice(env, "AUTOCHART_STEMHQ_VOCALS", VOCAL_SOURCES));
+  }
+  const requested = job?.separation && typeof job.separation === "object" ? job.separation : null;
+  const jobBackend = String(requested?.backend || "").trim().toLowerCase();
+  if (!jobBackend || jobBackend === "melsplit") return null;
+  if (jobBackend !== "stemhq") throw new Error(`Unknown separation: ${jobBackend} (expected ${BACKENDS.join(" or ")})`);
+  const toolDir = path.resolve(String(requested.toolDir || "") || env.AUTOCHART_STEMHQ_DIR || defaultToolDir(engineRoot));
+  return toolConfig(toolDir, env, APP_ADAPTER, APP_VOCALS);
 }
 
 // A finished separation's stemhq.json in dir, checked against the contract,
@@ -118,7 +153,7 @@ const PROGRESS_BAR = /\d+%\|/;
 function runSeparation(config, { input, outputDir, ffmpeg = null, onEvent = null, onLog = null }) {
   return new Promise((resolve, reject) => {
     if (!fs.existsSync(config.script)) {
-      reject(new Error(`stemhq: ${config.script} not found (AUTOCHART_STEMHQ_DIR)`));
+      reject(new Error(`stemhq: ${config.script} not found: the BS-RoFormer SW tool is not in ${config.toolDir}`));
       return;
     }
     if (!fs.existsSync(config.python)) {
@@ -185,6 +220,69 @@ function runSeparation(config, { input, outputDir, ffmpeg = null, onEvent = null
   });
 }
 
+// `main.py check`: whether the tool can separate here (its Python, the
+// model, CUDA). Resolves with { installed, ready, problem, ... }; never
+// rejects. The check imports torch, so it takes a few seconds.
+function checkTool(toolDir, { timeoutMs = 120000, env = process.env } = {}) {
+  const dir = path.resolve(toolDir);
+  const script = path.join(dir, "main.py");
+  const python = path.resolve(env.AUTOCHART_STEMHQ_PYTHON || toolPython(dir));
+  const base = { toolDir: dir, installed: false, ready: false, problem: null, gpu: null, torch: null, checkedAt: Date.now() };
+  if (!fs.existsSync(script)) return Promise.resolve({ ...base, problem: "not-installed" });
+  if (!fs.existsSync(python)) return Promise.resolve({ ...base, installed: true, problem: "not-set-up" });
+  return new Promise((resolve) => {
+    let out = "";
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve({ ...base, installed: true, ...value, checkedAt: Date.now() });
+    };
+    let child;
+    try {
+      child = spawn(python, [script, "check"], {
+        cwd: dir,
+        stdio: ["ignore", "pipe", "ignore"],
+        windowsHide: true,
+        env: { ...env, PYTHONUNBUFFERED: "1", PYTHONIOENCODING: "utf-8" },
+      });
+    } catch (err) {
+      finish({ problem: `could not start ${python}: ${err.message}` });
+      return;
+    }
+    const timer = setTimeout(() => {
+      child.kill();
+      finish({ problem: "the check timed out" });
+    }, timeoutMs);
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => { out += chunk; });
+    child.on("error", (err) => finish({ problem: `could not start ${python}: ${err.message}` }));
+    child.on("close", (code) => {
+      let report = null;
+      for (const candidate of [out, ...out.trim().split(/\r?\n/).reverse()]) {
+        try {
+          report = JSON.parse(candidate);
+          break;
+        } catch {
+          /* not the report */
+        }
+      }
+      if (!report || typeof report !== "object") {
+        finish({ problem: code === EXIT_NOT_SET_UP ? "not-set-up" : `the check failed (exit code ${code})` });
+        return;
+      }
+      finish({
+        ready: report.ready === true,
+        problem: report.ready === true ? null : String(report.problem || (code === EXIT_NOT_SET_UP ? "not-set-up" : "not ready")),
+        gpu: report.packages?.gpu || null,
+        torch: report.packages?.torch || null,
+        tool: report.tool || null,
+      });
+    });
+  });
+}
+
 module.exports = {
   STEMS,
   ADAPTERS,
@@ -192,7 +290,12 @@ module.exports = {
   ADAPTER_VERSION,
   MANIFEST_FILE,
   TABLES_INFO_FILE,
+  STEM_SET_ID,
+  STEM_CACHE_SUBDIR,
+  BACKENDS,
+  defaultToolDir,
   stemhqConfig,
+  checkTool,
   readSeparation,
   tablesKey,
   readTablesInfo,

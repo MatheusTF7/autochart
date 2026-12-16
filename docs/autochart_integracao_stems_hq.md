@@ -332,23 +332,27 @@ Decisões tiradas do A/B (§8.3):
 
 ### 9.2. Etapas
 
-**Etapa 1: engine lê a escolha do job** (sem UI)
+**Etapa 1: engine lê a escolha do job** (sem UI) — **feita**
 - `job.generation.separation = { backend: "melsplit" | "stemhq" }`. `stemhqConfig` passa a ler o job. A variável `AUTOCHART_SEPARATION` continua valendo como sobreposição, para o script de A/B.
 - Adaptador fixo em `clamp`. O vocal ouve o áudio SW (`audio`). `clamp-mask` e `raw` ficam só pela variável de ambiente.
 - Os FLACs e as tabelas do SW passam a ficar **dentro do workspace da separação** (`<workspace>/stemhq_sw/`), não mais em `<cacheDir>/stemhq/`. Assim o `separationStemSets` do Electron encontra o conjunto como encontra os outros: os 6 FLACs servem de `stems` e o `mel-tables.bin` de `melTables`.
 - `prepare-demucs` também aceita `backend: "stemhq"`, para separar sem gerar. É usado pela exportação e pela aba Separation.
 
-**Etapa 2: Electron conhece a ferramenta**
-- Configuração `settings.stemhq = { toolDir }`. O padrão é `tools/autochart-stemhq` dentro do repositório; o Python é sempre o `.venv` dela.
-- O estado da ferramenta vem de `main.py check` (pronta, GPU, problema). Ele é guardado em cache e atualizado ao abrir Settings, e chega ao renderer pelo preload.
-- Em Settings, uma linha "Separação BS-RoFormer SW" com o estado e o botão "Verificar". Instalar pela UI fica fora desta etapa (ver §9.4).
+**Etapa 2: Electron conhece a ferramenta** — **feita**
+- Configuração `settings.stemhqFolder`: vazia é `tools/autochart-stemhq` dentro do repositório (ou `AUTOCHART_STEMHQ_DIR`); o Python é sempre o `.venv` dela. O job recebe `separation: { backend: "stemhq", toolDir }` (`electron/stemhqTool.cjs`).
+- O estado da ferramenta vem de `main.py check` (instalada, pronta, GPU, problema). Ele é guardado até ser pedido de novo (`refresh`) e chega ao renderer por `getStemhqStatus` (`src/services/generation.js`), via `engine:stemhqStatus`.
+- O SW é listado pelo app como o conjunto `stemhq_sw` (`engineManager.cjs`), e a pasta dele é ignorada pela busca do conjunto padrão.
+- Teste: `npm run test:stemhq`. Sem SW, a chart é idêntica byte a byte à do commit `5d23510`.
 
-**Etapa 3: escolha ao gerar**
-- No console de cada parte, um seletor "Separação: Melsplit / BS-RoFormer SW" ao lado do modelo. Ele aparece só para modelos que leem os stems Mel (Fretformer 3 e Vocals) e só com a ferramenta pronta.
-- A escolha é lembrada por parte, como o modelo (`partPicks`). O padrão é o da lista acima.
-- O take grava `settings.generation.separation`, e o nome ganha "(SW)". "Usar configurações" de um take restaura também a separação.
-- A fila da Library (`QueuePanel.jsx` `ModelPick`) segue a mesma escolha por parte.
-- O Inpaint de um take usa a separação desse take, porque as tabelas precisam ser as mesmas com que ele foi gerado.
+**Etapa 3: escolha ao gerar** — **feita**
+- Em Settings, um cartão "Stem separation" com o estado da ferramenta (pronta, a GPU, o problema), a pasta e o botão "Check again". Ele aparece só com a ferramenta instalada. Instalar pela UI fica fora (ver §9.4).
+- No console de cada parte, o campo "Separation: Melsplit / BS-RoFormer SW" (`Console.jsx`). Ele aparece só para modelos que leem os stems Mel (`generator.separation.model === "mel-stems"`: Fretformer 3 e Vocals) e só com a ferramenta pronta. Enquanto o `check` não respondeu, "Generate" espera ("Checking the stem separation tool…").
+- A escolha é lembrada por parte (`src/data/separationChoice.js`, `localStorage autochart.separation.<parte>`). O padrão é Melsplit na guitarra e na bateria e SW no baixo e no vocal.
+- O pedido vai em `generation.separation = "stemhq"` (ausente para a separação do próprio modelo). O engine devolve no resultado a separação que de fato rodou, e o take a guarda em `settings.generation.separation`. O nome ganha "SW" ("Fretformer 3 Bass Expert SW #2").
+- "Use settings" restaura também a separação. No app ele só existe para os takes de guitarra; nas outras partes já era desligado.
+- A fila da Library segue a mesma escolha por parte e procura a separação no conjunto certo (`runStemSetId`).
+- Inpaint: não se aplica. Ele existe só nas famílias Fretformer 2 e Lite, que separam com Demucs, e não com stems Mel.
+- Verificado no app (Electron, demo de 30 s, ferramenta real na RTX 4070): o cartão de Settings, os padrões por parte, a troca lembrada, um take de baixo e um de guitarra com SW, a segunda geração reaproveitando a separação (3–4 s) e "Use settings" voltando para SW.
 
 **Etapa 4: exportação com os stems SW**
 - Se a separação da música (no lead-in da exportação) tem o conjunto `stemhq_sw` com os FLACs, cada parte exportada é **o arquivo SW** (dividido pelo ganho de `stemhq.json`). O `song.ogg` é a mistura menos os stems exportados. O que o SW deixou de fora fica no `song.ogg`, e a soma dos arquivos continua sendo a música.

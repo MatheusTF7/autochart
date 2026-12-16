@@ -375,7 +375,7 @@ async function onnxSeparate(job, jobPath, { command, generator = null }) {
   const tablesPath = path.join(stemDir, onnxLib.MEL_TABLES_FILE);
   const keepStems = Boolean(job.keepStems || job.needStems);
   if (onnxLib.usesMelStems(manifest)) {
-    const stemhqSettings = stemhq.stemhqConfig(ENGINE_ROOT);
+    const stemhqSettings = stemhq.stemhqConfig(ENGINE_ROOT, job);
     if (stemhqSettings?.backend === "roundtrip") {
       return roundtripSeparate(onnxLib, manifest, job, stemhqSettings, {
         cacheDir, workspace, stemDir, tablesPath, outputDir, prepareResultPath, requestedDevice, keepStems,
@@ -672,12 +672,26 @@ async function melStemsSeparate(onnxLib, manifest, job, ctx) {
   return { ...prepareOutput, melTables, demucsModel: recipe.model, songMapShown };
 }
 
-// Experimental (engine/lib/stemhq.cjs, AUTOCHART_SEPARATION=stemhq): a model
-// whose stems come from Melsplit gets them from BS-RoFormer SW instead. The
-// SW stems are kept as FLAC under <cacheDir>/stemhq/<song>/ (outside the
-// separation workspaces, so the app never takes them for its own), and each
-// adapter's tables beside them in tables_<adapter>/. Timing is untouched: the
-// beat finder reads the mix.
+// BS-RoFormer SW (engine/lib/stemhq.cjs; job.separation, or
+// AUTOCHART_SEPARATION=stemhq): a model whose stems come from Melsplit gets
+// them from SW instead. The SW stems are kept as FLAC in the separation
+// workspace, in their own stem set's folder (<workspace>/stems_stemhq_sw/<song>/),
+// where the app finds them as it finds the other stem sets; the app's tables
+// (clamp) sit beside them, another adapter's in tables_<adapter>/. Timing is
+// untouched: the beat finder reads the mix.
+// Separations made before the stems moved into the workspace
+// (<cacheDir>/stemhq/<song>/): their FLACs and stemhq.json move in, once,
+// rather than separating again. The tables are made again beside them.
+async function adoptLegacyStemhq(cacheDir, legacyDir, songDir, log) {
+  if (stemhq.readSeparation(songDir) || !stemhq.readSeparation(legacyDir)) return;
+  const legacy = stemhq.readSeparation(legacyDir);
+  await demucsWorkspaceSafety.ensureContainedDirectory(cacheDir, legacyDir, { create: false });
+  for (const file of [...Object.values(legacy.files), path.join(legacyDir, stemhq.MANIFEST_FILE)]) {
+    await fs.rename(file, path.join(songDir, path.basename(file)));
+  }
+  log(`stemhq: moved the stored separation from ${legacyDir} into the separation workspace`);
+}
+
 async function stemhqSeparate(onnxLib, manifest, job, config, ctx) {
   const { cacheDir, workspace, outputDir, prepareResultPath, requestedDevice, keepStems } = ctx;
   const log = (message) => emit({ type: "log", stage: "demucs", stream: "stdout", message });
@@ -687,13 +701,14 @@ async function stemhqSeparate(onnxLib, manifest, job, config, ctx) {
   const audioPath = path.resolve(job.audioPath);
   await assertFileExists(audioPath, "Audio for stem separation");
   const songDir = await demucsWorkspaceSafety.ensureContainedDirectory(
-    cacheDir, path.join(cacheDir, "stemhq", demucsCacheSlug(job))
+    cacheDir, path.join(workspace, stemhq.STEM_CACHE_SUBDIR, demucsCacheSlug(job))
   );
-  const tablesDir = await demucsWorkspaceSafety.ensureContainedDirectory(
-    cacheDir, path.join(songDir, `tables_${config.adapter}`)
-  );
+  await adoptLegacyStemhq(cacheDir, path.join(cacheDir, "stemhq", demucsCacheSlug(job)), songDir, log);
+  const tablesDir = config.adapter === "clamp"
+    ? songDir
+    : await demucsWorkspaceSafety.ensureContainedDirectory(cacheDir, path.join(songDir, `tables_${config.adapter}`));
   const tablesPath = path.join(tablesDir, onnxLib.MEL_TABLES_FILE);
-  log(`stemhq: EXPERIMENTAL separation with BS-RoFormer SW (adapter=${config.adapter}, vocals=${config.vocals}, tool=${config.toolDir})`);
+  log(`stemhq: separation with BS-RoFormer SW (adapter=${config.adapter}, vocals=${config.vocals}, tool=${config.toolDir})`);
 
   const audioSha256 = await sha256File(audioPath);
   let separation = job.forceDemucs ? null : stemhq.readSeparation(songDir);
@@ -1783,7 +1798,10 @@ async function generateOnnx(job, jobPath, { lifecycle = createGenerationLifecycl
       { rootDirectory: outputDir, label: "Chart report" }
     );
 
-    const generation = effectiveTranscriberGeneration(job, settings);
+    // The take keeps the separation it was made from, as this run did it, so
+    // its name and "Use settings" say so.
+    const ranStemhq = onnxLib.usesMelStems(manifest) && stemhq.stemhqConfig(ENGINE_ROOT, job)?.backend === "stemhq";
+    const generation = { ...effectiveTranscriberGeneration(job, settings), ...(ranStemhq ? { separation: "stemhq" } : {}) };
     const chartResult = {
       schemaVersion: 1,
       jobId: job.jobId,

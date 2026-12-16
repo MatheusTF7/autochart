@@ -9,6 +9,7 @@ const libraryStore = require("./libraryStore.cjs");
 const engineManager = require("./engineManager.cjs");
 const { persistGeneratedTake, songSectionsWanted } = require("./generatedTake.cjs");
 const hardwareProbe = require("./hardwareProbe.cjs");
+const stemhqTool = require("./stemhqTool.cjs");
 const modelManager = require("./modelManager.cjs");
 const settingsStore = require("./settingsStore.cjs");
 const assetInstaller = require("./assetInstaller.cjs");
@@ -756,6 +757,12 @@ function registerIpcHandlers() {
     return hardwareProbe.probeHardware(await readAppSettings());
   });
 
+  // Whether the BS-RoFormer SW separation can run here (electron/stemhqTool.cjs).
+  ipcMain.handle("engine:stemhqStatus", async (_event, options = {}) => {
+    const refresh = Boolean(options && typeof options === "object" && options.refresh);
+    return stemhqTool.stemhqStatus(await readAppSettings(), { refresh });
+  });
+
   // Renderer counts (edit sessions, timed-lyrics takes): one payload from a
   // known window, fire and forget; the gate is checked in usageCounts.
   ipcMain.on("usage:count", (event, payload) => {
@@ -1379,6 +1386,12 @@ if (hasSingleInstanceLock) {
     feedbackModule.setActive(feedback);
     registerMediaProtocol();
     createWindow();
+    // The SW separation tool's check imports torch (a few seconds): start it
+    // now so Generate has the answer by the time it asks (stemhqTool.cjs).
+    // A release smoke run has no tool to look for.
+    if (!releaseSmokePaths) {
+      readAppSettings().then((settings) => stemhqTool.stemhqStatus(settings)).catch(() => {});
+    }
     app.on("activate", () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();
       else focusPrimaryWindow();

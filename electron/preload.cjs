@@ -191,6 +191,7 @@ contextBridge.exposeInMainWorld("autochart", {
     decodeAudioWindow: (payload) => invoke("engine:decodeAudioWindow", payload),
     cancelAudioWindows: (payload) => invoke("engine:cancelAudioWindows", payload),
     seedSeparation: (payload) => invoke("engine:seedSeparation", payload),
+    stemhqStatus: (options) => invoke("engine:stemhqStatus", options),
     onJobEvent: (callback) => {
       const listener = (_event, payload) => callback(payload);
       ipcRenderer.on("engine:jobEvent", listener);

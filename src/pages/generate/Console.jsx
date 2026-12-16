@@ -17,6 +17,7 @@ import { PART_BY_ID, isBetaGenerator } from "../../data/modelFamilies.js";
 import { t } from "../../i18n/index.js";
 import { modelLabel } from "../../data/humanLabels.js";
 import { generatorDifficultyIds } from "../../services/projectRun.js";
+import { SEPARATIONS, SEPARATION_LABELS, STEMHQ } from "../../data/separationChoice.js";
 
 // The drum model's prompt flags: whether the generated part marks ghost notes
 // and accents, fills, and rolls and swells. Each is Off / On / Auto (the model
@@ -156,6 +157,8 @@ export default function Console({ project, parts = null }) {
   // What keeps this part from running at all, whatever the queue is doing.
   const generateReason = modelsLoading
     ? t("Checking models…")
+    : project.stemhqStatus === undefined
+    ? t("Checking the stem separation tool…")
     : !sourceAudioFile
     ? t("Choose a media file first.")
     : !generatorId
@@ -181,6 +184,10 @@ export default function Console({ project, parts = null }) {
             : modelDownload.waiting ? t("Another model is downloading.") : ""
           : generateReason;
   const queuePart = () => project.queuePartRun(part, onVocals ? parts.lyrics.forModel : null);
+  // Where this part's stems come from: the model's own separation or the
+  // BS-RoFormer SW tool's, offered where the model reads mel stems and the
+  // tool is ready here (src/data/separationChoice.js).
+  const separation = project.separationFor ? project.separationFor(part) : { offered: false, value: "" };
 
   return (
     <aside className="console-rail">
@@ -260,6 +267,30 @@ export default function Console({ project, parts = null }) {
                 <div className="model-plate-warning">{modelDownload?.message || selectedGeneratorSetup.message}</div>
               )}
             </div>
+
+            {separation.offered && (
+              <div className="variant-field generation-field separation-field">
+                <div className="field-line">
+                  <label id={`separation-label-${part}`}>{t("Separation")}</label>
+                  <small>{separation.value === STEMHQ ? t("Cleaner stems, separated once per song") : t("The model's own stems")}</small>
+                </div>
+                <div className="seed-mode" role="radiogroup" aria-labelledby={`separation-label-${part}`}>
+                  {SEPARATIONS.map((id) => (
+                    <button
+                      key={id}
+                      type="button"
+                      role="radio"
+                      aria-checked={separation.value === id}
+                      className={separation.value === id ? "active" : ""}
+                      onClick={() => project.selectSeparation(part, id)}
+                      disabled={lock}
+                    >
+                      {SEPARATION_LABELS[id]}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {onVocals && (
               <LyricsField lyrics={parts.lyrics} disabled={lock} />

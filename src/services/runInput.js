@@ -14,8 +14,8 @@ import { versionLeadInMs } from "../../shared/projectFile.js";
 import { FINAL_SLOT_ORDER, emptyFinalSlots } from "./finalChart.js";
 import {
   generatorDifficultyIds,
-  generatorStemSetId,
   hasSeparation,
+  runStemSetId,
   sourceChartPayloadFromVersions,
 } from "./projectRun.js";
 import { DEFAULT_DEMUCS_ID, newVersionId } from "./songSchema.js";
@@ -55,7 +55,9 @@ export function withLyrics(settings, generator, lyrics) {
 
 // Picks the reusable separation artifact for a part's generator and source
 // transform, preferring one that already holds that generator's stem set.
-export function separationForPart(record, generator = null, sourceTransform = NO_LEAD_IN) {
+// generation: the run's settings, whose separation may name another stem set
+// than the generator's own (BS-RoFormer SW, projectRun.js runStemSetId).
+export function separationForPart(record, generator = null, sourceTransform = NO_LEAD_IN, generation = null) {
   const demucs = record?.sourceArtifacts?.demucs || {};
   const variantKey = sourceTransform?.key || NO_LEAD_IN.key;
   const items = Array.isArray(demucs.items) ? demucs.items : [];
@@ -67,7 +69,7 @@ export function separationForPart(record, generator = null, sourceTransform = NO
     variantKey === NO_LEAD_IN.key ? demucs.activeId : "",
     DEFAULT_DEMUCS_ID,
   ].filter(Boolean);
-  const stemSetId = generatorStemSetId(generator);
+  const stemSetId = runStemSetId(generator, generation);
   const byId = (id) => compatible.find((artifact) => artifact.id === id && reusable(artifact)) || null;
   for (const id of preferredIds) {
     const found = byId(id);
@@ -95,6 +97,8 @@ export function buildPartRunSettings({
   lyrics = null,
   sourceTransform = NO_LEAD_IN,
   part = "guitar",
+  // "stemhq" for stems from the BS-RoFormer SW tool (src/data/separationChoice.js).
+  separation = "",
 }) {
   const versions = Array.isArray(record?.versions) ? record.versions : [];
   const sourceChart = sourceChartPayloadFromVersions(versions, record);
@@ -121,6 +125,7 @@ export function buildPartRunSettings({
     defaultTimingDetector,
     controls: mergedControls,
     part,
+    separation,
   });
   const effectiveTransform = built.generation.resolved.timingDetector === SOURCE_CHART_TIMING_DETECTOR_ID
     ? NO_LEAD_IN
@@ -179,6 +184,7 @@ export function buildPartJobInput({
   hardwareMode = "auto",
   replaceFinal = false,
   sourceTransform = NO_LEAD_IN,
+  separation = "",
 }) {
   const partRun = Boolean(PART_BY_ID[part]?.ownTakes);
   const runSettings = buildPartRunSettings({
@@ -188,6 +194,7 @@ export function buildPartJobInput({
     lyrics,
     sourceTransform,
     part,
+    separation,
   });
   const { title, artist, album, year, genre } = record?.meta || {};
   return {
@@ -198,7 +205,7 @@ export function buildPartJobInput({
     audioName: audioSource?.name || "",
     difficulty: runSettings.difficulty,
     generation: runSettings.generation,
-    demucsSeparation: separationForPart(record, generator, runSettings.sourceTransform),
+    demucsSeparation: separationForPart(record, generator, runSettings.sourceTransform, runSettings.generation),
     sourceTransform: runSettings.sourceTransform,
     sourceChart: runSettings.sourceChart,
     metadata: { title, artist, album, year, genre, charter: "Autochart" },

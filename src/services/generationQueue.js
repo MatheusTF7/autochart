@@ -32,13 +32,23 @@ import {
 } from "./generation.js";
 import { toRomajiLyrics } from "./jaReadings.js";
 import { findSongLyrics, lookupSong, searchLyrics } from "./lyricsLookup.js";
-import { generatorDifficultyIds, generatorStemSetId, readsStems } from "./projectRun.js";
+import { generatorDifficultyIds, readsStems, runStemSetId } from "./projectRun.js";
+import { runSeparation } from "../data/separationChoice.js";
+import { loadStemhqStatus, stemhqStatusNow } from "./stemhqStatus.js";
 import { buildPartJobInput, buildTimedLyricsTake, initialPartSlots } from "./runInput.js";
 import { hasElectronEngine, isWebApp } from "./runtimeBridge.js";
 import { count } from "./usageCounts.js";
 import { getSongRecord, getStoredAssetSource, readSongAudioSeconds, updateSongRecord } from "./songLibrary.js";
 import { msg, t, tn } from "../i18n/index.js";
 import { languageCode } from "../../shared/usageFields.js";
+
+// The stem set a part's runs read: the part's separation pick (the same one
+// its Generate console shows, src/data/separationChoice.js) where the
+// BS-RoFormer SW tool can stand in, else the model's own. The plan reads the
+// tool's answer as it stands; a run waits for it (partJobInput).
+function partStemSetId(part, gen, status = stemhqStatusNow()) {
+  return runStemSetId(gen, { separation: runSeparation({ part, generator: gen, status }) });
+}
 
 // Where lyrics may say they came from; anything else counts as pasted.
 const LYRICS_ORIGINS = new Set(["pasted", "lookup", "lrc"]);
@@ -442,14 +452,14 @@ function plan(item) {
     if (run.status === "running") {
       const gen = state.generators[run.part];
       if (gen && readsStems(gen) && !(run.part === "vocals" && state.settings.parts.vocals.mode === "timed")) {
-        stemSetsReady.add(generatorStemSetId(gen));
+        stemSetsReady.add(partStemSetId(run.part, gen));
       }
     }
   }
   const partNeedsSep = (part) => {
     if (part === "vocals" && state.settings.parts.vocals.mode === "timed") return false;
     const gen = state.generators[part];
-    return Boolean(gen && readsStems(gen) && !stemSetsReady.has(generatorStemSetId(gen)));
+    return Boolean(gen && readsStems(gen) && !stemSetsReady.has(partStemSetId(part, gen)));
   };
   const orderedParts = [
     ...activeParts.filter((part) => partNeedsSep(part)),
@@ -471,7 +481,7 @@ function plan(item) {
         || newRun(part, difficulty);
       const usesStems = !(part === "vocals" && state.settings.parts.vocals.mode === "timed")
         && (!gen || readsStems(gen));
-      const stemSet = generatorStemSetId(gen);
+      const stemSet = partStemSetId(part, gen);
       if (usesStems && !plannedStems.has(stemSet)) {
         run.separates = true;
         plannedStems.add(stemSet);
@@ -1300,6 +1310,9 @@ async function buildJobForRun(item, run) {
     difficulty: run.difficulty,
   });
 
+  // The tool's answer, waited for: a part that takes SW stems by default
+  // (bass, vocals) mustn't run on the model's own because it wasn't in yet.
+  const stemhqStatus = await loadStemhqStatus();
   return buildPartJobInput({
     record,
     audioSource,
@@ -1307,6 +1320,7 @@ async function buildJobForRun(item, run) {
     controls,
     part,
     lyrics,
+    separation: runSeparation({ part, generator, status: stemhqStatus }),
     jobId: run.jobId,
     hardwareMode: item.hardwareMode,
     // Guitar keeps queue replacement behavior; drums/bass/vocals fill empty slots.
@@ -1345,7 +1359,8 @@ async function runPartJob(item, run) {
       run.status = "done";
       const gen = state.generators[run.part];
       if (gen && readsStems(gen)) {
-        const stemSet = generatorStemSetId(gen);
+        // The stem set this run read, as its settings say.
+        const stemSet = runStemSetId(gen, input.generation);
         if (!item.separated.includes(stemSet)) item.separated.push(stemSet);
       }
     } else {

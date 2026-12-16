@@ -237,27 +237,50 @@ tables on first use, then loses its stems. Electron's `separationStemSets`
 reports `stemSets[id].melTables` for folders with tables and no stems, and
 the app treats those separations as done (`hasSeparation`).
 
-### Experimental: BS-RoFormer SW in place of Melsplit
+### BS-RoFormer SW in place of Melsplit (desktop, local use)
 
-Desktop only, off by default, for A/B tests (plan and findings:
-`docs/autochart_integracao_stems_hq.md`). With `AUTOCHART_SEPARATION=stemhq`
-in the environment the app starts with (Electron passes it to the engine), a
-model whose stems come from Melsplit (`stages.stems.format: mel_stems_v1`)
-gets them from `tools/autochart-stemhq` instead (`engine/lib/stemhq.cjs`,
-`stemhqSeparate` in `engine/bin/autochart-engine.cjs`): the tool's Python
-separates the job's audio into six 24-bit FLAC stems, and they become tables
-the way Demucs stems do (`makeMelTables`). `AUTOCHART_STEMHQ_ADAPTER=clamp`
-(default) holds each stem's mel at or under the mix's, as a mask-made
-separation's always is; `raw` keeps it as the stem's own.
-`AUTOCHART_STEMHQ_VOCALS=audio` (default) has the vocals model hear the SW
-vocal itself instead of the vocal mask applied to the mix (`mask`). Stems and
-tables live under `<cacheDir>/stemhq/<song>/` (tables in
-`tables_<adapter>/`, with `tables.json` naming what they were made from),
-outside the separation workspaces, so the app never takes them for Melsplit's;
-beats are untouched (the beat finder reads the mix). The tool must be set up
-first (`python main.py setup` in its folder); any failure fails the job, with
-no fallback to Melsplit. It watches the engine's process and stops when it
-dies. Exports and the Separation tab still use Melsplit's tables.
+Desktop only, for models whose stems come from Melsplit
+(`stages.stems.format: mel_stems_v1`); plan and A/B findings in
+`docs/autochart_integracao_stems_hq.md`. A job asks for it with
+`separation: { backend: "stemhq", toolDir }`: the renderer sends
+`separation: { backend: "stemhq" }` with `generateChart` or `prepareDemucs`
+(`src/services/generation.js`), and `electron/stemhqTool.cjs` fills in the
+tool's folder (`settings.stemhqFolder`, else `AUTOCHART_STEMHQ_DIR`, else the
+repository's `tools/autochart-stemhq`). No `separation` (or `melsplit`) is the
+model's own separation, as before.
+A chart result's `generation` carries `separation: "stemhq"` when the run
+used the SW stems, so the take keeps it (its name and "Use settings" read it).
+
+The engine (`engine/lib/stemhq.cjs`, `stemhqSeparate` in
+`engine/bin/autochart-engine.cjs`) has the tool's Python separate the job's
+audio into six 24-bit FLAC stems, which become tables the way Demucs stems do
+(`makeMelTables`), each stem's mel held at or under the mix's (`clamp`), and
+the vocals model hears the SW vocal itself. The stems, `stemhq.json`, and the
+tables (`mel-tables.bin`, `song_map.json`, `tables.json` naming what they were
+made from) live in the separation workspace's own stem set folder,
+`<workspace>/stems_stemhq_sw/<song>/`. `engineManager.cjs` lists it as the
+`stemhq_sw` stem set beside the model's own; its folder is skipped by the
+default (htdemucs) set's search, since it holds every htdemucs stem name too.
+A separation kept by older runs in `<cacheDir>/stemhq/<song>/` moves in once.
+Beats are untouched (the beat finder reads the mix). Any failure fails the
+job, with no fallback to Melsplit. The tool watches the engine's process and
+stops when it dies.
+
+`engine:stemhqStatus` (`window.autochart.engine.stemhqStatus`,
+`getStemhqStatus` in `src/services/generation.js`) says whether the tool can
+separate here: `main.py check` (its Python, the model, CUDA), kept until asked
+again with `{ refresh: true }`. The tool is set up by hand (`python main.py
+setup` in its folder) and isn't packaged.
+
+For experiments, environment variables override the job:
+`AUTOCHART_SEPARATION=melsplit|stemhq|roundtrip` (`roundtrip`: Melsplit's own
+stems rendered to audio and made into tables the same way, to test that
+conversion), `AUTOCHART_STEMHQ_ADAPTER=clamp|raw` and
+`AUTOCHART_STEMHQ_VOCALS=audio|mask`; `scripts/stemhq-ab.cjs` (`npm run
+ab:stemhq`) uses them. `npm run test:stemhq` checks the job's separation, the
+tool check, and an engine run on the demo with the tool's fake split.
+
+Exports and the Separation tab don't use the SW stems yet.
 
 ## Fretformer 2 Lite
 

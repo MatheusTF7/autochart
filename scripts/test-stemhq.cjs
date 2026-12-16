@@ -1,0 +1,300 @@
+#!/usr/bin/env node
+// The BS-RoFormer SW separation as the app runs it (engine/lib/stemhq.cjs,
+// electron/stemhqTool.cjs): the separation a job asks for, the tool check,
+// and a real engine run on the demo song with the job's separation (no
+// AUTOCHART_SEPARATION) and the tool's fake split (AUTOCHART_STEMHQ_FAKE=1,
+// no GPU): its stems and tables in the separation workspace's own stem set
+// folder, found there by the app, and not taken for the default stem set.
+//
+// Needs the tool's Python environment (tools/autochart-stemhq: python main.py
+// setup) and the Fretformer 3 Guitar model in local-models/ (or
+// AUTOCHART_MODELS_FOLDER); the run is skipped, with a note, without them.
+//
+//   npm run test:stemhq [-- --keep]
+"use strict";
+
+const assert = require("assert/strict");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const { spawn } = require("child_process");
+
+const ROOT = path.resolve(__dirname, "..");
+const ENGINE_ROOT = path.join(ROOT, "engine");
+const ENGINE_BIN = path.join(ENGINE_ROOT, "bin", "autochart-engine.cjs");
+const DEMO = path.join(ROOT, "fixtures", "demo", "autochart-demo-30s.wav");
+const GENERATOR_ID = "autochart.fretformer.v3-guitar-onnx";
+const keep = process.argv.includes("--keep");
+
+const stemhq = require("../engine/lib/stemhq.cjs");
+const stemhqTool = require("../electron/stemhqTool.cjs");
+const demucsWorkspace = require("../electron/demucsWorkspace.cjs");
+const engineManager = require("../electron/engineManager.cjs");
+
+function configChecks() {
+  const noEnv = {};
+  assert.equal(stemhq.stemhqConfig(ENGINE_ROOT, null, noEnv), null, "no job separation: the model's own");
+  assert.equal(stemhq.stemhqConfig(ENGINE_ROOT, { separation: { backend: "melsplit" } }, noEnv), null);
+  const fromJob = stemhq.stemhqConfig(ENGINE_ROOT, { separation: { backend: "stemhq", toolDir: "/somewhere/tool" } }, noEnv);
+  assert.equal(fromJob.backend, "stemhq");
+  assert.equal(fromJob.toolDir, path.resolve("/somewhere/tool"));
+  assert.equal(fromJob.adapter, "clamp", "a job's separation runs clamp");
+  assert.equal(fromJob.vocals, "audio", "a job's separation lets the vocals model hear the SW vocal");
+  const defaultDir = stemhq.stemhqConfig(ENGINE_ROOT, { separation: { backend: "stemhq" } }, noEnv);
+  assert.equal(defaultDir.toolDir, path.join(ROOT, "tools", "autochart-stemhq"));
+  // The job's knobs stay fixed: the experiment variables don't reach them...
+  const knobs = stemhq.stemhqConfig(ENGINE_ROOT, { separation: { backend: "stemhq" } }, { AUTOCHART_STEMHQ_ADAPTER: "raw" });
+  assert.equal(knobs.adapter, "clamp");
+  // ...but AUTOCHART_SEPARATION overrides the job, both ways.
+  assert.equal(stemhq.stemhqConfig(ENGINE_ROOT, { separation: { backend: "stemhq" } }, { AUTOCHART_SEPARATION: "melsplit" }), null);
+  const fromEnv = stemhq.stemhqConfig(ENGINE_ROOT, null, { AUTOCHART_SEPARATION: "stemhq", AUTOCHART_STEMHQ_ADAPTER: "raw" });
+  assert.equal(fromEnv.adapter, "raw");
+  assert.throws(() => stemhq.stemhqConfig(ENGINE_ROOT, { separation: { backend: "demucs" } }, noEnv), /Unknown separation/);
+
+  assert.equal(stemhqTool.jobSeparation(undefined, {}), undefined);
+  assert.equal(stemhqTool.jobSeparation({ backend: "melsplit" }, {}), undefined);
+  assert.deepEqual(stemhqTool.jobSeparation({ backend: "stemhq" }, { stemhqFolder: "/x/y" }), { backend: "stemhq", toolDir: path.resolve("/x/y") });
+  assert.throws(() => stemhqTool.jobSeparation({ backend: "nope" }, {}), /Unknown separation/);
+  assert.equal(stemhqTool.STEM_SET.id, "stemhq_sw");
+  assert.ok(/^stems_[a-z0-9_]{1,48}$/.test(stemhqTool.STEM_SET.cacheSubdir), "the cache folder passes the stem set check");
+  console.log("[stemhq] config: ok");
+}
+
+async function toolChecks() {
+  const missing = await stemhq.checkTool(path.join(os.tmpdir(), "autochart-no-such-stemhq-tool"));
+  assert.equal(missing.installed, false);
+  assert.equal(missing.ready, false);
+  assert.equal(missing.problem, "not-installed");
+  const status = await stemhqTool.stemhqStatus({}, { refresh: true });
+  assert.equal(status.stemSet, "stemhq_sw");
+  assert.equal(status.toolDir, path.join(ROOT, "tools", "autochart-stemhq"));
+  const again = await stemhqTool.stemhqStatus({});
+  assert.equal(again.checkedAt, status.checkedAt, "the answer is kept until refreshed");
+  console.log(`[stemhq] tool check: installed=${status.installed} ready=${status.ready}${status.gpu ? ` gpu=${status.gpu}` : ""}${status.problem ? ` problem=${status.problem}` : ""}`);
+  return status;
+}
+
+function runEngine(jobPath, env, command = "generate") {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [ENGINE_BIN, command, "--job", jobPath], {
+      cwd: ENGINE_ROOT,
+      env,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let log = "";
+    child.stdout.on("data", (chunk) => { log += chunk; });
+    child.stderr.on("data", (chunk) => { log += chunk; });
+    child.on("close", (code) => resolve({ code, log }));
+  });
+}
+
+async function engineRun(status) {
+  const modelsFolder = path.resolve(process.env.AUTOCHART_MODELS_FOLDER || path.join(ROOT, "local-models"));
+  const manifest = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, "manifest.json"), "utf8"));
+  const generator = manifest.generators.find((entry) => entry.id === GENERATOR_ID);
+  if (!status.installed || status.problem === "not-set-up") {
+    console.log("[stemhq] engine run: skipped (tools/autochart-stemhq is not set up: python main.py setup)");
+    return;
+  }
+  if (!generator || !fs.existsSync(path.join(modelsFolder, generator.models.onnxFolder, "manifest.json"))) {
+    console.log(`[stemhq] engine run: skipped (${GENERATOR_ID} is not in ${modelsFolder})`);
+    return;
+  }
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), "autochart-stemhq-test-"));
+  try {
+    const cacheDir = path.join(work, "cache");
+    const outputDir = path.join(work, "output");
+    fs.mkdirSync(cacheDir, { recursive: true });
+    const crypto = require("crypto");
+    const audioSha256 = crypto.createHash("sha256").update(fs.readFileSync(DEMO)).digest("hex");
+    const workspace = await demucsWorkspace.resolveDemucsWorkspace(cacheDir, audioSha256, "demucs_default");
+    const settings = await import("../src/data/generationSettings.js");
+    const controls = { ...settings.DEFAULT_GENERATION_CONTROLS, seedMode: "fixed", seed: "7", difficulty: "expert" };
+    const job = {
+      schemaVersion: 1,
+      jobId: "stemhq-test",
+      generatorId: generator.id,
+      generatorLabel: generator.label,
+      generator,
+      engineVersion: "stemhq-test",
+      audioPath: DEMO,
+      audioSha256,
+      originalAudioSha256: audioSha256,
+      sourceTransform: { kind: "original", leadInSilenceSeconds: 0, leadInSilenceMs: 0, key: "lead-in:0", label: "No lead-in" },
+      outputDir,
+      cacheDir,
+      demucsWorkspace: workspace,
+      title: "Demo",
+      metadata: { title: "Demo", artist: "Autochart" },
+      difficulty: "expert",
+      generation: { generatorId: generator.id, presetId: controls.presetId, modified: false, controls, resolved: settings.resolveGenerationSettings(controls, generator, "guitar") },
+      separation: stemhqTool.jobSeparation({ backend: "stemhq" }, {}),
+      engine: { platform: process.platform, runtime: generator.runtime || null, modelsFolder, modelRoots: [modelsFolder] },
+      createdAt: Date.now(),
+    };
+    const jobPath = path.join(work, "job.json");
+    fs.writeFileSync(jobPath, JSON.stringify(job, null, 2));
+    const env = { ...process.env, AUTOCHART_ENGINE_ROOT: ENGINE_ROOT, AUTOCHART_STEMHQ_FAKE: "1" };
+    delete env.AUTOCHART_SEPARATION;
+    delete env.AUTOCHART_STEMHQ_ADAPTER;
+    delete env.AUTOCHART_STEMHQ_VOCALS;
+    const first = await runEngine(jobPath, env);
+    fs.writeFileSync(path.join(work, "engine-1.log"), first.log);
+    assert.equal(first.code, 0, `the engine run failed:\n${first.log.slice(-3000)}`);
+    assert.match(first.log, /stemhq: separation with BS-RoFormer SW \(adapter=clamp, vocals=audio/, "the job's separation ran");
+    assert.ok(fs.existsSync(path.join(outputDir, "chart", "notes.chart")), "the run wrote a chart");
+    const result = JSON.parse(fs.readFileSync(path.join(outputDir, "result.json"), "utf8"));
+    assert.equal(result.generation?.separation, "stemhq", "the take's settings keep the separation (its name and Use settings read it)");
+    assert.equal(result.provenance?.generation?.separation, "stemhq");
+
+    const songDir = path.join(workspace, stemhq.STEM_CACHE_SUBDIR);
+    const slugs = fs.readdirSync(songDir);
+    assert.equal(slugs.length, 1, "one song folder in the SW stem set");
+    const dir = path.join(songDir, slugs[0]);
+    const separation = stemhq.readSeparation(dir);
+    assert.ok(separation, "a finished separation (stemhq.json and the six FLACs)");
+    for (const name of ["mel-tables.bin", "tables.json", "song_map.json"]) {
+      assert.ok(fs.existsSync(path.join(dir, name)), `${name} beside the stems`);
+    }
+    assert.equal(fs.existsSync(path.join(cacheDir, "stemhq")), false, "nothing in the old cache folder");
+
+    // The app finds it as the SW stem set, and the default set doesn't take
+    // the SW folder (it holds every htdemucs stem name) for its own.
+    const found = await engineManager.__test.separationStemSets(workspace, manifest);
+    const set = found.stemSets.stemhq_sw;
+    assert.ok(set, `the SW stem set is listed (found: ${Object.keys(found.stemSets).join(", ")})`);
+    assert.equal(path.resolve(set.stemDir), path.resolve(dir));
+    assert.deepEqual(Object.keys(set.stems).sort(), [...stemhq.STEMS].sort());
+    assert.ok(set.melTables?.path, "its mel tables are listed");
+    assert.equal(found.stemSets.htdemucs, undefined, "the default stem set doesn't take the SW folder");
+    assert.equal(Object.keys(found.stems).length, 0);
+
+    // A second run reuses the separation and its tables.
+    fs.rmSync(outputDir, { recursive: true, force: true });
+    const second = await runEngine(jobPath, env);
+    fs.writeFileSync(path.join(work, "engine-2.log"), second.log);
+    assert.equal(second.code, 0, `the second run failed:\n${second.log.slice(-3000)}`);
+    assert.match(second.log, /stemhq: reusing the stored separation/);
+    assert.doesNotMatch(second.log, /stemhq: mel tables \(clamp\) made/, "the stored tables are reused");
+    console.log("[stemhq] engine run: ok (job separation, workspace stem set, app listing, reuse)");
+
+    // A separation kept where the A/B runs used to keep it
+    // (<cacheDir>/stemhq/<song>/) moves into the workspace instead of
+    // separating again.
+    const legacyDir = path.join(cacheDir, "stemhq", slugs[0]);
+    fs.mkdirSync(legacyDir, { recursive: true });
+    for (const file of [...Object.values(separation.files), path.join(dir, stemhq.MANIFEST_FILE)]) {
+      fs.renameSync(file, path.join(legacyDir, path.basename(file)));
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(outputDir, { recursive: true, force: true });
+    const adopted = await runEngine(jobPath, env);
+    fs.writeFileSync(path.join(work, "engine-3.log"), adopted.log);
+    assert.equal(adopted.code, 0, `the run after the move failed:\n${adopted.log.slice(-3000)}`);
+    assert.match(adopted.log, /stemhq: moved the stored separation/);
+    assert.match(adopted.log, /stemhq: reusing the stored separation/, "not separated again");
+    assert.ok(stemhq.readSeparation(dir), "the separation is in the workspace again");
+    assert.equal(stemhq.readSeparation(legacyDir), null, "and gone from the old folder");
+    console.log("[stemhq] old cache folder: ok (moved in, not separated again)");
+
+    // Separating alone (prepare-demucs: the export and the Separation tab),
+    // in a cache of its own.
+    const prepCache = path.join(work, "prep-cache");
+    const prepOutput = path.join(work, "prep-output");
+    fs.mkdirSync(prepCache, { recursive: true });
+    const prepWorkspace = await demucsWorkspace.resolveDemucsWorkspace(prepCache, audioSha256, "demucs_default");
+    const prepJob = {
+      ...job,
+      jobId: "stemhq-test-prepare",
+      command: "prepare-demucs",
+      needStems: true,
+      cacheDir: prepCache,
+      outputDir: prepOutput,
+      demucsWorkspace: prepWorkspace,
+      demucsSeparation: { id: "demucs_default", name: "Default separation", profile: "Standard Demucs" },
+    };
+    const prepPath = path.join(work, "prepare-job.json");
+    fs.writeFileSync(prepPath, JSON.stringify(prepJob, null, 2));
+    const prep = await runEngine(prepPath, env, "prepare-demucs");
+    fs.writeFileSync(path.join(work, "engine-prepare.log"), prep.log);
+    assert.equal(prep.code, 0, `prepare-demucs failed:\n${prep.log.slice(-3000)}`);
+    const prepFound = await engineManager.__test.separationStemSets(prepWorkspace, manifest);
+    assert.deepEqual(Object.keys(prepFound.stemSets), ["stemhq_sw"], "separating alone makes the SW stem set only");
+    assert.equal(fs.existsSync(path.join(prepOutput, "chart", "notes.chart")), false, "and no chart");
+    console.log("[stemhq] prepare-demucs: ok (the SW stem set alone)");
+  } finally {
+    if (keep) console.log(`[stemhq] kept ${work}`);
+    else fs.rmSync(work, { recursive: true, force: true });
+  }
+}
+
+// The app's side: which separation a run uses (src/data/separationChoice.js),
+// what the run's settings and take name say, and the separation the Library
+// queue's job looks up (src/services/runInput.js).
+async function choiceChecks() {
+  const choice = await import("../src/data/separationChoice.js");
+  const settings = await import("../src/data/generationSettings.js");
+  const projectRun = await import("../src/services/projectRun.js");
+  const runInput = await import("../src/services/runInput.js");
+  const manifest = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, "manifest.json"), "utf8"));
+  const gen = (id) => manifest.generators.find((entry) => entry.id === id);
+  const guitar = gen("autochart.fretformer.v3-guitar-onnx");
+  const bass = gen("autochart.fretformer.v3-bass-onnx");
+  const drums = gen("autochart.fretformer.v3-drums-onnx");
+  const vocals = gen("autochart.fretformer.v3-vocals-small-onnx");
+  const f2 = gen("autochart.fretformer.v2-onnx");
+  const ready = { ready: true };
+
+  assert.equal(choice.takesSeparationChoice(guitar), true);
+  assert.equal(choice.takesSeparationChoice(vocals), true);
+  assert.equal(choice.takesSeparationChoice(f2), false, "Fretformer 2 separates with Demucs");
+  // Defaults: SW for bass and vocals, the model's own for guitar and drums.
+  assert.equal(choice.runSeparation({ part: "guitar", generator: guitar, status: ready, picked: "" }), "melsplit");
+  assert.equal(choice.runSeparation({ part: "drums", generator: drums, status: ready, picked: "" }), "melsplit");
+  assert.equal(choice.runSeparation({ part: "bass", generator: bass, status: ready, picked: "" }), "stemhq");
+  assert.equal(choice.runSeparation({ part: "vocals", generator: vocals, status: ready, picked: "" }), "stemhq");
+  // A pick wins; the tool not ready, not answered yet, or a model that can't
+  // take it runs the model's own.
+  assert.equal(choice.runSeparation({ part: "guitar", generator: guitar, status: ready, picked: "stemhq" }), "stemhq");
+  assert.equal(choice.runSeparation({ part: "bass", generator: bass, status: ready, picked: "melsplit" }), "melsplit");
+  assert.equal(choice.runSeparation({ part: "bass", generator: bass, status: { ready: false }, picked: "stemhq" }), "melsplit");
+  assert.equal(choice.runSeparation({ part: "bass", generator: bass, status: undefined, picked: "" }), "melsplit");
+  assert.equal(choice.runSeparation({ part: "guitar", generator: f2, status: ready, picked: "stemhq" }), "melsplit");
+  assert.equal(choice.runSeparation({ part: "bass", generator: bass, status: ready, picked: "bogus" }), "stemhq", "an unknown pick follows the default");
+
+  // The run's settings carry the pick only for SW, and the take name says it.
+  const sw = settings.buildGenerationSettings({ generatorId: bass.id, generator: bass, part: "bass", separation: "stemhq" });
+  const own = settings.buildGenerationSettings({ generatorId: bass.id, generator: bass, part: "bass", separation: "melsplit" });
+  assert.equal(sw.generation.separation, "stemhq");
+  assert.equal("separation" in own.generation, false, "the model's own leaves the settings as before");
+  assert.equal(settings.generationVersionName(bass.label, sw.generation, 3, bass), "Fretformer 3 Bass Expert SW #3");
+  assert.equal(settings.generationVersionName(bass.label, own.generation, 3, bass), "Fretformer 3 Bass Expert #3");
+  assert.deepEqual(choice.separationPayload(sw.generation), { backend: "stemhq" });
+  assert.equal(choice.separationPayload(own.generation), undefined);
+  assert.equal(projectRun.runStemSetId(bass, sw.generation), "stemhq_sw");
+  assert.equal(projectRun.runStemSetId(bass, own.generation), "mel_stems");
+
+  // The queue's job: SW settings, and the separation holding the SW stems.
+  const melOnly = { id: "demucs_default", sourceVariantKey: "lead-in:0", stemSets: { mel_stems: { melTables: { path: "/c/mel.bin" } } } };
+  const both = { ...melOnly, id: "demucs_both", cache: { workspace: "/c/ws" }, updatedAt: 1, stemSets: { ...melOnly.stemSets, stemhq_sw: { melTables: { path: "/c/sw.bin" } } } };
+  const record = { id: "song", meta: { title: "T" }, versions: [], parts: {}, sourceArtifacts: { demucs: { items: [melOnly, both], activeId: "demucs_default" } } };
+  const swJob = runInput.buildPartJobInput({ record, audioSource: null, generator: bass, part: "bass", jobId: "j", separation: "stemhq" });
+  assert.equal(swJob.generation.separation, "stemhq");
+  assert.equal(swJob.demucsSeparation.id, "demucs_both", "an SW run reuses the separation that holds the SW stems");
+  assert.match(swJob.versionName, / SW #1$/);
+  const ownJob = runInput.buildPartJobInput({ record, audioSource: null, generator: bass, part: "bass", jobId: "j" });
+  assert.equal(ownJob.generation.separation, undefined);
+  assert.equal(ownJob.demucsSeparation.id, "demucs_default");
+  console.log("[stemhq] app choice: ok (defaults, picks, settings, take name, queue job)");
+}
+
+(async () => {
+  configChecks();
+  await choiceChecks();
+  const status = await toolChecks();
+  await engineRun(status);
+  console.log("[stemhq] passed");
+})().catch((err) => {
+  console.error(err);
+  process.exitCode = 1;
+});

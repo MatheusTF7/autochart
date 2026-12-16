@@ -38,6 +38,8 @@ import {
 import { NOTICE_LINKS, openNotice } from "../services/notices.js";
 import { SITE_LINKS } from "../data/siteLinks.js";
 import { electronPlatform, isWebApp } from "../services/runtimeBridge.js";
+import { loadStemhqStatus } from "../services/stemhqStatus.js";
+import { useStemhqStatus } from "../hooks/useStemhqStatus.js";
 
 const EMPTY_SETTINGS = {
   setupComplete: false,
@@ -297,6 +299,53 @@ function DiagnosticsSheet({ setup, hardware, busy, onCheck, onClose }) {
         </div>
       </section>
     </>
+  );
+}
+
+// The BS-RoFormer SW separation tool (electron/stemhqTool.cjs): whether it
+// can separate here, and where it is. Only shown where the tool is in place
+// (desktop, local use); Generate offers it per part once it's ready.
+function stemhqStatusText(status) {
+  if (status === undefined) return t("Checking…");
+  if (status.ready) return status.gpu ? t("Ready on {gpu}", { gpu: status.gpu }) : t("Ready");
+  if (status.problem === "not-set-up") return t("Not set up yet: run “python main.py setup” in its folder");
+  return t("Can't separate here: {problem}", { problem: status.problem || t("unknown problem") });
+}
+
+function StemhqCard({ home }) {
+  const status = useStemhqStatus();
+  // The card stays while a check is out, once the tool was found.
+  const [toolDir, setToolDir] = useState("");
+  useEffect(() => {
+    if (status?.installed) setToolDir(status.toolDir || "");
+  }, [status]);
+  if (!toolDir && !status?.installed) return null;
+  const checking = status === undefined;
+  return (
+    <section className="settings-card settings-stemhq" aria-labelledby="settings-stemhq-title">
+      <div className="settings-card-head">
+        <h2 className="settings-card-title" id="settings-stemhq-title">{t("Stem separation")}</h2>
+        <span className="settings-card-hint">BS-RoFormer SW</span>
+      </div>
+      <div className="folder-list">
+        <div className="folder-row">
+          <div className="folder-row-copy">
+            <b className={status?.ready || checking ? "" : "warn"} role="status">{stemhqStatusText(status)}</b>
+            <span className="folder-path" title={toolDir}>{shortPath(toolDir, home)}</span>
+          </div>
+          <div className="folder-row-actions">
+            <button
+              className="settings-secondary"
+              onClick={() => void loadStemhqStatus({ refresh: true })}
+              disabled={checking}
+            >
+              {checking ? t("Checking…") : t("Check again")}
+            </button>
+          </div>
+        </div>
+      </div>
+      <p className="settings-card-sub">{t("Fretformer 3 and Vocals models can read their stems from it: pick it per part in Generate.")}</p>
+    </section>
   );
 }
 
@@ -1042,6 +1091,8 @@ export default function Settings() {
               ? <DeviceReadout device={hardware ? deviceFromProbe(hardware) : UNCHECKED_DEVICE} />
               : hardware?.fallbackReason && <p className="settings-card-sub warn">{hardware.fallbackReason}</p>}
           </section>
+
+          {!isWebApp() && <StemhqCard home={home} />}
 
           {/* The browser version downloads songs, so it says in what form. */}
           {isWebApp() && (

@@ -8,6 +8,7 @@ const usageCountsModule = require("./usageCounts.cjs");
 const { resolveFfmpegPath } = require("./ffmpegPath.cjs");
 const demucsWorkspace = require("./demucsWorkspace.cjs");
 const modelManager = require("./modelManager.cjs");
+const stemhqTool = require("./stemhqTool.cjs");
 const { isStrictChild } = require("./pathSafety.cjs");
 const {
   ensureRealDirectoryTree,
@@ -1211,12 +1212,18 @@ function stemSetForGenerator(generator, plainObject) {
   return { id: String(separation.stemSet || cacheSubdir), cacheSubdir, stems };
 }
 
+// The stem sets a separation workspace can hold: the default (htdemucs),
+// each model's own, and the BS-RoFormer SW one (stemhqTool.cjs), which a job
+// writes when it asks for that separation. Every set but the default has its
+// own folder, which the default's search skips: the SW folder holds every
+// htdemucs stem name too.
 function manifestStemSets(manifest, plainObject) {
   const sets = new Map([[DEFAULT_STEM_SET.id, DEFAULT_STEM_SET]]);
   for (const generator of Array.isArray(manifest?.generators) ? manifest.generators : []) {
     const stemSet = stemSetForGenerator(generator, plainObject);
     if (!sets.has(stemSet.id)) sets.set(stemSet.id, stemSet);
   }
+  if (!sets.has(stemhqTool.STEM_SET.id)) sets.set(stemhqTool.STEM_SET.id, stemhqTool.STEM_SET);
   return [...sets.values()];
 }
 
@@ -1441,6 +1448,7 @@ async function runEngineJob(userDataPath, sender, payload, options, config) {
 
     const metadata = payload.metadata || {};
     const title = payload.title || metadata.title || path.basename(payload.audio.name || "Untitled", path.extname(payload.audio.name || ""));
+    const separation = stemhqTool.jobSeparation(payload.separation, settings);
     const baseJob = {
       schemaVersion: 1,
       jobId,
@@ -1460,6 +1468,9 @@ async function runEngineJob(userDataPath, sender, payload, options, config) {
       ...hardwareDeviceOverrides(settings),
       hardwareMode: settings.hardwareMode || "auto",
       keepStems: Boolean(settings.keepStems),
+      // The separation the run asked for (BS-RoFormer SW); left out for the
+      // model's own.
+      ...(separation ? { separation } : {}),
       engine: {
         platform: CURRENT_PLATFORM,
         runtime: generator.runtime?.current || null,
@@ -2091,7 +2102,7 @@ module.exports = {
   loadManifest,
   hasActiveJobs,
   cancelAllJobs,
-  __test: { registerActiveJob, deregisterActiveJob, waitForModelRemoval, alignLyricsRequest },
+  __test: { registerActiveJob, deregisterActiveJob, waitForModelRemoval, alignLyricsRequest, separationStemSets },
   generateChart,
   alignLyrics,
   cancelJob,

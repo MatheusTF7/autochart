@@ -29,6 +29,7 @@
     "test:release-staging": "node scripts/test-public-release-staging.cjs",
     "release:verify": "node scripts/release-verify.cjs",
     "ab:stemhq": "node scripts/stemhq-ab.cjs",
+    "test:stemhq": "node scripts/test-stemhq.cjs",
     "smoke:generate": "node scripts/smoke-generate.cjs",
     "test:installer": "node scripts/test-asset-installer.cjs",
     "test:web-model-store": "node scripts/test-web-model-store.mjs && node scripts/test-web-engine-models.mjs",

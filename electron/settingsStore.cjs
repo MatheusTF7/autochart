@@ -13,6 +13,7 @@ const PATH_KEYS = new Set([
   "cacheParentFolder",
   "cacheFolder",
   "cloneHeroLibraryFolder",
+  "stemhqFolder",
 ]);
 const INTERNAL_SETTINGS_KEYS = new Set([
   "cachePathVersion",
@@ -31,6 +32,9 @@ const DEFAULT_SETTINGS = {
   cachePathVersion: CACHE_PATH_VERSION,
   legacyCacheFolder: "",
   cloneHeroLibraryFolder: "",
+  // The BS-RoFormer SW separation tool (electron/stemhqTool.cjs); empty is
+  // the repository's tools/autochart-stemhq.
+  stemhqFolder: "",
   hardwareMode: "auto",
   updateChannel: "stable",
   theme: "system",

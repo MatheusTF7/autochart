@@ -200,6 +200,7 @@ function isAllowedAppFile(relative, platform, arch, distAllowlist = new Set()) {
     "engine/lib/chartTiming.mjs",
     "engine/lib/transcriberSettings.mjs",
     "engine/lib/finishProcess.cjs",
+    "engine/lib/stemhq.cjs",
     "engine/lib/onnx/package.json",
     "engine/licenses/apache-2.0.txt",
     "engine/licenses/beat-this-mit.txt",

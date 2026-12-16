@@ -503,14 +503,21 @@ function encodeOgg(samples, target) {
 // and song.ogg the original minus them, so the files summed are the original
 // (a miss mutes the part's own sound). Made once a song; null when the song
 // has no SW separation in the cache (then the folders get song.ogg alone).
-function reviewStems(args, song) {
+async function reviewStems(args, song) {
   const dir = path.join(args.out, "audio", `${song.id} stems`);
   if (REVIEW_STEMS.every((name) => fs.existsSync(path.join(dir, `${name}.ogg`))) && fs.existsSync(path.join(dir, "song.ogg"))) return dir;
   const stemhq = require("../engine/lib/stemhq.cjs");
-  const root = path.join(args.cache, song.id, "stemhq");
-  const separation = fs.existsSync(root)
-    ? fs.readdirSync(root).map((name) => stemhq.readSeparation(path.join(root, name))).find(Boolean)
-    : null;
+  // The SW stems sit in the separation workspace's stem set folder (as the
+  // jobs this script builds name it); older runs kept them in
+  // <cache>/stemhq/<song>/.
+  const cacheDir = path.join(args.cache, song.id);
+  const workspace = await demucsWorkspace.resolveDemucsWorkspace(cacheDir, song.sha256, "demucs_default");
+  const roots = [path.join(workspace, stemhq.STEM_CACHE_SUBDIR), path.join(cacheDir, "stemhq")];
+  const separation = roots
+    .filter((root) => fs.existsSync(root))
+    .flatMap((root) => fs.readdirSync(root).map((name) => path.join(root, name)))
+    .map((candidate) => stemhq.readSeparation(candidate))
+    .find(Boolean) || null;
   if (!separation) return null;
   const original = decodeFloat(song.audio);
   const residual = Float32Array.from(original);
@@ -551,7 +558,7 @@ async function writeReview(args, songs, rows) {
       const done = rows.filter((row) => row.song === song.id && row.part === part && row.seed === seed && row.status === "ok");
       if (done.length < 2) continue;
       if (stemsDir === undefined) {
-        stemsDir = reviewStems(args, song);
+        stemsDir = await reviewStems(args, song);
         if (!stemsDir) console.warn(`[ab] ${song.id}: no SW separation in the cache, so its review folders get song.ogg alone (run a SW variant to have stems)`);
       }
       const ogg = path.join(args.out, "audio", `${song.id}.ogg`);
