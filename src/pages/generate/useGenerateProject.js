@@ -121,6 +121,7 @@ import {
   runStemSetId,
   separationStemSet,
   sourceChartPayloadFromVersions,
+  STEMHQ_STEM_SET_ID,
 } from "../../services/projectRun.js";
 import {
   MELSPLIT,
@@ -768,6 +769,9 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
   );
   // Whether the SW tool can run here; undefined until the first answer.
   const stemhqStatus = useStemhqStatus();
+  // The stems the Separation tab shows for a model that takes the choice:
+  // its own (Melsplit) or the SW tool's (shownStemSetId below).
+  const [separationView, setSeparationView] = useState(MELSPLIT);
   const [setupStatus, setSetupStatus] = useState(cachedGeneratorState.setupStatus);
   const [engineError, setEngineError] = useState(cachedGeneratorState.engineError);
   // False until the first model list arrives. A list already loaded (the idle
@@ -2190,7 +2194,9 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
 
   // `generator` picks the separation model (its stem set); the selected model by
   // default. needStems: separate again if only the mel tables are kept (to play them).
-  const prepareDemucsSeparation = async ({ id = "", name = "", makeActive = true, sourceTransform = null, generator: pickedGenerator = partGenerator, needStems = false } = {}) => {
+  // separation: STEMHQ separates with the BS-RoFormer SW tool (its stem set
+  // joins the separation's own), else the model's own.
+  const prepareDemucsSeparation = async ({ id = "", name = "", makeActive = true, sourceTransform = null, generator: pickedGenerator = partGenerator, needStems = false, separation = MELSPLIT } = {}) => {
     // The model list picks the separation's stem set, so a run started before
     // it arrives could separate for the wrong model.
     if (!modelsResolved) {
@@ -2243,6 +2249,7 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
         metadata: details,
         sourceTransform: runSourceTransform,
         needStems,
+        ...(separation === STEMHQ ? { separation: { backend: "stemhq" } } : {}),
       });
       const artifact = demucsArtifactFromResult(result, {
         ...existing,
@@ -2272,7 +2279,7 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
   // stemSetId says which model's stems to play (defaults to the selected
   // model's). Kept stem files play as they are; otherwise the stem is made
   // from the separation's mel tables, never by separating again.
-  const loadDemucsStem = async (artifact, stem, { activate = false, stemSetId = generatorStemSetId(partGenerator) } = {}) => {
+  const loadDemucsStem = async (artifact, stem, { activate = false, stemSetId = shownStemSetId } = {}) => {
     if (!artifact) return null;
     const key = demucsAuditionKey(artifact.id, stemSetId, stem);
     setDemucsAuditionLoadingKey(key);
@@ -2336,7 +2343,7 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
   // A stem (or "mix", or ids joined with "+") heard live on the Separation
   // stage: StemLivePlayer streams it from the song and the tables, so nothing
   // is loaded here.
-  const listenLive = (artifact, stem, stemSetId = generatorStemSetId(partGenerator)) => {
+  const listenLive = (artifact, stem, stemSetId = shownStemSetId) => {
     if (!artifact) return;
     const stemName = stem === "mix" ? t("Full song") : stemsDisplayName(stem, stemSetId);
     revokeObjectUrlRef(demucsAuditionUrlRef);
@@ -2934,6 +2941,13 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
   // The model of the part on screen: its stems, separation and settings.
   const partGenerator = partGenerators[stemPart] || selectedGenerator;
   const partDemucsArtifact = partGenerator === selectedGenerator ? activeDemucsArtifact : partDemucsArtifactFor(stemPart);
+  // The Separation tab's stem set. A model that reads the mel stems can show
+  // the SW tool's instead, where the tool is ready or a separation has them
+  // (a part generated with them, an export that separated).
+  const stemhqSeparationsKept = demucsArtifacts.some((artifact) => hasSeparation(artifact, STEMHQ_STEM_SET_ID));
+  const separationViewOffered = takesSeparationChoice(partGenerator) && (stemhqReady(stemhqStatus) || stemhqSeparationsKept);
+  const shownSeparationView = separationViewOffered ? separationView : MELSPLIT;
+  const shownStemSetId = shownSeparationView === STEMHQ ? STEMHQ_STEM_SET_ID : generatorStemSetId(partGenerator);
   const selectableGenerators = selectableGeneratorsFrom(generators, generatorPreferences);
   const generatorForStemSet = (stemSetId) =>
     selectableGenerators.find((generator) => generatorStemSetId(generator) === stemSetId) || null;
@@ -3172,7 +3186,7 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
     if (key) setGoneTables((prev) => (prev.has(key) ? prev : new Set(prev).add(key)));
   };
   const separationLeadIns = (() => {
-    const stemSetId = generatorStemSetId(partGenerator);
+    const stemSetId = shownStemSetId;
     const usable = (artifact) => hasSeparation(artifact, stemSetId) && !goneTables.has(tablesKey(artifact, stemSetId));
     const keys = new Set([currentSourceTransform.key]);
     for (const artifact of demucsArtifacts) {
@@ -3182,7 +3196,7 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
     for (const version of stemPart !== "guitar" ? partTakes.filter((take) => take.part === stemPart) : candidateVersions) {
       if (version.source !== "generated") continue;
       const takeGeneratorId = version.meta?.generatorId || version.settings?.generation?.generatorId || "";
-      if (generatorStemSetId(generators.find((item) => item.id === takeGeneratorId)) !== stemSetId) continue;
+      if (runStemSetId(generators.find((item) => item.id === takeGeneratorId), version.settings?.generation) !== stemSetId) continue;
       const key = versionSourceVariantKey(version);
       takesBy.set(key, (takesBy.get(key) || 0) + 1);
     }
@@ -3190,7 +3204,7 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
       .map((key) => {
         const current = key === currentSourceTransform.key;
         const artifact = current
-          ? partDemucsArtifact
+          ? (stemSetId === STEMHQ_STEM_SET_ID ? demucsArtifactForKey(key, stemSetId) : partDemucsArtifact)
           : separationForLeadIn(
             demucsArtifacts.filter((item) => sourceVariantKeyFromArtifact(item) === key),
             [normalizedSourceArtifacts.demucs.activeBySourceVariant?.[key], defaultDemucsIdForSourceVariant(key)].filter(Boolean),
@@ -4173,6 +4187,11 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
     setDemucsViewId,
     loadDemucsStem,
     auditionDemucsStem,
+    shownStemSetId,
+    separationViewOffered,
+    shownSeparationView,
+    setSeparationView,
+    stemhqCanSeparate: stemhqReady(stemhqStatus),
     stopDemucsAudition,
     listenLive,
     stageStem: stageStemPick.songId === songId ? stageStemPick.stem : null,

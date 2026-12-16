@@ -6074,6 +6074,23 @@ button.take-card.placeholder:disabled { opacity: .55; cursor: not-allowed; }
   padding: 5px 4px 6px;
   margin: -5px -4px 0;
 }
+/* Which separation's stems the cards show: the model's own or the SW tool's. */
+.sep-source {
+  flex: 0 0 150px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+}
+.sep-source > span {
+  font: 600 var(--fs-xs) var(--font-ui);
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+.sep-source .seed-mode {
+  grid-template-columns: minmax(0, 1fr);
+}
 .sep-card {
   flex: 0 0 248px;
   min-width: 0;

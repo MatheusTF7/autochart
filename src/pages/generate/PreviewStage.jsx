@@ -17,9 +17,10 @@ import {
   COMPARE_SLOT_LABELS,
   demucsAuditionKey,
   fmtTime,
-  generatorStemSetId,
   separationLeadInSeconds,
 } from "./useGenerateProject.js";
+import { readEngineCacheFile } from "../../services/generation.js";
+import { STEMHQ_STEM_SET_ID, separationStemSet } from "../../services/projectRun.js";
 import { useOwnedFullscreen } from "../../hooks/useOwnedFullscreen.js";
 import { msg, t } from "../../i18n/index.js";
 import { modelLabel } from "../../data/humanLabels.js";
@@ -36,6 +37,14 @@ import { GAINS_SUPERSEDED, stemLookGains } from "./stemLook.js";
 import { MIX_GRAPH_COLOR } from "../../data/notePalette.js";
 import { stemParts, stemRowsFor } from "./stemSets.js";
 import { isEditTab } from "./WorkTabs.jsx";
+
+// A stem file's bytes decoded at the live player's rate.
+async function decodeStemFile(bytes) {
+  const ctx = new OfflineAudioContext(2, 1, STREAM_RATE);
+  const decoded = await ctx.decodeAudioData(bytes);
+  const left = decoded.getChannelData(0);
+  return { left, right: decoded.numberOfChannels > 1 ? decoded.getChannelData(1) : left };
+}
 
 function leadInSilenceSecondsFromVersion(version = null) {
   return (Number(version?.meta?.leadInSilenceMs) || 0) / 1000;
@@ -265,7 +274,7 @@ function DemucsAuditionStage({ project }) {
     songBytes,
     demucsViewId,
   } = project;
-  const stemSetId = generatorStemSetId(partGenerator);
+  const stemSetId = project.shownStemSetId;
   const stemChoices = stemRowsFor(stemSetId);
   const audioRef = useRef(null);
   const compareAudioRefs = useRef({});
@@ -353,7 +362,7 @@ function DemucsAuditionStage({ project }) {
   const gainKey = heardIds ? `${melTablesPath}|${heardIds.join("+")}` : "";
   const [gainSet, setGainSet] = useState({ key: "", gains: null, failed: false });
   useEffect(() => {
-    if (!melTablesPath || !windowedSong || !showStack || !heardIds) return undefined;
+    if (!melTablesPath || !windowedSong || !showStack || !heardIds || fileStems) return undefined;
     let cancelled = false;
     const ask = (retried) => stemLookGains(melTablesPath, stemChoices.map((row) => row.id), heardIds, "separation")
       .then((next) => { if (!cancelled) setGainSet({ key: gainKey, gains: next, failed: false }); })
@@ -366,9 +375,47 @@ function DemucsAuditionStage({ project }) {
     ask(false);
     return () => { cancelled = true; };
   }, [gainKey, stemSetId, Boolean(windowedSong), showStack]);
-  const liveGains = windowedSong && heardIds && gainSet.key === gainKey ? gainSet.gains : null;
-  const gainsFailed = Boolean(windowedSong && heardIds && gainSet.key === gainKey && gainSet.failed);
-  const liveReady = Boolean((songPcm && stackPowers) || (windowedSong && (!heardIds || liveGains)));
+  // A separation that kept its stems as audio (the SW tool's) plays them as
+  // they are: the heard ones decoded and summed, in place of the mask.
+  const fileStems = stemSetId === STEMHQ_STEM_SET_ID ? separationStemSet(activeArtifact, stemSetId) : null;
+  const fileKey = fileStems && heardIds && activeArtifact ? `${activeArtifact.id}|${heardIds.join("+")}` : "";
+  const [fileAudio, setFileAudio] = useState({ key: "", audio: null, failed: false });
+  useEffect(() => {
+    if (!fileKey || !showStack) return undefined;
+    let cancelled = false;
+    const paths = heardIds.map((id) => fileStems[id]?.path || "");
+    (async () => {
+      if (paths.some((file) => !file)) throw new Error("This separation has no file for a stem.");
+      let left = null;
+      let right = null;
+      for (const file of paths) {
+        const pcm = await decodeStemFile(await readEngineCacheFile(file));
+        if (cancelled) return;
+        if (!left) {
+          left = Float32Array.from(pcm.left);
+          right = Float32Array.from(pcm.right);
+          continue;
+        }
+        for (let i = 0; i < Math.min(left.length, pcm.left.length); i += 1) {
+          left[i] += pcm.left[i];
+          right[i] += pcm.right[i];
+        }
+      }
+      if (!cancelled) setFileAudio({ key: fileKey, audio: { ids: heardIds.join("+"), left, right }, failed: false });
+    })().catch((err) => {
+      console.warn("[separation] Couldn't load the stem files:", err);
+      if (!cancelled) setFileAudio({ key: fileKey, audio: null, failed: true });
+    });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fileKey, showStack]);
+  const liveFileAudio = fileKey && fileAudio.key === fileKey ? fileAudio.audio : null;
+  const fileFailed = Boolean(fileKey && fileAudio.key === fileKey && fileAudio.failed);
+  const liveGains = !fileStems && windowedSong && heardIds && gainSet.key === gainKey ? gainSet.gains : null;
+  const gainsFailed = fileStems ? fileFailed : Boolean(windowedSong && heardIds && gainSet.key === gainKey && gainSet.failed);
+  const liveReady = fileStems
+    ? Boolean((songPcm || windowedSong) && (!heardIds || liveFileAudio))
+    : Boolean((songPcm && stackPowers) || (windowedSong && (!heardIds || liveGains)));
   // Stems are heard through the song's samples: decoded whole, or in windows
   // (desktop). Without either (a long song in the browser) only the graphs show.
   const canHear = Boolean(songBytes || windowedSong);
@@ -409,9 +456,10 @@ function DemucsAuditionStage({ project }) {
         durationSamples: Math.round((project.audioDurationSeconds || 0) * STREAM_RATE) + STREAM_RATE,
         leadIn: leadInSeconds,
         gains: liveGains,
+        stemAudio: liveFileAudio,
       });
     } else {
-      player.setSource({ song: songPcm, leadIn: leadInSeconds, powers: stackPowers });
+      player.setSource({ song: songPcm, leadIn: leadInSeconds, powers: fileStems ? null : stackPowers, stemAudio: liveFileAudio });
     }
     setDuration(player.duration);
     if (playWhenReadyRef.current && liveAudition) {
@@ -419,13 +467,17 @@ function DemucsAuditionStage({ project }) {
       player.setHeard(heardStem);
       player.play().catch((err) => console.warn("[separation] Couldn't play:", err));
     }
-  }, [live, liveReady, songPcm, stackPowers, windowedSong, liveGains, leadInSeconds]);
+  }, [live, liveReady, songPcm, stackPowers, windowedSong, liveGains, leadInSeconds, liveFileAudio]);
 
   useEffect(() => {
     // A windowed song waits for the picked stems' gains before switching, so
-    // the old mask is never heard under the new pick.
-    if (liveAudition && heardStem && (!windowedSong || heardStem === "mix" || liveGains)) player.setHeard(heardStem);
-  }, [liveAudition, heardStem, liveGains, Boolean(windowedSong)]);
+    // the old mask is never heard under the new pick; stem files wait for
+    // the picked ones to decode.
+    const ready = fileStems
+      ? heardStem === "mix" || Boolean(liveFileAudio)
+      : !windowedSong || heardStem === "mix" || liveGains;
+    if (liveAudition && heardStem && ready) player.setHeard(heardStem);
+  }, [liveAudition, heardStem, liveGains, Boolean(windowedSong), liveFileAudio]);
 
   // Leaving the stack, or the audition ending, stops the live stream.
   useEffect(() => {
@@ -439,7 +491,9 @@ function DemucsAuditionStage({ project }) {
     listenLive(activeArtifact, stem);
     // A windowed song switches once the new pick's mask is in (the effect
     // above plays it then), never over the last pick's mask.
-    const maskPending = windowedSong && stem && stem !== "mix" && gainSet.key !== `${melTablesPath}|${stemParts(stem).join("+")}`;
+    const maskPending = fileStems
+      ? Boolean(stem && stem !== "mix" && fileAudio.key !== `${activeArtifact?.id}|${stemParts(stem).join("+")}`)
+      : windowedSong && stem && stem !== "mix" && gainSet.key !== `${melTablesPath}|${stemParts(stem).join("+")}`;
     if (!player.ready || !liveReady || maskPending) {
       playWhenReadyRef.current = true;
       return;

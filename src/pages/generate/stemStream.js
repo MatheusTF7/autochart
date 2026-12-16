@@ -97,7 +97,39 @@ function binInterp(nMels, nFft, rate) {
 // decoded windows) with `durationSamples`, and `gains` (stemGains.js) in
 // place of `powers`: the same per-(band, frame) mask, precomputed in a worker.
 // Renders from sample `start` on.
-export function createStemStream({ song, source, durationSamples = 0, leadIn = 0, powers, gains, heard, start = 0, rate = STREAM_RATE }) {
+function fileStemStream({ song, durationSamples, leadIn, stemAudio, heard, start }) {
+  const audio = stemAudio.ids === heard.join("+") ? stemAudio : null;
+  const total = Math.max(audio ? audio.left.length : 0, leadIn + (song ? song.left.length : Math.max(0, Math.round(durationSamples))));
+  let pos = Math.max(0, Math.floor(start));
+  return {
+    get position() {
+      return pos;
+    },
+    total,
+    ready: undefined,
+    get misses() {
+      return 0;
+    },
+    render(count) {
+      const left = new Float32Array(count);
+      const right = new Float32Array(count);
+      if (audio && pos < audio.left.length) {
+        const n = Math.min(count, audio.left.length - pos);
+        left.set(audio.left.subarray(pos, pos + n));
+        right.set(audio.right.subarray(pos, pos + n));
+      }
+      pos = Math.min(total, pos + count);
+      return { left, right };
+    },
+  };
+}
+
+export function createStemStream({ song, source, durationSamples = 0, leadIn = 0, powers, gains, stemAudio = null, heard, start = 0, rate = STREAM_RATE }) {
+  // Stems a separation kept as audio files (stemAudio: the heard ones summed,
+  // { ids, left, right }) play as they are, no mask: they are on the stream's
+  // timeline, their lead-in in them. Audio for other stems than the heard
+  // ones (a pick still decoding) stays silent rather than play the old pick.
+  if (stemAudio && heard && heard.length) return fileStemStream({ song, durationSamples, leadIn, stemAudio, heard, start });
   const N_FFT = (2048 * rate) / TABLE_RATE;
   const HOP = (512 * rate) / TABLE_RATE;
   const HALF = N_FFT / 2;

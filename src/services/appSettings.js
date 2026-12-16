@@ -21,6 +21,7 @@ const DEFAULT_SETTINGS = {
   liteOfferDeclined: false,
   keepStems: false,
   exportStems: false,
+  stemhqExport: true,
   checkForUpdates: true,
   // Browser version: what Export downloads, "sng" or "zip".
   exportFormat: "sng",

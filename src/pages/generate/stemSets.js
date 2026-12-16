@@ -1,7 +1,8 @@
 // The stems each separation model makes, as the Separation tab shows them.
 //   htdemucs (Fretformer 1): four stems, guitar inside "other";
 //   htdemucs_6s (Fretformer 2): guitar split out, piano inside "other";
-//   mel_stems (Fretformer 3): its own piano. Where a charting model reads
+//   mel_stems (Fretformer 3): its own piano; stemhq_sw, the same six from
+//   the BS-RoFormer SW tool. Where a charting model reads
 //   piano folded into "other", the stored "other" holds both; the tables'
 //   recipe says so and the tab takes the piano out (stemTables.tableFolds).
 import { msg } from "../../i18n/index.js";
@@ -18,6 +19,8 @@ const ROWS = {
   htdemucs: [{ ...OTHER, label: msg("Guitar / other"), color: STEM_COLORS.guitar }, DRUMS, BASS, VOCALS],
   htdemucs_6s: [GUITAR, OTHER, DRUMS, BASS, VOCALS],
   mel_stems: [GUITAR, OTHER, PIANO, DRUMS, BASS, VOCALS],
+  // The BS-RoFormer SW tool's six stems, kept as audio files.
+  stemhq_sw: [GUITAR, OTHER, PIANO, DRUMS, BASS, VOCALS],
 };
 
 export function stemRowsFor(stemSetId) {

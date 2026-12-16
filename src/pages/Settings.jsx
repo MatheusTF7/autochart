@@ -53,6 +53,7 @@ const EMPTY_SETTINGS = {
   fillInDrafts: false,
   keepStems: false,
   exportStems: false,
+  stemhqExport: true,
   pathDefaults: null,
   homeFolder: "",
   settingsRecovery: null,
@@ -312,7 +313,9 @@ function stemhqStatusText(status) {
   return t("Can't separate here: {problem}", { problem: status.problem || t("unknown problem") });
 }
 
-function StemhqCard({ home }) {
+const STEMHQ_EXPORT_HELP = msg("With Mute a part on a miss on, each part's file is the BS-RoFormer SW stem. A song without them is separated first, about a minute for a 5-minute song. Off, the export uses the model's stems.");
+
+function StemhqCard({ home, settings, onChange }) {
   const status = useStemhqStatus();
   // The card stays while a check is out, once the tool was found.
   const [toolDir, setToolDir] = useState("");
@@ -342,6 +345,22 @@ function StemhqCard({ home }) {
               {checking ? t("Checking…") : t("Check again")}
             </button>
           </div>
+        </div>
+        <div className="folder-option">
+          <span id="settings-stemhq-export">{t("Use SW stems in exports")}</span>
+          <i className="ms-info" role="img" aria-label={t(STEMHQ_EXPORT_HELP)} title={t(STEMHQ_EXPORT_HELP)}>
+            <I.info />
+          </i>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={settings.stemhqExport !== false}
+            aria-labelledby="settings-stemhq-export"
+            className={"model-switch" + (settings.stemhqExport !== false ? " on" : "")}
+            onClick={() => onChange({ stemhqExport: settings.stemhqExport === false })}
+          >
+            <span className="model-switch-knob" aria-hidden="true" />
+          </button>
         </div>
       </div>
       <p className="settings-card-sub">{t("Fretformer 3 and Vocals models can read their stems from it: pick it per part in Generate.")}</p>
@@ -1092,7 +1111,7 @@ export default function Settings() {
               : hardware?.fallbackReason && <p className="settings-card-sub warn">{hardware.fallbackReason}</p>}
           </section>
 
-          {!isWebApp() && <StemhqCard home={home} />}
+          {!isWebApp() && <StemhqCard home={home} settings={settings} onChange={(patch) => void updateModelPreference(patch)} />}
 
           {/* The browser version downloads songs, so it says in what form. */}
           {isWebApp() && (

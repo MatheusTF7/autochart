@@ -355,7 +355,7 @@ Decisões tiradas do A/B (§8.3):
 - Verificado no app (Electron, demo de 30 s, ferramenta real na RTX 4070): o cartão de Settings, os padrões por parte, a troca lembrada, um take de baixo e um de guitarra com SW, a segunda geração reaproveitando a separação (3–4 s) e "Use settings" voltando para SW.
 
 **Etapa 4: exportação com os stems SW** — **feita**
-- Vale quando "Mute a part on a miss" (`settings.exportStems`) está ligado. É ele que faz a exportação escrever um arquivo por parte; desligado (o padrão), a exportação continua com um `song.ogg` só.
+- Vale quando "Mute a part on a miss" (`settings.exportStems`) e "Use SW stems in exports" (`settings.stemhqExport`, etapa 5) estão ligados. É ele que faz a exportação escrever um arquivo por parte; desligado (o padrão), a exportação continua com um `song.ogg` só.
 - Se a separação da música (no lead-in da exportação) tem o conjunto `stemhq_sw` com os FLACs, cada parte exportada é **o arquivo SW** (com o ganho de `stemhq.json` desfeito). O `song.ogg` é a mistura menos os stems exportados, e o que não foi exportado (piano, other, e as partes sem chart) fica nele. A soma dos arquivos continua sendo a música, e reabrir a exportação (`mixStemFiles`) funciona como antes.
 - Tudo passa em blocos (`writeStemFileAudio` em `electron/stemExport.cjs`), sem a música inteira na memória: 3,6 s para os quatro stems de Otherside (4 min). A perda é só a do Vorbis q5: o stem exportado fica a 18 dB do FLAC na bateria, igual a codificar o FLAC direto com o FFmpeg.
 - Se a música ainda não tem separação SW e a ferramenta está pronta, a exportação roda o SW antes (`prepare-demucs` com `stemhq`, pelo main: `exportSeparatedStems` em `electron/main.cjs`). No demo de 30 s, a exportação levou 19,5 s com a separação; numa música de 5 min, espere cerca de 1 min. A separação fica no cache para as próximas vezes.
@@ -363,8 +363,11 @@ Decisões tiradas do A/B (§8.3):
 - Vale para "Save to Clone Hero / YARG", "Export" e "Export all" da Library.
 - Testes: `npm run test:stemhq` (sinais sintéticos: ganho, lead-in, resto, stems curtos recusados) e, no app, a exportação do demo com e sem a separação SW no cache.
 
-**Etapa 5: aba Separation**
-- O conjunto `stemhq_sw` aparece como mais uma linha de stems (`stemSets.js`), tocado a partir dos FLACs, que dispensam a renderização das máscaras.
+**Etapa 5: aba Separation** — **feita**
+- Nas partes com modelos que leem os stems Mel (Fretformer 3 e Vocals), a aba ganha um seletor "Stems from: Melsplit / BS-RoFormer SW". Ele aparece só com a ferramenta pronta ou com alguma separação SW já guardada; sem a ferramenta, nada muda.
+- Com SW, os cartões e o palco mostram o conjunto `stemhq_sw` (as mesmas seis linhas do Melsplit, `stemSets.js`). O palco toca **os FLACs**: os stems ouvidos são decodificados e somados, sem máscara (`fileStemStream` em `stemStream.js`, `stemAudio` no `StemLivePlayer`). O Mix continua sendo a música.
+- Nada é separado sozinho. Uma música sem SW mostra "Not separated with BS-RoFormer SW" e o botão "Separate with SW", que separa só quando clicado (`prepareDemucsSeparation` com `separation: STEMHQ`). No demo, 16 s.
+- Settings ganhou, no cartão "Stem separation", a opção "Use SW stems in exports" (`settings.stemhqExport`, ligada por padrão). Desligada, a exportação usa as máscaras e não separa nada.
 
 **Etapa 6: testes e documentação**
 - Um harness `scripts/test-stemhq.cjs` com `AUTOCHART_STEMHQ_FAKE=1` (sem GPU). Ele cobre: a escolha do job até as tabelas certas, o cache por conjunto, a exportação a partir dos arquivos (o resto mais os stems reconstroem a mistura), a falta da ferramenta caindo nas máscaras e o take guardando a separação.

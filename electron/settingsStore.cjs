@@ -53,6 +53,9 @@ const DEFAULT_SETTINGS = {
   // Exports write each charted part's sound as its own stem file, and song.ogg
   // as the song minus them, so the games can mute a part on a miss (stemExport.cjs).
   exportStems: false,
+  // With exportStems: each part's file comes from the BS-RoFormer SW tool's
+  // stems, separated first when the song has none (main.cjs exportSeparatedStems).
+  stemhqExport: true,
   // Once a day, look for a newer release (electron/appUpdates.cjs).
   checkForUpdates: true,
   // The one-time usage counts notice was answered (components/UsageNoticeSheet.jsx).
@@ -123,6 +126,7 @@ function normalizeSettings(settings = {}, defaults = {}) {
   next.liteOfferDeclined = next.liteOfferDeclined === true;
   next.keepStems = next.keepStems === true;
   next.exportStems = next.exportStems === true;
+  next.stemhqExport = next.stemhqExport !== false;
   next.checkForUpdates = next.checkForUpdates !== false;
   next.usageNoticeSeen = next.usageNoticeSeen === true;
   next.shareUsageCounts = next.shareUsageCounts !== false;

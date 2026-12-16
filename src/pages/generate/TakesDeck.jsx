@@ -32,12 +32,10 @@ import { FINAL_SLOT_ORDER, getVersionDifficulty } from "../../services/finalChar
 import { LiveGenerationTakeCard } from "./LiveGeneration.jsx";
 import { PartIcon } from "./parts.jsx";
 import { modelName, takeCardName } from "./takeNames.js";
-import {
-  generatorStemSetId,
-  MIN_COMPARE_CHARTS,
-} from "./useGenerateProject.js";
+import { MIN_COMPARE_CHARTS } from "./useGenerateProject.js";
 import { leadInText } from "./separationNames.js";
 import { stemRowsFor } from "./stemSets.js";
+import { SEPARATIONS, SEPARATION_LABELS, STEMHQ } from "../../data/separationChoice.js";
 import { stemLookLanes } from "./stemLook.js";
 import { t, tn } from "../../i18n/index.js";
 
@@ -299,13 +297,23 @@ function StemLanes({ rows, levels }) {
 // One lead-in's separation. Separating the same song again gives the same
 // stems, so a lead-in has one; it only needs redoing when it's missing a stem
 // this model has now (piano).
-function SeparationCard({ row, rows, stemSetId, onStage, separating, busy, canSeparate, modelsLoading, showing, onView, onSeparate, onGone }) {
+// sw: the card shows the BS-RoFormer SW tool's stems, separated only when
+// asked (swReady: the tool can run here).
+function SeparationCard({ row, rows, stemSetId, onStage, separating, busy, canSeparate, modelsLoading, showing, onView, onSeparate, onGone, sw = false, swReady = false }) {
   const tablesPath = row.artifact?.stemSets?.[stemSetId]?.melTables?.path || "";
   const levels = useStemLevels(row.separated ? tablesPath : "", rows.map((stem) => stem.id), onGone);
   const missing = levels ? rows.filter((stem) => !levels[stem.id]) : [];
   const name = leadInText(row.transform.label);
   const viewable = row.separated && !separating;
-  const action = separating ? null : !row.separated ? t("Separate now") : missing.length ? t("Separate again") : null;
+  const action = separating
+    ? null
+    : sw
+      ? !row.separated && swReady ? t("Separate with SW") : null
+      : !row.separated ? t("Separate now") : missing.length ? t("Separate again") : null;
+  const emptyTitle = sw ? t("Not separated with BS-RoFormer SW") : row.cleared ? t("Separation files cleared") : t("Not separated yet");
+  const emptyNote = sw
+    ? swReady ? t("Separate it here, or generate a part with SW.") : t("The BS-RoFormer SW tool isn't ready on this computer.")
+    : row.cleared ? t("The next chart separates it again.") : t("Its first chart separates it.");
   return (
     <div
       className={
@@ -338,8 +346,8 @@ function SeparationCard({ row, rows, stemSetId, onStage, separating, busy, canSe
         <StemLanes rows={rows} levels={levels} />
       ) : (
         <div className="sep-card-empty">
-          <b>{row.cleared ? t("Separation files cleared") : t("Not separated yet")}</b>
-          <span>{row.cleared ? t("The next chart separates it again.") : t("Its first chart separates it.")}</span>
+          <b>{emptyTitle}</b>
+          <span>{emptyNote}</span>
         </div>
       )}
       <div className="sep-card-foot">
@@ -359,9 +367,11 @@ function SeparationCard({ row, rows, stemSetId, onStage, separating, busy, canSe
                 ? t("Checking models…")
                 : !canSeparate
                   ? t("Choose media first")
-                  : row.separated
-                    ? t("Made before {stems} had its own stem", { stems: missing.map((stem) => t(stem.label)).join(", ") })
-                    : undefined
+                  : sw
+                    ? t("Separates this lead-in's audio with the BS-RoFormer SW tool")
+                    : row.separated
+                      ? t("Made before {stems} had its own stem", { stems: missing.map((stem) => t(stem.label)).join(", ") })
+                      : undefined
             }
           >
             {action}
@@ -383,12 +393,16 @@ function DemucsPanel({ project, showing }) {
     prepareDemucsSeparation,
     separationLeadIns,
     sourceAudioFile,
-    partGenerator,
     modelsLoading,
+    shownStemSetId: stemSetId,
+    separationViewOffered,
+    shownSeparationView,
+    setSeparationView,
+    stemhqCanSeparate,
   } = project;
   const [error, setError] = useState("");
   const [separatingKey, setSeparatingKey] = useState("");
-  const stemSetId = generatorStemSetId(partGenerator);
+  const sw = shownSeparationView === STEMHQ;
   const rows = stemRowsFor(stemSetId);
   const separated = separationLeadIns.filter((row) => row.separated);
   const shownId = [demucsViewId, demucsAudition?.id, activeDemucsId]
@@ -404,6 +418,7 @@ function DemucsPanel({ project, showing }) {
         name: row.artifact?.name || "",
         makeActive: row.current,
         sourceTransform: row.transform,
+        separation: shownSeparationView,
       });
     } catch (err) {
       setError(err.message || t("Separation failed."));
@@ -415,6 +430,26 @@ function DemucsPanel({ project, showing }) {
   return (
     <>
       <div className="sep-list">
+        {separationViewOffered && (
+          <div className="sep-source">
+            <span id="sep-source-label">{t("Stems from")}</span>
+            <div className="seed-mode" role="radiogroup" aria-labelledby="sep-source-label">
+              {SEPARATIONS.map((id) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="radio"
+                  aria-checked={shownSeparationView === id}
+                  className={shownSeparationView === id ? "active" : ""}
+                  onClick={() => setSeparationView(id)}
+                  tabIndex={showing ? 0 : -1}
+                >
+                  {SEPARATION_LABELS[id]}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         {separationLeadIns.map((row) => (
           <SeparationCard
             key={row.key}
@@ -430,6 +465,8 @@ function DemucsPanel({ project, showing }) {
             onView={() => setDemucsViewId(row.artifact.id)}
             onSeparate={() => separate(row)}
             onGone={() => project.noteTablesGone(row.artifact, stemSetId)}
+            sw={sw}
+            swReady={stemhqCanSeparate}
           />
         ))}
       </div>

@@ -972,7 +972,7 @@ function registerIpcHandlers() {
   const exportOptions = (event, settings, options) => ({
     ...options,
     exportStems: settings.exportStems === true,
-    ...(settings.exportStems === true ? { separatedStems: exportSeparatedStems(event, settings) } : {}),
+    ...(settings.exportStems === true && settings.stemhqExport !== false ? { separatedStems: exportSeparatedStems(event, settings) } : {}),
   });
 
   ipcMain.handle("library:exportSong", async (event, payload) => {

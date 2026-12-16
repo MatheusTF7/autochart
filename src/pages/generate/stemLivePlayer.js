@@ -110,7 +110,10 @@ export default class StemLivePlayer extends EventTarget {
   // the separation put in front; powers: stemTables.stemPowers output, or
   // gains (stemGains.js) in its place. A playing stream carries on from the
   // same moment.
-  setSource({ song = null, source = null, durationSamples = 0, leadIn = 0, powers = null, gains = null }) {
+  // stemAudio: the heard stems as audio ({ ids, left, right }, ids joined
+  // with "+"), for a separation that kept its stems as files; they play as
+  // they are, in place of the mask.
+  setSource({ song = null, source = null, durationSamples = 0, leadIn = 0, powers = null, gains = null, stemAudio = null }) {
     const next = {
       song,
       source,
@@ -118,11 +121,12 @@ export default class StemLivePlayer extends EventTarget {
       leadIn: Math.round(leadIn * STREAM_RATE),
       powers,
       gains,
+      stemAudio,
     };
     const cur = this.source;
     const same = cur && cur.song === next.song && cur.source === next.source
       && cur.durationSamples === next.durationSamples && cur.leadIn === next.leadIn
-      && cur.powers === next.powers && cur.gains === next.gains;
+      && cur.powers === next.powers && cur.gains === next.gains && cur.stemAudio === next.stemAudio;
     if (same) return;
     this.source = next;
     if (this.session) this.restart(this.currentTime).catch(() => {});

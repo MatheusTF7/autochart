@@ -1757,4 +1757,13 @@ export default {
   "Stem separation": "Separación de pistas",
   "Check again": "Comprobar de nuevo",
   "Fretformer 3 and Vocals models can read their stems from it: pick it per part in Generate.": "Los modelos Fretformer 3 y Voz pueden leer sus pistas de ella: elígela por parte en Generar.",
+  // BS-RoFormer SW stems in the Separation tab and exports
+  "Separate with SW": "Separar con SW",
+  "Not separated with BS-RoFormer SW": "Sin separar con BS-RoFormer SW",
+  "Separate it here, or generate a part with SW.": "Sepárala aquí, o genera una parte con SW.",
+  "The BS-RoFormer SW tool isn't ready on this computer.": "La herramienta BS-RoFormer SW no está lista en este ordenador.",
+  "Separates this lead-in's audio with the BS-RoFormer SW tool": "Separa el audio de este silencio inicial con la herramienta BS-RoFormer SW",
+  "Stems from": "Pistas de",
+  "With Mute a part on a miss on, each part's file is the BS-RoFormer SW stem. A song without them is separated first, about a minute for a 5-minute song. Off, the export uses the model's stems.": "Con Silenciar una parte al fallar activado, el archivo de cada parte es la pista de BS-RoFormer SW. Una canción sin ellas se separa antes, alrededor de un minuto para una canción de 5 minutos. Desactivado, la exportación usa las pistas del modelo.",
+  "Use SW stems in exports": "Usar pistas SW en las exportaciones",
 };
