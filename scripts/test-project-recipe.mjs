@@ -14,7 +14,16 @@ import {
   MD_TIMING_DETECTOR_ID,
   SOURCE_CHART_TIMING_DETECTOR_ID,
 } from "../src/data/generationSettings.js";
-import { projectRunGeneration, recipePart, recipeRunControls } from "../src/services/projectRecipe.js";
+import {
+  controlsOfPart,
+  partGenerationFromSaved,
+  partGenerationToSave,
+  projectRunGeneration,
+  recipePart,
+  recipeRunControls,
+  validDifficultyPicks,
+  withPartControls,
+} from "../src/services/projectRecipe.js";
 import { buildPartRunSettings, leadInTransform } from "../src/services/runInput.js";
 
 const manifest = JSON.parse(await readFile(new URL("../engine/manifest.json", import.meta.url), "utf8"));
@@ -130,4 +139,41 @@ assert.deepEqual(
 );
 assert.deepEqual(recipePart({ generator: vocals, controls: {}, difficulties: ["hard", "expert"] }).difficulties, ["expert"], "a model's own difficulties");
 
-console.log(`project recipe parity passed (${checked} runs: page and queue resolve the same)`);
+// Each part's console: its own controls, the song's shared, kept and read back.
+{
+  let state = { guitar: { ...DEFAULT_GENERATION_CONTROLS, presetId: "tight", difficulty: "hard" } };
+  // A part with nothing of its own starts from the defaults, with the song's.
+  assert.equal(controlsOfPart(state, "drums").presetId, DEFAULT_GENERATION_CONTROLS.presetId, "a part's own defaults");
+  assert.equal(controlsOfPart(state, "drums").difficulty, DEFAULT_GENERATION_CONTROLS.difficulty, "a part's own difficulty");
+  state = withPartControls(state, "drums", { ...controlsOfPart(state, "drums"), presetId: "wild", difficulty: "medium", leadInSilenceSeconds: "1.5", timingDetector: MD_TIMING_DETECTOR_ID });
+  assert.equal(state.guitar.presetId, "tight", "drums changed the guitar's preset");
+  assert.equal(state.guitar.difficulty, "hard", "drums changed the guitar's difficulty");
+  assert.equal(state.guitar.leadInSilenceSeconds, "1.5", "the lead-in is the song's");
+  assert.equal(state.guitar.timingDetector, MD_TIMING_DETECTOR_ID, "the beat finder is the song's");
+  assert.equal("leadInSilenceSeconds" in state.drums, false, "a part kept a song control as its own");
+  assert.equal(controlsOfPart(state, "drums").presetId, "wild", "drums' own preset");
+  assert.equal(controlsOfPart(state, "bass").leadInSilenceSeconds, "1.5", "another part sees the song's lead-in");
+  state = withPartControls(state, "guitar", { ...state.guitar, leadInSilenceSeconds: "0" });
+  assert.equal(controlsOfPart(state, "drums").leadInSilenceSeconds, "0", "the guitar's console sets the song's lead-in for all");
+
+  const picks = { guitar: { anchor: "hard", ids: ["medium", "hard"] }, drums: { anchor: "expert", ids: ["expert"] }, bass: { anchor: "easy", ids: ["easy"] } };
+  // Drums' picks were made at Expert and it's on Medium now; bass has no controls (Expert) either.
+  assert.deepEqual(validDifficultyPicks(state, picks), { guitar: ["medium", "hard"] }, "picks that still stand");
+  const saved = partGenerationToSave(state, validDifficultyPicks(state, picks));
+  assert.deepEqual(Object.keys(saved).sort(), ["drums", "guitar"], "what a project saves");
+  assert.equal(saved.guitar.controls.presetId, "tight", "the guitar's saved preset");
+  assert.equal(saved.guitar.controls.leadInSilenceSeconds, "0", "the song's controls are saved with the guitar's");
+  assert.equal(saved.drums.controls.presetId, "wild", "drums' saved preset");
+  assert.equal("leadInSilenceSeconds" in saved.drums.controls, false, "a part saved a song control");
+  const back = partGenerationFromSaved(JSON.parse(JSON.stringify(saved)), state.guitar);
+  assert.deepEqual(controlsOfPart(back.state, "drums"), controlsOfPart(state, "drums"), "drums read back");
+  // The saved guitar console wins over the last run's controls.
+  const fromRun = { ...DEFAULT_GENERATION_CONTROLS, presetId: "wild", leadInSilenceSeconds: "3" };
+  const backOverRun = partGenerationFromSaved(JSON.parse(JSON.stringify(saved)), fromRun);
+  assert.deepEqual(backOverRun.state.guitar, state.guitar, "the guitar's saved console");
+  assert.equal(controlsOfPart(backOverRun.state, "drums").leadInSilenceSeconds, "0", "the song's saved lead-in");
+  assert.deepEqual(back.difficulties, { guitar: ["medium", "hard"] }, "picks read back");
+  assert.deepEqual(partGenerationFromSaved(null, state.guitar).state, { guitar: state.guitar }, "a project with nothing saved");
+}
+
+console.log(`project recipe parity passed (${checked} runs: page and queue resolve the same); per-part consoles passed`);

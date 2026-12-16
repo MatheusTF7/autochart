@@ -108,6 +108,16 @@ Hoje todas as partes usam o mesmo `generationControls` (L730). Ele passa a ser *
 
 Esta é a etapa mais arriscada: `useGenerateProject.js` tem mais de 4000 linhas, e `generationControls` aparece em muitos lugares.
 
+> **Implementado (E3).** Como ficou:
+> - **Estado:** `controlsState = { guitar, drums?, bass?, vocals? }` no hook. `generationControls` passou a ser a visão da parte aberta, e `setGenerationControls` escreve nela. As funções puras ficam em `src/services/projectRecipe.js`: `controlsOfPart`, `withPartControls`, `partGenerationToSave`, `partGenerationFromSaved` e `validDifficultyPicks`.
+> - **Controles da música:** beat finder, suavização e lead-in (`SONG_CONTROL_KEYS`) continuam **compartilhados**. Mudar em qualquer console muda para todas as partes, para que os takes fiquem sobre o mesmo áudio e o mesmo beat map. Ficam guardados junto com os da guitar.
+> - **Controles de cada parte:** dificuldade, sampling, seed, knobs, flags de bateria, solos, guidance e NPS.
+> - **Salvamento:** `settings.partGeneration[part] = { controls, difficulties }`, gravado 1,2 s depois da última mudança e na troca de música ou ao sair (`registerPendingSave`). A guitar também é salva; os controles das outras partes não levam os da música. O modelo de cada parte continua sendo a escolha global (`partPicks`), como antes.
+> - **Ao abrir o projeto:** o console salvo vale. Sem ele (projeto antigo, ou gerado só pelo painel da Library), a guitar vem da última execução, como antes, e as outras partes começam no padrão. Recarregar a mesma música (um save, a fila) mantém o que está na tela.
+> - **Dificuldades escolhidas:** salvas por parte, e voltam ao reabrir.
+> - **"Use settings":** só existe para takes de guitar (`localVersions`), então carrega na guitar.
+> - **Mudança de comportamento:** trocar de parte não leva mais a configuração da guitar. Uma parte sem configuração salva começa no padrão do modelo dela.
+
 ### 5.3. Várias dificuldades (FD)
 
 - **Escolha:** no console, a dificuldade passa a aceitar várias escolhas, com os mesmos botões da fila (`QueuePanel.jsx` L392). Isso vale para modelos com mais de uma dificuldade; os de uma só (vocals) continuam fixos.
@@ -171,9 +181,9 @@ Antes de implementar, conferir o que a geração individual de vocals faz hoje s
 
 | Etapa | Conteúdo | Tamanho | Depende de |
 |---|---|---|---|
-| E1 | Receita no item da fila (§5.1): `plan`, `buildJobForRun`, salvamento v3, entrada na frente, `queueProjectRecipe` | M | — |
-| E2 | Várias dificuldades no console + enviar para a fila + andamento por dificuldade (§5.3, §5.6) | M | E1 |
-| E3 | Configuração por parte no projeto (§5.2) | L | — |
+| E1 | Receita no item da fila (§5.1): `plan`, `buildJobForRun`, salvamento v3, entrada na frente, `queueProjectRecipe` — **feito** | M | — |
+| E2 | Várias dificuldades no console + enviar para a fila + andamento por dificuldade (§5.3, §5.6) — **feito** | M | E1 |
+| E3 | Configuração por parte no projeto (§5.2) — **feito** | L | — |
 | E4 | Gerar todas as partes + aviso de letra (§5.4, §5.5) | M | E1, E3 |
 | E5 | Revisado (§5.7) | S–M | — |
 | E6 | Separação no popover da fila (§5.8) | S | — |
@@ -203,12 +213,13 @@ E2 entrega o FD logo, ainda com a configuração compartilhada, porque a escolha
 
 Lembrete do AGENTS.md: os testes Electron podem sair com código 0 mesmo quando falham. Conferir a linha final "passed".
 
-### 7.1. Estado dos testes (E1 e E2, 16/12/2026)
+### 7.1. Estado dos testes (E1 a E3, 16/12/2026)
 
 - **`test:generation-queue`:** passa, incluindo os cenários novos:
   - passo 10: receita mandada direto pelo serviço
   - passo 11: pela interface do projeto. Três dificuldades, linha de andamento, Stop da parte.
-- **`test:project-recipe`:** passa (paridade entre o projeto e a fila).
+  - passo 12: console por parte. Preset e dificuldade de drums não mexem na guitar, o lead-in é da música, o job de drums leva os controles de drums, e tudo volta depois de recarregar o app.
+- **`test:project-recipe`:** passa (paridade entre o projeto e a fila, mais as funções do console por parte).
   - O harness agora força a interface em inglês (`--lang=en-US`); antes falhava num Windows em português.
   - Erro intermitente: `ENOENT` em `projects/<id>/notes.chart` dentro de `copyProjectContents` (save da biblioteca), visto em 2 de 6 execuções, sempre nas execuções da música nova. Leituras e escritas do projeto são serializadas, e nada no save apaga o arquivo. A suspeita é o Windows (antivírus/indexador) mexendo na pasta temporária, mas não está provado. Investigar à parte.
 - **`test:i18n`:** passa.

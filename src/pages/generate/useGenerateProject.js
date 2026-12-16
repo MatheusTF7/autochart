@@ -110,7 +110,7 @@ import {
 import { DEFAULT_DEMUCS_ID, newSongId } from "../../services/songSchema.js";
 import { flushPendingSaves, registerPendingSave } from "../../services/pendingSaves.js";
 import { initialPartSlots, matchedLyricsTake, withLyrics } from "../../services/runInput.js";
-import { projectRunGeneration, recipePart } from "../../services/projectRecipe.js";
+import { controlsOfPart, partGenerationFromSaved, partGenerationToSave, projectRunGeneration, recipePart, validDifficultyPicks, withPartControls } from "../../services/projectRecipe.js";
 import { getQueue, queueJobFor, queueJobIdFor, queueProjectRecipe, queueRunByJob, queueSongRuns, stopQueue, stopQueuedSong, subscribeQueue, subscribeQueueRecords } from "../../services/generationQueue.js";
 import {
   generatorDifficultyIds,
@@ -726,7 +726,21 @@ function defaultOpeningPart(generators = []) {
 
 export default function useGenerateProject({ importedSong, onSaved, onGeneratedSong, onProjectIdentified, visible = true }) {
   const songId = importedSong?.id ?? null;
-  const [generationControls, setGenerationControls] = useState(DEFAULT_GENERATION_CONTROLS);
+  // Each part's console controls (src/services/projectRecipe.js
+  // controlsOfPart): the guitar's, with the song's shared ones (beat finder,
+  // lead-in), and each other part's own. `generationControls` below is the
+  // part on screen's.
+  const [controlsState, setControlsState] = useState({ guitar: DEFAULT_GENERATION_CONTROLS });
+  // The song whose saved consoles were loaded (a reload of it keeps them).
+  const controlsSongIdRef = useRef(null);
+  const controlsFor = (part) => controlsOfPart(controlsState, part);
+  const setControlsForPart = useCallback((part, update) => {
+    setControlsState((state) => withPartControls(
+      state,
+      part,
+      typeof update === "function" ? update(controlsOfPart(state, part)) : update
+    ));
+  }, []);
   // Id of the take that just finished generating, so the deck can flash it as
   // new for a beat. Cleared on a timer.
   const [justGeneratedId, setJustGeneratedId] = useState("");
@@ -931,6 +945,41 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
     partTouchedRef.current = true;
     setStemPartState(next);
   }, []);
+  // The console on screen shows and sets its part's controls.
+  const generationControls = controlsFor(stemPart);
+  const setGenerationControls = (update) => setControlsForPart(stemPart, update);
+
+  // Each part's console is saved with the project (settings.partGeneration:
+  // each part's controls, the song's with the guitar's, and its picked
+  // difficulties), a moment after its last change, to the song it was
+  // changed on.
+  const lastPartGenerationRef = useRef("");
+  const pendingPartGenerationRef = useRef(null);
+  const partGenerationTimerRef = useRef(0);
+  const flushPartGeneration = () => {
+    clearTimeout(partGenerationTimerRef.current);
+    const pending = pendingPartGenerationRef.current;
+    pendingPartGenerationRef.current = null;
+    if (!pending) return Promise.resolve();
+    return updateSongRecord(pending.songId, { settings: { partGeneration: pending.value } }).catch(() => {
+      // Not saved: the consoles still hold it, and the next change tries again.
+      if (songIdRef.current === pending.songId) lastPartGenerationRef.current = "";
+    });
+  };
+  const flushPartGenerationRef = useRef(flushPartGeneration);
+  flushPartGenerationRef.current = flushPartGeneration;
+  const partGenerationNow = JSON.stringify(partGenerationToSave(controlsState, validDifficultyPicks(controlsState, difficultyPicks)));
+  useEffect(() => {
+    // Only once this song's saved consoles are loaded (a song just opened
+    // still shows the last one's).
+    if (!songId || controlsSongIdRef.current !== songId) return;
+    if (partGenerationNow === lastPartGenerationRef.current) return;
+    lastPartGenerationRef.current = partGenerationNow;
+    pendingPartGenerationRef.current = { songId, value: JSON.parse(partGenerationNow) };
+    clearTimeout(partGenerationTimerRef.current);
+    partGenerationTimerRef.current = setTimeout(() => { void flushPartGenerationRef.current(); }, PART_SAVE_DELAY_MS);
+  }, [songId, partGenerationNow]);
+  useEffect(() => registerPendingSave(() => flushPartGenerationRef.current()), []);
   useEffect(() => {
     if (!importedSong && !partTouchedRef.current && generators.length > 0) {
       setStemPartState(defaultOpeningPart(generators));
@@ -1221,12 +1270,14 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
     const selected = effectiveGenerator(generators, generatorId, generatorPreferences);
     if (!selected) return;
     const supported = generatorDifficultyIds(selected);
-    setGenerationControls((current) =>
+    // The guitar's model: the other parts' difficulties follow their own
+    // models where they're picked and run (difficultiesFor, projectRunControls).
+    setControlsForPart("guitar", (current) =>
       supported.includes(current.difficulty)
         ? current
         : { ...current, difficulty: preferredGeneratorDifficulty(selected) }
     );
-  }, [generatorId, generators, generatorPreferences, generationControls.difficulty]);
+  }, [generatorId, generators, generatorPreferences, controlsState.guitar?.difficulty, setControlsForPart]);
 
   useEffect(() => {
     return subscribeGenerationEvents((event) => {
@@ -1381,6 +1432,7 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
     // to it here, before anything on this song is read or shown.
     const pendingParts = pendingPartsRef.current;
     void flushSongPartsRef.current();
+    void flushPartGenerationRef.current();
     // The same song reloaded (its record saved by a run, or by another
     // window) keeps the details typed since: they're saved and left on
     // screen. A different song, or none, takes what its record has.
@@ -1411,7 +1463,9 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
       setBackgroundMedia(null);
       setPendingBg(null);
       setPendingBgFromAudio(false);
-      setGenerationControls(DEFAULT_GENERATION_CONTROLS);
+      controlsSongIdRef.current = null;
+      setControlsState({ guitar: DEFAULT_GENERATION_CONTROLS });
+      setDifficultyPicks({});
       setAdvancedSettingsOpen(false);
       setReusedFrom(null);
       setStatusMsg("");
@@ -1466,13 +1520,27 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
     generatorChosenRef.current = Boolean(savedGeneratorId);
     setGeneratorId(savedGeneratorId || defaultGeneratorIdFrom(generators, generatorPreferences));
     const savedGenerator = generators.find((item) => item.id === savedGeneratorId) || null;
-    setGenerationControls(
-      controlsFromSavedGeneration(
+    // A song opened takes the consoles it saved (settings.partGeneration);
+    // with none saved, the guitar's come from its last run, as before.
+    // The same song reloaded (a run or the Library queue saved it) keeps
+    // them as they stand on screen.
+    if (controlsSongIdRef.current !== importedSong.id) {
+      controlsSongIdRef.current = importedSong.id;
+      const guitarControls = controlsFromSavedGeneration(
         importedSong.settings?.generation,
         m.difficulty || importedSong.settings?.difficulty || "expert",
         { fallbackTimingDetector: defaultTimingDetectorFor(versions, importedSong), generator: savedGenerator }
-      )
-    );
+      );
+      const saved = partGenerationFromSaved(importedSong.settings?.partGeneration, guitarControls);
+      const picks = Object.fromEntries(Object.entries(saved.difficulties).map(([part, ids]) => [
+        part,
+        { anchor: controlsOfPart(saved.state, part).difficulty, ids },
+      ]));
+      setControlsState(saved.state);
+      setDifficultyPicks(picks);
+      // What it saved needn't be saved again.
+      lastPartGenerationRef.current = JSON.stringify(partGenerationToSave(saved.state, validDifficultyPicks(saved.state, picks)));
+    }
     setAdvancedSettingsOpen(false);
     setReusedFrom(null);
     setPendingBg(null);
@@ -1831,7 +1899,7 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
     const generationSettings = projectRunGeneration({
       generator: selectedRunGenerator,
       generatorId,
-      controls: generationControls,
+      controls: controlsFor(part),
       part,
       defaultTimingDetector: projectDefaultTimingDetector,
       // The tool's answer as it stands now (a run waits for it first).
@@ -1839,7 +1907,7 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
     });
     const sourceTransform = generationSettings.generation.resolved.timingDetector === SOURCE_CHART_TIMING_DETECTOR_ID
       ? sourceTransformFromKey()
-      : sourceTransformFromControls(generationControls);
+      : sourceTransformFromControls(controlsFor(part));
     // Until the model list arrives the console sits on the catalog default,
     // and saving it would pin the song to Fretformer 2 on reopen. While the
     // user hasn't picked a model, a save keeps the project's saved model
@@ -2574,7 +2642,7 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
           runSourceTransform.label,
           readsStems(runGenerator) ? runDemucsSeparation?.name || "Default separation" : null,
           runsStemhq ? "BS-RoFormer SW" : null,
-          selectedPreset.name,
+          runSettings.generation.presetName || selectedPreset.name,
           runSeed == null ? "random seed" : `seed ${runSeed}`,
         ].filter(Boolean).join(" · "),
       });
@@ -2935,7 +3003,8 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
   // streaming chart against the audio clock via HighwayPreview's compareOffset.
   const audioLeadInSeconds = previewAnalysisAudioPath ? previewAudioLeadInSeconds : 0;
   const noteCount = selectedSingleVersion?.noteCount ?? importedSong?.meta?.noteCount ?? track?.notes?.length ?? 0;
-  const diff = generationControls.difficulty || "expert";
+  // The guitar's live take card (TakesDeck) names the guitar's difficulty and preset.
+  const diff = controlsFor("guitar").difficulty || "expert";
   const difficultyName = DIFF[diff]?.name || "Expert";
   const difficultyTone = DIFF[diff]?.color || "red";
   const activeCompareVersionId = selectedCompareVersions[1]?.id || selectedCompareVersions[0]?.id;
@@ -3102,11 +3171,12 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
   // alone unless several were picked since it last changed. Always one or more.
   const difficultiesFor = (part) => {
     const supported = generatorDifficultyIds(partModel(part));
-    const single = supported.includes(generationControls.difficulty)
-      ? generationControls.difficulty
+    const current = controlsFor(part).difficulty;
+    const single = supported.includes(current)
+      ? current
       : supported.includes("expert") ? "expert" : supported[supported.length - 1];
     const own = difficultyPicks[part];
-    const ids = queueAvailable && own?.anchor === generationControls.difficulty ? own.ids : [single];
+    const ids = queueAvailable && own?.anchor === current ? own.ids : [single];
     const kept = FINAL_SLOT_ORDER.filter((difficulty) => ids.includes(difficulty) && supported.includes(difficulty));
     return kept.length ? kept : [single];
   };
@@ -3118,8 +3188,9 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
     const next = now.includes(difficulty)
       ? now.length > 1 ? now.filter((id) => id !== difficulty) : now
       : FINAL_SLOT_ORDER.filter((id) => id === difficulty || now.includes(id));
-    const anchor = next.includes(generationControls.difficulty) ? generationControls.difficulty : next[next.length - 1];
-    if (anchor !== generationControls.difficulty) updateGenerationControl("difficulty", anchor);
+    const current = controlsFor(part).difficulty;
+    const anchor = next.includes(current) ? current : next[next.length - 1];
+    if (anchor !== current) setControlsForPart(part, (controls) => ({ ...controls, difficulty: anchor }));
     setDifficultyPicks((current) => ({ ...current, [part]: { anchor, ids: next } }));
   };
 
@@ -3151,7 +3222,7 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
       parts: {
         [part]: recipePart({
           generator,
-          controls: generationControls,
+          controls: controlsFor(part),
           difficulties: difficultiesFor(part),
           separationPick: separationPicks[part],
         }),
@@ -3229,7 +3300,8 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
       generatorChosenRef.current = true;
       setGeneratorId(takeGeneratorId);
     }
-    setGenerationControls(controls);
+    // A guitar take's recipe goes back into the guitar's console.
+    setControlsForPart("guitar", controls);
     // Its separation too, where the model takes the choice: the SW tool's
     // stems, or the model's own.
     if (takesSeparationChoice(takeGenerator)) selectSeparation("guitar", generation.separation === STEMHQ ? STEMHQ : MELSPLIT);
@@ -3251,7 +3323,7 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
   const reusedSettingsMatch = Boolean(
     reusedFrom
       && reusedFrom.generatorId === generatorId
-      && reusedFrom.controls === JSON.stringify(generationControls)
+      && reusedFrom.controls === JSON.stringify(controlsFor("guitar"))
       && (!reusedFrom.separation || reusedFrom.separation === separationFor("guitar").value)
   );
   const currentRunSettings = buildRunSettings();
@@ -3369,6 +3441,7 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
     [genRun?.live, genRun?.difficulty, genRun?.metadata, diff, details.title, details.artist, details.genre]
   );
   const supportedDifficultyIds = generatorDifficultyIds(selectedGenerator);
+  // The preset of the part on screen: More settings weighs its temperature and top-p against it.
   const selectedPreset = getGenerationPreset(generationControls.presetId);
   const hasMedia = Boolean(sourceAudioFile || track);
   const unsupportedTarget = isUnsupportedGenerationTarget(setupStatus);

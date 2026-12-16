@@ -552,6 +552,72 @@ async function main() {
     assert.equal(await evaluate(`Boolean(document.querySelector(".rail-toast[role=alert]"))`), false, "Stop showed a failure");
     console.log("project page: several difficulties through the Library queue, progress under the picker, Stop for the part passed");
 
+    // 12. Each part's console keeps its own controls: drums' difficulty and
+    // sampling don't touch the guitar's, the lead-in is the song's, a drums
+    // run sends drums' controls, and drums' console comes back as it was
+    // after the app reloads (settings.partGeneration).
+    const pill = (name) => `[...document.querySelectorAll(".part-pill")].find(b => b.getAttribute("aria-label") === ${JSON.stringify(name)})`;
+    const activePreset = () => evaluate(`document.querySelector(".preset-grid button.active")?.textContent.trim() || ""`);
+    const leadIn = () => evaluate(`document.querySelector('input[aria-label="Lead-in silence seconds"]')?.value ?? ""`);
+    const openPart = async (name) => {
+      await evaluate(`${pill(name)}.click()`);
+      await waitFor(() => evaluate(`${pill(name)}.getAttribute("aria-selected") === "true"`), `${name} console`);
+    };
+    const guitarPreset = await activePreset();
+    // The lead-in the song's last guitar run left (step 10's) is a song control.
+    assert.equal(await leadIn(), "2", "the song's lead-in from its last run");
+    // A preset other than the guitar's (the guitar's comes from its takes).
+    const drumsPreset = guitarPreset === "Wild" ? "Tight" : "Wild";
+    await openPart("Drums");
+    await waitFor(async () => JSON.stringify(await pressed()) === JSON.stringify(["Expert"]), "drums start on their own difficulty");
+    assert.equal(await activePreset(), "Standard", "drums start on the standard preset");
+    await evaluate(`[...document.querySelectorAll(".preset-grid button")].find(b => b.textContent.trim() === ${JSON.stringify(drumsPreset)}).click()`);
+    await evaluate(`${diffSeg("Hard")}.click()`);
+    await waitFor(async () => JSON.stringify(await pressed()) === JSON.stringify(["Hard", "Expert"]), "drums Hard added");
+    await evaluate(`${diffSeg("Expert")}.click()`);
+    await waitFor(async () => JSON.stringify(await pressed()) === JSON.stringify(["Hard"]), "drums on Hard alone");
+    await evaluate(`(() => {
+      const el = document.querySelector('input[aria-label="Lead-in silence seconds"]');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, "1.5");
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      return true;
+    })()`);
+    await waitFor(async () => (await leadIn()) === "1.5", "drums lead-in typed");
+    await waitFor(async () => (await activePreset()) === drumsPreset, "drums' preset picked");
+    await openPart("Guitar");
+    await waitFor(async () => JSON.stringify(await pressed()) === JSON.stringify(["Medium", "Hard", "Expert"]), "the guitar kept its own difficulties");
+    assert.equal(await activePreset(), guitarPreset, "drums' preset reached the guitar");
+    assert.equal(await leadIn(), "1.5", "the lead-in isn't the song's");
+    await openPart("Drums");
+    await waitFor(async () => JSON.stringify(await pressed()) === JSON.stringify(["Hard"]) && (await activePreset()) === drumsPreset, "drums kept theirs");
+    const jobsBeforeDrums = jobs.length;
+    await waitFor(() => evaluate(`!document.querySelector(".gen-cta").disabled`), "drums Generate ready");
+    await evaluate(`document.querySelector(".gen-cta").click()`);
+    await expectJobs(jobsBeforeDrums + 1, "the drums run started");
+    const drumsOwn = jobs[jobsBeforeDrums].payload;
+    assert.equal(drumsOwn.part, "drums", "the run's part");
+    assert.equal(drumsOwn.difficulty, "hard", "drums' own difficulty");
+    assert.equal(drumsOwn.generation.presetId, drumsPreset.toLowerCase(), "drums' own preset");
+    assert.equal(drumsOwn.sourceTransform?.leadInSilenceMs, 1500, "the song's lead-in");
+    finish(jobs[jobsBeforeDrums]);
+    await waitFor(async () => (await song("delta")).settings?.partGeneration?.drums?.controls?.presetId === drumsPreset.toLowerCase(), "drums' console saved with the project");
+    const savedParts = (await song("delta")).settings.partGeneration;
+    assert.equal(savedParts.drums.controls.difficulty, "hard", "drums' saved difficulty");
+    assert.deepEqual(savedParts.guitar?.difficulties, ["medium", "hard", "expert"], "the guitar's saved picks");
+    await waitFor(() => evaluate(`!document.querySelector(".gen-cta.is-stop")`), "the drums run ended");
+    await win.webContents.reload();
+    await waitFor(() => evaluate('Boolean(document.querySelector(".rail-item[title=Library]"))'), "rail after the reload");
+    await evaluate('document.querySelector(".rail-item[title=Library]").click()');
+    await waitFor(() => evaluate(`Boolean(document.querySelector('.q-row[data-song-id="delta"] .q-row-title'))`), "Delta in the queue after the reload");
+    await evaluate(`document.querySelector('.q-row[data-song-id="delta"] .q-row-title').click()`);
+    await waitFor(() => evaluate(`Boolean(${pill("Drums")})`), "Delta's project open again");
+    await openPart("Drums");
+    await waitFor(async () => JSON.stringify(await pressed()) === JSON.stringify(["Hard"]) && (await activePreset()) === drumsPreset, "drums' console back after the reload");
+    assert.equal(await leadIn(), "1.5", "the song's lead-in after the reload");
+    await openPart("Guitar");
+    await waitFor(async () => JSON.stringify(await pressed()) === JSON.stringify(["Medium", "Hard", "Expert"]), "the guitar's picks back after the reload");
+    console.log("project page: each part's own console, the song's lead-in, saved with the project passed");
+
     assert.deepEqual(errors, [], "renderer errors");
     console.log("generation queue: multi-part panel, lyrics, song-by-song, pause, auto-save, recovery and restore passed");
   } finally {

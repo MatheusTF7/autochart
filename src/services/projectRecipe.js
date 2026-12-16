@@ -9,6 +9,94 @@ import { generatorDifficultyIds } from "./projectRun.js";
 // The project page and the queue both resolve a run's settings through
 // here, so a run sent to the queue charts as the same run on the page would.
 
+// ---- Each part's console controls (docs/autochart_geracao_em_lote.md §5.2) ----
+// A project keeps controls per part: difficulty, sampling, seed, style knobs,
+// drum flags, solos and guidance are each part's own. These few are the
+// song's, set from any part's console and shared by all: the beat finder and
+// its smoothing, and the lead-in silence. Every part's takes then sit on the
+// same audio and beat map, as they did when one set of controls served all.
+export const SONG_CONTROL_KEYS = Object.freeze(["timingDetector", "timingSmoothing", "beatFinder", "leadInSilenceSeconds"]);
+export const CONTROL_PARTS = Object.freeze(["guitar", "drums", "bass", "vocals"]);
+
+// state: { guitar: the guitar's controls, the song's included; drums, bass,
+// vocals: each part's own controls, absent until it has some }. A part with
+// none starts from the defaults (its model's), with the song's controls.
+export function controlsOfPart(state, part) {
+  const guitar = state?.guitar || DEFAULT_GENERATION_CONTROLS;
+  if (part === "guitar") return guitar;
+  const view = { ...DEFAULT_GENERATION_CONTROLS, ...(state?.[part] || {}) };
+  for (const key of SONG_CONTROL_KEYS) {
+    if (key in guitar) view[key] = guitar[key];
+  }
+  return view;
+}
+
+// The state once a part's console has these controls: the song's go to all.
+export function withPartControls(state, part, next) {
+  const guitar = state?.guitar || DEFAULT_GENERATION_CONTROLS;
+  if (part === "guitar") return { ...state, guitar: { ...next } };
+  const own = {};
+  const song = {};
+  for (const [key, value] of Object.entries(next || {})) {
+    (SONG_CONTROL_KEYS.includes(key) ? song : own)[key] = value;
+  }
+  return { ...state, guitar: { ...guitar, ...song }, [part]: own };
+}
+
+// What a project saves of its parts' consoles (record.settings.partGeneration):
+// for each part, its controls (the guitar's with the song's; another part's
+// its own only) and its picked difficulties. Plain values only.
+export function partGenerationToSave(state, difficultiesByPart = {}) {
+  const saved = {};
+  for (const part of CONTROL_PARTS) {
+    const entry = {};
+    if (state?.[part]) {
+      entry.controls = Object.fromEntries(Object.entries(state[part])
+        .filter(([key, value]) => (part === "guitar" || !SONG_CONTROL_KEYS.includes(key))
+          && (value == null || ["string", "number", "boolean"].includes(typeof value))));
+    }
+    const difficulties = difficultiesByPart[part];
+    if (Array.isArray(difficulties) && difficulties.length) entry.difficulties = FINAL_SLOT_ORDER.filter((id) => difficulties.includes(id));
+    if (Object.keys(entry).length) saved[part] = entry;
+  }
+  return saved;
+}
+
+// The difficulty picks that still stand ({ part: ids }): each was made while
+// its part's difficulty was what it is now, and holds it. picks: { part:
+// { anchor, ids } }, as the project page keeps them.
+export function validDifficultyPicks(state, picks) {
+  const valid = {};
+  for (const [part, own] of Object.entries(picks || {})) {
+    const current = controlsOfPart(state, part).difficulty;
+    if (own?.anchor === current && Array.isArray(own.ids) && own.ids.includes(current)) valid[part] = own.ids;
+  }
+  return valid;
+}
+
+// The parts' consoles as a project saved them. guitarControls are the
+// guitar's from its last run, for a project that saved no console of its
+// own (one from before, or charted only from the Library's panel). Answers
+// { state, difficulties }.
+export function partGenerationFromSaved(saved, guitarControls) {
+  const state = { guitar: guitarControls || DEFAULT_GENERATION_CONTROLS };
+  const difficulties = {};
+  for (const part of CONTROL_PARTS) {
+    const entry = saved && typeof saved === "object" ? saved[part] : null;
+    if (!entry || typeof entry !== "object") continue;
+    if (entry.controls && typeof entry.controls === "object") {
+      state[part] = part === "guitar"
+        ? { ...DEFAULT_GENERATION_CONTROLS, ...entry.controls }
+        : Object.fromEntries(Object.entries(entry.controls).filter(([key]) => !SONG_CONTROL_KEYS.includes(key)));
+    }
+    if (Array.isArray(entry.difficulties)) {
+      const ids = FINAL_SLOT_ORDER.filter((id) => entry.difficulties.includes(id));
+      if (ids.length) difficulties[part] = ids;
+    }
+  }
+  return { state, difficulties };
+}
+
 // The controls a project's run of a part sends: the console's, at the
 // run's difficulty. NPS is the guitar's control, so another part never
 // sends a target; a model with one difficulty (vocals) makes that one.
