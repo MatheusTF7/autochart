@@ -309,7 +309,18 @@ O SW foi escolhido às cegas nas duas seeds (7 e 8). Não pela quantidade de not
 
 **Desenho resultante:** geração com Melsplit na guitarra e na bateria e SW no vocal e no baixo (o SW não piorou o baixo em nenhuma música e melhorou onde ele é protagonista); exportação com os stems SW em todas as partes. A separação deve ser escolhida por parte.
 
-Pendente: modelo vocal grande.
+#### Vocal com o modelo grande (Vocals Large, seed 7 jogada às cegas, com letra; `pt` nas três brasileiras, `en` em Otherside)
+
+| Música | Melsplit | SW `clamp-mask` | SW `clamp` | Escolha |
+|---|---|---|---|---|
+| Decida | o melhor: só uma sílaba final esquecida antes da pausa do teclado | erro grosseiro depois da primeira seção (palavras e sustentação) | vários erros de transcrição e de tempo | **Melsplit** |
+| Diga sim pra mim | erros de transcrição; "amor" longo sem letra | parecido; "amor" longo errado | menos erros; "amor" certo | **SW `clamp`** |
+| Eu Vi Tudo | bom, erros na mesma seção | igual | igual | empate |
+| Otherside | bom; uma palavra faltando e uma nota longa sem palavra | sem erro de transcrição achado; segura melhor as notas longas | igual ao `clamp-mask` | **SW** (B ou C) |
+
+- **Separador:** SW melhor em duas músicas, Melsplit em uma, empate em uma. Decida, a música com mais ruído e de teclado dominante, é de novo onde o SW atrapalha (como na guitarra). O SW continua um bom padrão para o vocal, mas não serve para todas as músicas: a escolha por parte no app cobre isso.
+- **Modelo grande × pequeno:** sem diferença relevante percebida. As contagens de notas ficaram quase iguais (Decida 625 × 630 no Melsplit, Diga 456 × 453, Eu Vi Tudo 382 × 379) e, na RTX 4070, o tempo também (45–73 s por música nos dois). O pequeno basta como padrão; o grande fica como opção.
+- **Erros que não dependem do separador nem do modelo:** palavras longas sustentadas ("amooor", "take it ooon") às vezes ficam com a nota segurada e sem a palavra, e trechos cantados em tom falado (brega/seresta) viram notas faladas. São limites do modelo vocal, corrigíveis no editor.
 
 ## 9. Plano de implementação no app (desktop, uso local)
 
@@ -345,7 +356,7 @@ Decisões tiradas do A/B (§8.3):
 - Teste: `npm run test:stemhq`. Sem SW, a chart é idêntica byte a byte à do commit `5d23510`.
 
 **Etapa 3: escolha ao gerar** — **feita**
-- Em Settings, um cartão "Stem separation" com o estado da ferramenta (pronta, a GPU, o problema), a pasta e o botão "Check again". Ele aparece só com a ferramenta instalada. Instalar pela UI fica fora (ver §9.4).
+- Em Settings, um cartão "Stem separation" com o estado da ferramenta (pronta, a GPU, o problema), a pasta e o botão "Check again". Ele aparece só com a ferramenta instalada. Instalar pela UI fica fora (ver §10).
 - No console de cada parte, o campo "Separation: Melsplit / BS-RoFormer SW" (`Console.jsx`). Ele aparece só para modelos que leem os stems Mel (`generator.separation.model === "mel-stems"`: Fretformer 3 e Vocals) e só com a ferramenta pronta. Enquanto o `check` não respondeu, "Generate" espera ("Checking the stem separation tool…").
 - A escolha é lembrada por parte (`src/data/separationChoice.js`, `localStorage autochart.separation.<parte>`). O padrão é Melsplit na guitarra e na bateria e SW no baixo e no vocal.
 - O pedido vai em `generation.separation = "stemhq"` (ausente para a separação do próprio modelo). O engine devolve no resultado a separação que de fato rodou, e o take a guarda em `settings.generation.separation`. O nome ganha "SW" ("Fretformer 3 Bass Expert SW #2").
@@ -372,7 +383,7 @@ Decisões tiradas do A/B (§8.3):
 **Etapa 6: testes e documentação**
 - Um harness `scripts/test-stemhq.cjs` com `AUTOCHART_STEMHQ_FAKE=1` (sem GPU). Ele cobre: a escolha do job até as tabelas certas, o cache por conjunto, a exportação a partir dos arquivos (o resto mais os stems reconstroem a mistura), a falta da ferramenta caindo nas máscaras e o take guardando a separação.
 - `npm run test:i18n` para os textos novos (es e pt-BR); `test:clone-hero-export` e `test:generation-navigation` seguem passando.
-- `tools/autochart-stemhq` fica fora do pacote: confirmar com `artifact:check`.
+- `tools/autochart-stemhq` fica fora do pacote: confirmado com `artifact:check` num pacote Windows sem diretório (`electron-builder --dir`) feito sem os passos de FFmpeg e Node (o `dist:win` completo precisa de MSYS2 para compilar o FFmpeg). Passaram a lista de arquivos do app (nada inesperado, `tools/` fora) e a de arquivos que o app carrega (`engine/lib/stemhq.cjs`, `electron/stemhqTool.cjs`); a verificação parou, como esperado, no FFmpeg que faltava. Falta rodar o `dist:win` completo numa máquina com MSYS2.
 
 ### 9.3. Ordem e tamanho
 
@@ -389,12 +400,60 @@ As etapas 3 e 4 são independentes. A 4 dá o ganho de áudio mesmo sem a 3.
 
 ### 9.4. Fora deste plano
 
-- A instalação pela UI (Python portátil, pasta de dados do usuário, download do PyTorch e do modelo com progresso) e a distribuição. Depois disso, confirmar a licença do checkpoint SW.
+- A instalação pela UI e a distribuição: ver o plano da §10.
 - A versão web.
 - Opções avançadas (`raw`, `clamp-mask`) na UI.
 - Corrigir no modelo vocal os trechos inteiros marcados como falados (Decida, 53–70 s).
 
-## 10. Referências e limites
+## 10. Plano futuro: o SW como download do app, sem Python
+
+Hoje o SW depende da ferramenta Python em `tools/autochart-stemhq`, preparada à mão (`python main.py setup`). Isso serviu para testar; para o SW fazer parte do app, ele precisa ser preparado pelo próprio Autochart, como os outros modelos.
+
+### 10.1. Dois problemas que não se confundem
+
+- **O `dist:win` que parou no FFmpeg** é da máquina de build: o empacotamento compila o FFmpeg com MSYS2 (UCRT64 com gcc, make, pkgconf, meson, ninja e nasm). Resolve-se instalando o MSYS2 onde se gera o instalador, ou gerando-o num CI. O usuário final nunca precisa dele.
+- **A preparação do SW** é o problema real deste plano.
+
+### 10.2. Por que não colocar o SW dentro do instalador
+
+- **Tamanho:** o ambiente Python da ferramenta (`.venv`, PyTorch com CUDA e audio-separator) ocupa 7,2 GB; o checkpoint, 668 MB. Todo instalador cresceria isso, mesmo para quem nunca usa o SW.
+- **Hardware:** o ambiente atual só roda em GPU NVIDIA.
+- **Convenção do projeto:** nenhum modelo vem no instalador; todos são downloads opcionais em Settings, e o engine é ONNX, sem Python (AGENTS.md).
+
+O caminho coerente é o SW virar **mais um download opcional em Settings**, como o modelo de vocal grande.
+
+### 10.3. Opção A: o app prepara o ambiente Python
+
+Settings baixa um Python portátil, instala PyTorch com CUDA e o audio-separator e baixa o checkpoint, na pasta de modelos do usuário: o `setup` de hoje, automatizado.
+
+- **Prós:** reaproveita a ferramenta como está; a separação não muda.
+- **Contras:** cerca de 8 GB por usuário, só NVIDIA, dependência do PyPI na hora da instalação, e o único componente do app com Python para manter e diagnosticar.
+
+### 10.4. Opção B (recomendada): o BS-RoFormer SW em ONNX
+
+O SW passa a rodar no onnxruntime-node, como o Melsplit, o Demucs e os Fretformers.
+
+- **Prós:** download só do modelo (668 MB em fp32, cerca de 350 MB em fp16); sem Python; qualquer GPU que o WebGPU do app já usa (NVIDIA, AMD, Apple), com a CPU como último recurso; entra no catálogo como os outros modelos (hash, download, remoção em Settings); talvez sirva à versão web.
+- **Contras, onde está o trabalho:** o RoFormer tem STFT/iSTFT, divisão em bandas e rotary embeddings. A STFT fica fora do grafo, como o Demucs já faz (`stftTasks.mjs` e os workers). É preciso exportar, conferir paridade com o PyTorch e medir a velocidade. Na CPU deve levar vários minutos por música; no WebGPU há risco de operadores sem suporte.
+
+### 10.5. Passos
+
+1. **Teste de viabilidade, fora do app:**
+   - exportar o SW para ONNX, com a STFT fora do grafo;
+   - comparar os stems com os do PyTorch (os FLACs do cache do A/B) numa das músicas de teste: diferença praticamente nula, medida em dB como na exportação;
+   - medir o tempo no WebGPU (RTX 4070) e na CPU, numa música de 5 min.
+2. **Se passar:**
+   - o modelo entra no catálogo (`engine/catalog.json`) como download opcional, com hash;
+   - `stemhqSeparate` passa a rodar o grafo ONNX no lugar do subprocesso Python. O resto não muda: as FLACs, o `stemhq.json`, o conjunto `stemhq_sw`, as tabelas, o seletor por parte, a aba Separation e a exportação;
+   - o cartão "Stem separation" de Settings vira o do download (tamanho, progresso, remover), e a ferramenta Python sai do caminho do app.
+3. **Se falhar** (paridade ruim, operador sem suporte, lentidão inviável): a Opção A, com o resto da integração igual.
+
+### 10.6. Antes de distribuir
+
+- **Licença dos pesos do SW:** o app passaria a redistribuí-los (hospedar o arquivo para download), o que é diferente de cada usuário baixá-los por conta própria. Confirmar os termos antes de oferecer o download a outras pessoas. Vale para as duas opções.
+- **O `dist:win` completo** numa máquina com MSYS2, com o `artifact:check` no fim (ver §9.2, etapa 6).
+
+## 11. Referências e limites
 
 - [Autochart — repositório](https://github.com/dvar0/autochart) · [modelos](https://autochart.org/docs/models/) · [geração](https://autochart.org/docs/generate/) · [changelog](https://autochart.org/docs/changelog/)
 - [Model card histórico Fretformer 1/2](https://huggingface.co/Dvaro/autochart-models)
