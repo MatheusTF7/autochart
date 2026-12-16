@@ -1620,6 +1620,8 @@ export default {
   "Lyrics, no times": "Letra sin tiempos",
   "None found · skipped": "Sin resultados · omitida",
   "None found · model listens": "Sin resultados · el modelo escucha",
+  "No lyrics · model listens": "Sin letra · el modelo escucha",
+  "{artist} · Project settings": "{artist} · Ajustes del proyecto",
   "{part} off for this song": "{part} desactivada para esta canción",
   "{part} · {percent}%": "{part} · {percent}%",
   "{step} · {percent}%": "{step} · {percent}%",

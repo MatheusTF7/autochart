@@ -17,6 +17,8 @@ const ROOT = path.resolve(__dirname, "..");
 
 const temp = fsSync.mkdtempSync(path.join(os.tmpdir(), "autochart-queue-"));
 app.setPath("userData", path.join(temp, "user-data"));
+// The checks read English text; the app otherwise follows the system's language.
+app.commandLine.appendSwitch("lang", "en-US");
 let testWindow;
 
 const chartFor = (difficulty) => chartWriter.writeChartText([[0, 0, 0], [192, 1, 0], [384, 2, 0]], {
@@ -44,6 +46,8 @@ async function main() {
   const jobs = [];
   const errors = [];
   const awake = [];
+  // Lookups for the song a project sends to sing without lyrics.
+  let deltaLyricsRequests = 0;
   let win;
   let exportTaken = new Set();
   const audio = await fs.readFile(path.join(ROOT, "fixtures/demo/autochart-demo-30s.wav"));
@@ -91,6 +95,7 @@ async function main() {
     // Deterministic LRCLIB fixture responses.
     ipcMain.handle("lyrics:request", (_event, name, params) => {
       const q = String(params?.track_name || params?.q || "").toLowerCase();
+      if (q.includes("delta")) deltaLyricsRequests += 1;
       if (q.includes("alpha")) {
         const rec = {
           id: 101, trackName: "Alpha", artistName: "Test", albumName: "Demo", duration: 30,
@@ -165,7 +170,9 @@ async function main() {
     await esbuild.build({
       plugins: [viteWorkers],
       absWorkingDir: ROOT,
-      stdin: { contents: 'import React from "react"; import {createRoot} from "react-dom/client"; import App from "./src/App.jsx"; createRoot(document.getElementById("root")).render(<React.StrictMode><App /></React.StrictMode>);', resolveDir: ROOT, loader: "jsx" },
+      // The queue service is the app's own instance, reached the way a project
+      // page reaches it (queueProjectRecipe), until the project sends songs itself.
+      stdin: { contents: 'import React from "react"; import {createRoot} from "react-dom/client"; import App from "./src/App.jsx"; import * as queueService from "./src/services/generationQueue.js"; import { getSongRecord } from "./src/services/songLibrary.js"; window.__queueTest = { ...queueService, getSongRecord }; createRoot(document.getElementById("root")).render(<React.StrictMode><App /></React.StrictMode>);', resolveDir: ROOT, loader: "jsx" },
       bundle: true, outfile: path.join(temp, "app.js"), format: "iife", platform: "browser", jsx: "automatic",
       alias: { "@autochart/chart-writer": path.join(ROOT, "shared/chartWriter.js") },
       define: { "process.env.NODE_ENV": '"development"', "import.meta.env.DEV": "true" }, logLevel: "silent",
@@ -427,6 +434,78 @@ async function main() {
     await click("Stop");
     await waitFor(() => hasButton("Start"), "Library queue stopped");
     console.log("song queue: parts hold the engine turn passed");
+
+    // 10. A project sends its song with its own settings (queueProjectRecipe):
+    // every difficulty and part it names, with its models, controls and
+    // lead-in, ahead of the songs left waiting; guitar fills only empty
+    // slots; vocals sing without lyrics when the project chose that, with no
+    // lookup; and a queue the project started charts only songs projects
+    // sent, leaving the Library's waiting songs for its Start.
+    await seedSong("delta", "Delta");
+    const jobsBeforeRecipe = jobs.length;
+    const sendDelta = () => evaluate(`(async () => {
+      const { queueProjectRecipe, getSongRecord } = window.__queueTest;
+      return queueProjectRecipe(await getSongRecord("delta"), {
+        parts: {
+          guitar: {
+            generatorId: "autochart.fretformer.v2-onnx",
+            difficulties: ["expert", "hard"],
+            controls: { presetId: "standard", temperature: "0.8", leadInSilenceSeconds: "2", knobSpeed: "3" },
+          },
+          drums: { generatorId: "autochart.fretformer.v3-drums-onnx", difficulties: ["expert"], controls: { presetId: "standard", nps: "6" } },
+          vocals: { generatorId: "autochart.fretformer.v3-vocals-large-onnx", difficulties: ["expert"], controls: {} },
+        },
+        lyrics: "none",
+      });
+    })()`);
+    assert.deepEqual(await sendDelta(), { ok: true }, "the project's song wasn't taken");
+    await waitFor(() => evaluate('document.querySelector(".q-row")?.dataset.songId === "delta"'), "the project's song goes first");
+    const storedRecipe = await evaluate(`JSON.parse(localStorage.getItem("autochart.generationQueue.v2")).items.find(i => i.songId === "delta")?.recipe?.parts?.guitar?.difficulties`);
+    assert.deepEqual(storedRecipe, ["hard", "expert"], "the recipe isn't kept with the queue");
+    const recipeJobs = [];
+    for (let i = 0; i < 4; i += 1) {
+      await expectJobs(jobsBeforeRecipe + i + 1, `project song job ${i + 1}`);
+      const job = jobs[jobsBeforeRecipe + i];
+      assert.equal(job.payload.audio.projectId, "delta", "another song ran before the project's was done");
+      if (i === 0) {
+        assert.deepEqual(await sendDelta(), { ok: false, reason: "running" }, "a song being charted was taken again");
+      }
+      recipeJobs.push(job.payload);
+      finish(job);
+    }
+    // Which part goes next is the plan's (a part still to separate goes first).
+    const runKey = (payload) => `${payload.part || "guitar"}:${payload.difficulty}`;
+    assert.deepEqual(
+      recipeJobs.map(runKey).sort(),
+      ["drums:expert", "guitar:expert", "guitar:hard", "vocals:expert"],
+      "the project's runs"
+    );
+    const runFor = (key) => recipeJobs.find((payload) => runKey(payload) === key);
+    const [guitarHard, guitarExpert, drumsRun, vocalsRun] = ["guitar:hard", "guitar:expert", "drums:expert", "vocals:expert"].map(runFor);
+    assert.equal(guitarHard.generatorId, "autochart.fretformer.v2-onnx", "the recipe's guitar model");
+    assert.equal(guitarHard.replaceFinal, false, "a project's guitar run replaced the final chart's slot");
+    assert.equal(guitarExpert.replaceFinal, false, "a project's guitar run replaced the final chart's slot");
+    assert.equal(guitarHard.generation.resolved.temperature, 0.8, "the project's temperature");
+    assert.equal(guitarHard.generation.controls.knobs.speed, 3, "the project's knob");
+    assert.equal(guitarHard.sourceTransform.leadInSilenceMs, 2000, "the project's lead-in");
+    assert.equal(guitarHard.demucsSeparation.sourceVariantKey, "lead-in:2000", "the separation for the lead-in");
+    assert.equal(drumsRun.generatorId, "autochart.fretformer.v3-drums-onnx", "the recipe's drums model");
+    assert.equal(drumsRun.replaceFinal, false, "drums replaced a slot");
+    assert.equal(drumsRun.generation.controls.nps ?? "auto", "auto", "a part other than guitar sent an NPS target");
+    assert.equal(vocalsRun.generation.resolved.lyrics, "", "vocals sung without lyrics got some");
+    assert.equal(deltaLyricsRequests, 0, "lyrics were looked up for a song sung without them");
+    await waitFor(() => hasButton("Start"), "the queue stopped after the project's song");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal(jobs.length, jobsBeforeRecipe + 4, "the project's start charted the Library's waiting songs");
+    assert.equal(
+      await evaluate(`document.querySelector('.q-row[data-song-id="delta"] .q-lyr').textContent.trim()`),
+      "No lyrics · model listens",
+      "the lyrics chip of a song sung without lyrics"
+    );
+    const delta = await song("delta");
+    const deltaSlots = (delta.arrangements || []).find((arrangement) => arrangement.id === "arr_final")?.slots || {};
+    assert.ok(deltaSlots.hard && deltaSlots.expert, `the project's difficulties didn't fill their slots: ${JSON.stringify(deltaSlots)}`);
+    console.log("project recipe: its parts, difficulties, controls and lead-in, first in line, guitar filling empty slots, no lyrics lookup, project-only start passed");
 
     assert.deepEqual(errors, [], "renderer errors");
     console.log("generation queue: multi-part panel, lyrics, song-by-song, pause, auto-save, recovery and restore passed");

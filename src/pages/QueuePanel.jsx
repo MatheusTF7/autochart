@@ -15,6 +15,7 @@ import {
   exportQueue,
   getQueue,
   partRunState,
+  queueItemVocals,
   queuePartAvailable,
   queuePartGenerator,
   queueSummary,
@@ -50,9 +51,10 @@ const POP_GAP = 10;
 const TIMED_VOCALS = "timed";
 
 function lyricsChipState(item, queue) {
-  const vocalsCfg = queue.settings.parts.vocals;
-  const vocalsOn = Boolean(vocalsCfg?.enabled && queuePartAvailable("vocals", queue) && !item.disabledParts.includes("vocals"));
-  if (!vocalsOn) return { kind: "na", label: t("Vocals off"), interactive: false };
+  // How this song's vocals go: from its project's recipe, else the panel's.
+  const vocals = queueItemVocals(item, queue);
+  if (vocals === "off") return { kind: "na", label: t("Vocals off"), interactive: false };
+  const timed = vocals === "timed";
   const lyr = item.lyrics || {};
   if (lyr.status === "loading") return { kind: "loading", label: t("Looking up lyrics…"), interactive: true };
   if (lyr.status === "multiple") {
@@ -62,14 +64,16 @@ function lyricsChipState(item, queue) {
   if (lyr.status === "found" && lyr.hasLyrics) {
     if (lyr.timed) return { kind: "ok", label: t("Lyrics with times"), interactive: true };
     return {
-      kind: vocalsCfg.mode === "timed" ? "warn" : "plain",
+      kind: timed ? "warn" : "plain",
       label: t("Lyrics, no times"),
       interactive: true,
     };
   }
+  // Its project chose to sing without lyrics: none were looked up.
+  if (vocals === "no-lyrics") return { kind: "plain", label: t("No lyrics · model listens"), interactive: true };
   return {
     kind: "plain",
-    label: vocalsCfg.mode === "timed" ? t("None found · skipped") : t("None found · model listens"),
+    label: timed ? t("None found · skipped") : t("None found · model listens"),
     interactive: true,
   };
 }
@@ -222,7 +226,14 @@ function QueueSongRow({ item, song, queue, theme, locked, modelsLoading, lyricsO
   } else if (item.saved) {
     sub = <small>{item.artist ? `${item.artist} · ${t("Saved")}` : t("Saved")}</small>;
   } else {
-    sub = <small>{item.artist || t("No artist")}</small>;
+    // A song its project sent runs with that project's settings, not the panel's.
+    sub = (
+      <small>
+        {item.recipe
+          ? t("{artist} · Project settings", { artist: item.artist || t("No artist") })
+          : item.artist || t("No artist")}
+      </small>
+    );
   }
 
   return (
@@ -455,7 +466,9 @@ export default function QueuePanel({ songs, folderGate, onOpen, onAddAll, canAdd
   }, []);
 
   const modelsLoading = !queue.manifestLoaded && !listFailed;
-  const anyPartEnabled = QUEUE_PARTS.some((part) => settings.parts[part]?.enabled && queuePartAvailable(part, queue));
+  // Songs sent from their projects run their own parts, whatever is on here.
+  const anyPartEnabled = QUEUE_PARTS.some((part) => settings.parts[part]?.enabled && queuePartAvailable(part, queue))
+    || items.some((item) => item.recipe && item.runs.some((run) => run.status === "waiting"));
   const hasFinished = items.some((item) =>
     item.runs.length > 0
     && !item.runs.some((run) => run.status === "waiting" || run.status === "running" || run.status === "failed")

@@ -25,6 +25,7 @@ import {
   exportChartToChosenFolder,
   generateQueueChart,
   keepAwake,
+  listGenerators,
   projectRunsActive,
   saveChartToCloneHeroLibrary,
   subscribeGenerationEvents,
@@ -33,21 +34,27 @@ import {
 import { toRomajiLyrics } from "./jaReadings.js";
 import { findSongLyrics, lookupSong, searchLyrics } from "./lyricsLookup.js";
 import { generatorDifficultyIds, readsStems, runStemSetId } from "./projectRun.js";
-import { runSeparation } from "../data/separationChoice.js";
+import { SEPARATIONS, runSeparation } from "../data/separationChoice.js";
 import { loadStemhqStatus, stemhqStatusNow } from "./stemhqStatus.js";
-import { buildPartJobInput, buildTimedLyricsTake, initialPartSlots } from "./runInput.js";
+import { NO_LEAD_IN, buildPartJobInput, buildTimedLyricsTake, initialPartSlots, leadInTransform } from "./runInput.js";
 import { hasElectronEngine, isWebApp } from "./runtimeBridge.js";
 import { count } from "./usageCounts.js";
 import { getSongRecord, getStoredAssetSource, readSongAudioSeconds, updateSongRecord } from "./songLibrary.js";
 import { msg, t, tn } from "../i18n/index.js";
 import { languageCode } from "../../shared/usageFields.js";
 
-// The stem set a part's runs read: the part's separation pick (the same one
-// its Generate console shows, src/data/separationChoice.js) where the
+// The separation pick a song's runs of a part use: the one its project sent
+// (its recipe, "" for the part's default), else the part's pick in the
+// Generate console (src/data/separationChoice.js).
+function itemSeparationPick(item, part) {
+  return item?.recipe ? { picked: item.recipe.parts[part]?.separation || "" } : {};
+}
+
+// The stem set a part's runs read: the separation pick where the
 // BS-RoFormer SW tool can stand in, else the model's own. The plan reads the
-// tool's answer as it stands; a run waits for it (partJobInput).
-function partStemSetId(part, gen, status = stemhqStatusNow()) {
-  return runStemSetId(gen, { separation: runSeparation({ part, generator: gen, status }) });
+// tool's answer as it stands; a run waits for it (buildJobForRun).
+function partStemSetId(item, part, gen, status = stemhqStatusNow()) {
+  return runStemSetId(gen, { separation: runSeparation({ part, generator: gen, status, ...itemSeparationPick(item, part) }) });
 }
 
 // Where lyrics may say they came from; anything else counts as pasted.
@@ -127,6 +134,8 @@ let state = {
 let loaded = false;
 let current = null;
 let stopRequested = false;
+// The queue was started by a project sending its song (startQueue).
+let projectSongsOnly = false;
 // Songs Clear all stopped: they leave once their run has wound down.
 let clearWhenStopped = new Set();
 let stopSignal = null;
@@ -187,6 +196,82 @@ function normalizeLyrics(raw) {
   };
 }
 
+// A song its project sent (queueProjectRecipe) carries the project's own
+// settings, which stand in for the panel's for that song alone: the parts it
+// names, and for each the model, difficulties, controls and separation pick
+// its console had. lyrics: "none" when the project chose to sing without
+// lyrics, so the queue neither looks them up nor waits for them.
+function normalizeRecipe(raw) {
+  if (!raw || typeof raw !== "object" || !raw.parts || typeof raw.parts !== "object") return null;
+  const parts = {};
+  for (const part of QUEUE_PARTS) {
+    const cfg = raw.parts[part];
+    if (!cfg || typeof cfg !== "object" || typeof cfg.generatorId !== "string" || !cfg.generatorId) continue;
+    const asked = Array.isArray(cfg.difficulties) ? cfg.difficulties : [];
+    const difficulties = FINAL_SLOT_ORDER.filter((d) => asked.includes(d));
+    parts[part] = {
+      generatorId: cfg.generatorId,
+      difficulties: difficulties.length ? difficulties : ["expert"],
+      controls: cfg.controls && typeof cfg.controls === "object" && !Array.isArray(cfg.controls) ? { ...cfg.controls } : {},
+      separation: SEPARATIONS.includes(cfg.separation) ? cfg.separation : "",
+    };
+  }
+  if (!Object.keys(parts).length) return null;
+  return {
+    from: "project",
+    parts,
+    lyrics: raw.lyrics === "none" ? "none" : "auto",
+    hardwareMode: raw.hardwareMode === "cpu" ? "cpu" : "auto",
+  };
+}
+
+// Every model the engine lists, for the models a recipe names.
+let manifestGenerators = [];
+
+// Whether a song charts this part at all: what its recipe names, else what
+// the panel has on (a song's own Off is separate, item.disabledParts).
+function itemPartListed(item, part, queue = state) {
+  if (item?.recipe) return Boolean(item.recipe.parts[part]);
+  return Boolean(queue.settings.parts[part]?.enabled && queuePartAvailable(part, queue));
+}
+
+// The settings a song's part runs with: its recipe's, else the panel's.
+function itemPartCfg(item, part, queue = state) {
+  return item?.recipe ? item.recipe.parts[part] || null : queue.settings.parts[part];
+}
+
+// The model a song's part runs: the one its recipe names, else the panel's.
+function itemGenerator(item, part, queue = state) {
+  if (!item?.recipe) return queue.generators?.[part] || null;
+  const id = item.recipe.parts[part]?.generatorId || "";
+  return (id && manifestGenerators.find((gen) => gen.id === id)) || null;
+}
+
+// Vocals made from timed lyrics with no model: a panel choice; a project's
+// recipe always sings.
+function itemVocalsTimed(item, queue = state) {
+  return !item?.recipe && queue.settings.parts.vocals?.mode === "timed";
+}
+
+// How a song's vocals go: "off", "timed" (from lyrics with times, no model),
+// "sing" (the model, with lyrics looked up when there are none), or
+// "no-lyrics" (the model, with no lookup: its project chose to go without).
+export function queueItemVocals(item, queue = getQueue()) {
+  if (!itemPartListed(item, "vocals", queue) || item.disabledParts.includes("vocals")) return "off";
+  if (item.recipe) return item.recipe.lyrics === "none" ? "no-lyrics" : "sing";
+  return queue.settings.parts.vocals.mode === "timed" ? "timed" : "sing";
+}
+
+// The style knobs a song's part runs with, each with its value.
+function itemPartStyle(item, part, queue = state) {
+  if (!item?.recipe) return queuePartStyle(part, queue);
+  const controls = item.recipe.parts[part]?.controls || {};
+  return descriptorKnobsForGenerator(itemGenerator(item, part, queue)).map((knob) => ({
+    knob,
+    value: controls[knob.key] ?? "auto",
+  }));
+}
+
 function persist() {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({
@@ -201,6 +286,7 @@ function persist() {
         disabledParts: item.disabledParts,
         hardwareMode: item.hardwareMode,
         saved: item.saved,
+        ...(item.recipe ? { recipe: item.recipe } : {}),
         lyrics: {
           ...item.lyrics,
           status: item.lyrics.status === "loading" ? "idle" : item.lyrics.status,
@@ -256,8 +342,9 @@ function restoredRun(run) {
   };
 }
 
-function newItem({ songId, title, artist, durationSec, separated, disabledParts, lyrics }) {
+function newItem({ songId, title, artist, durationSec, separated, disabledParts, lyrics, recipe = null }) {
   return {
+    recipe: normalizeRecipe(recipe),
     songId,
     title: title || "Untitled",
     artist: artist || "",
@@ -383,13 +470,16 @@ export function queueSongsUsingGenerators(generatorIds, queue = getQueue()) {
     if (part === "vocals" && cfg.mode === "timed") return false;
     return ids.has(queue.generators[part]?.id || cfg.generatorId || "");
   });
-  if (!parts.length) return 0;
   const pending = (run) => run.status === "waiting" || run.status === "running";
-  return queue.items.filter((item) => parts.some((part) => {
+  const usesPart = (item, part) => {
     if (item.disabledParts.includes(part)) return false;
     const runs = item.runs.filter((run) => run.part === part);
     return runs.length ? runs.some(pending) : true;
-  })).length;
+  };
+  // A song from its project runs the models its recipe names.
+  return queue.items.filter((item) => (item.recipe
+    ? QUEUE_PARTS.some((part) => ids.has(item.recipe.parts[part]?.generatorId || "") && usesPart(item, part))
+    : parts.some((part) => usesPart(item, part)))).length;
 }
 
 export function queuePartAvailable(part, queue = getQueue()) {
@@ -443,23 +533,22 @@ function vocalsUsesLyricsLookup(queue = state) {
 function plan(item) {
   const kept = item.runs.filter((run) => run.status !== "waiting");
   const activeParts = QUEUE_PARTS.filter(
-    (part) => state.settings.parts[part]?.enabled
-      && queuePartAvailable(part, state)
-      && !item.disabledParts.includes(part)
+    (part) => itemPartListed(item, part, state) && !item.disabledParts.includes(part)
   );
+  const timedVocals = itemVocalsTimed(item);
   const stemSetsReady = new Set(item.separated);
   for (const run of kept) {
     if (run.status === "running") {
-      const gen = state.generators[run.part];
-      if (gen && readsStems(gen) && !(run.part === "vocals" && state.settings.parts.vocals.mode === "timed")) {
-        stemSetsReady.add(partStemSetId(run.part, gen));
+      const gen = itemGenerator(item, run.part);
+      if (gen && readsStems(gen) && !(run.part === "vocals" && timedVocals)) {
+        stemSetsReady.add(partStemSetId(item, run.part, gen));
       }
     }
   }
   const partNeedsSep = (part) => {
-    if (part === "vocals" && state.settings.parts.vocals.mode === "timed") return false;
-    const gen = state.generators[part];
-    return Boolean(gen && readsStems(gen) && !stemSetsReady.has(partStemSetId(part, gen)));
+    if (part === "vocals" && timedVocals) return false;
+    const gen = itemGenerator(item, part);
+    return Boolean(gen && readsStems(gen) && !stemSetsReady.has(partStemSetId(item, part, gen)));
   };
   const orderedParts = [
     ...activeParts.filter((part) => partNeedsSep(part)),
@@ -468,8 +557,8 @@ function plan(item) {
   const waiting = [];
   const plannedStems = new Set(stemSetsReady);
   for (const part of orderedParts) {
-    const cfg = state.settings.parts[part];
-    const gen = state.generators[part];
+    const cfg = itemPartCfg(item, part);
+    const gen = itemGenerator(item, part);
     const supported = gen ? generatorDifficultyIds(gen) : FINAL_SLOT_ORDER;
     const diffs = part === "vocals"
       ? ["expert"]
@@ -479,9 +568,9 @@ function plan(item) {
       if (kept.some((run) => run.part === part && run.difficulty === difficulty)) continue;
       const run = item.runs.find((r) => r.status === "waiting" && r.part === part && r.difficulty === difficulty)
         || newRun(part, difficulty);
-      const usesStems = !(part === "vocals" && state.settings.parts.vocals.mode === "timed")
+      const usesStems = !(part === "vocals" && timedVocals)
         && (!gen || readsStems(gen));
-      const stemSet = partStemSetId(part, gen);
+      const stemSet = partStemSetId(item, part, gen);
       if (usesStems && !plannedStems.has(stemSet)) {
         run.separates = true;
         plannedStems.add(stemSet);
@@ -495,7 +584,7 @@ function plan(item) {
 }
 
 function runWork(item, run) {
-  if (run.part === "vocals" && state.settings.parts.vocals.mode === "timed") {
+  if (run.part === "vocals" && itemVocalsTimed(item)) {
     return item.durationSec * 0.05;
   }
   return item.durationSec * (WORK.beats + WORK.chart + (run.separates ? WORK.sep : 0));
@@ -527,7 +616,7 @@ export function itemPercent(item) {
 // Summarizes one part's state on a song row: "na", "off", "waiting", "running",
 // "done", "skipped", or "failed", plus its progress percent when running.
 export function partRunState(item, part, queue = getQueue()) {
-  if (!queue.settings.parts[part]?.enabled || !queuePartAvailable(part, queue)) {
+  if (!itemPartListed(item, part, queue)) {
     return { status: "na", percent: 0 };
   }
   if (item.disabledParts.includes(part)) {
@@ -662,10 +751,17 @@ async function saveLyricsSetToRecord(songId, text, name) {
   return { setId: patch.lyricsPick || savedVocals.lyricsPick || "", timed };
 }
 
-function itemNeedsLyricsLookup(item) {
-  if (!vocalsUsesLyricsLookup(state)) return false;
+// Whether a song's vocals look their lyrics up when it has none: a model
+// singing (or, from the panel, timed lyrics), unless its project chose to
+// sing without them.
+function itemUsesLyricsLookup(item, queue = state) {
   if (item.disabledParts.includes("vocals")) return false;
-  return item.lyrics.status === "idle";
+  if (item.recipe) return Boolean(item.recipe.parts.vocals) && item.recipe.lyrics !== "none";
+  return vocalsUsesLyricsLookup(queue);
+}
+
+function itemNeedsLyricsLookup(item) {
+  return itemUsesLyricsLookup(item) && item.lyrics.status === "idle";
 }
 
 async function lookupItemLyrics(item) {
@@ -771,7 +867,7 @@ async function doLookupItemLyrics(item) {
 }
 
 function scheduleLyricsLookup() {
-  if (lyricsLoopActive || !vocalsUsesLyricsLookup(state)) return;
+  if (lyricsLoopActive || !state.items.some(itemNeedsLyricsLookup)) return;
   if (Date.now() < lyricsRetryUntil) {
     if (!lyricsRetryTimer) {
       lyricsRetryTimer = setTimeout(() => {
@@ -962,6 +1058,7 @@ export function setQueueManifest(manifest) {
       difficulties: difficulties.length ? difficulties : [supported.includes("expert") ? "expert" : supported[supported.length - 1]],
     };
   }
+  manifestGenerators = generators;
   state.choices = nextChoices;
   state.generators = nextGenerators;
   state.manifestLoaded = true;
@@ -1053,7 +1150,7 @@ export function toggleInQueue(record) {
 export function toggleQueueItemPart(songId, part) {
   const item = getQueue().items.find((candidate) => candidate.songId === songId);
   if (!item || !QUEUE_PARTS.includes(part)) return;
-  if (!state.settings.parts[part]?.enabled || !queuePartAvailable(part, state)) return;
+  if (!itemPartListed(item, part, state)) return;
   const partRuns = item.runs.filter((run) => run.part === part);
   if (partRuns.some((run) => run.status === "running" || run.status === "done")) return;
   const disabled = item.disabledParts.includes(part);
@@ -1099,6 +1196,58 @@ export function togglePauseAfterSong() {
 
 // ---------- project page handoff (useGenerateProject.js) ----------
 
+// Sends one song to the queue with its project's own settings (see
+// normalizeRecipe): every difficulty and part the project asked for, charted
+// one job at a time like any queued song. It goes right after the song being
+// charted, ahead of the rest, and the queue starts if it was idle. A song
+// already waiting takes the new recipe and starts over; one being charted
+// can't be sent again until it's done or stopped.
+// Answers { ok: true } or { ok: false, reason: "unavailable" | "empty" | "running" }.
+export async function queueProjectRecipe(record, rawRecipe) {
+  getQueue();
+  if (!hasElectronEngine() || isWebApp()) return { ok: false, reason: "unavailable" };
+  const recipe = normalizeRecipe(rawRecipe);
+  if (!record?.id || !recipe) return { ok: false, reason: "empty" };
+  const runningNow = () => state.items.some((item) => item.songId === record.id && isRunning(item));
+  if (runningNow()) return { ok: false, reason: "running" };
+  // The Library's panel loads the model list; a project can send a song
+  // before the panel was ever opened.
+  if (!state.manifestLoaded) {
+    try {
+      setQueueManifest(await listGenerators());
+    } catch {
+      // Start waits for the list; the song waits with it.
+    }
+    if (runningNow()) return { ok: false, reason: "running" };
+  }
+  const earlier = state.items.find((item) => item.songId === record.id) || null;
+  const item = earlier || itemFromRecord(record);
+  Object.assign(item, {
+    recipe,
+    // Starts over: the project asked for these runs now, whatever an
+    // earlier batch made.
+    runs: [],
+    disabledParts: [],
+    hardwareMode: recipe.hardwareMode,
+    saved: false,
+    saveError: "",
+    stage: "",
+  });
+  // Lyrics as the song has them now: found ones are used, none are looked
+  // up again unless the project chose to sing without them.
+  if (earlier) item.lyrics = lyricsFromRecord(record);
+  plan(item);
+  const others = state.items.filter((candidate) => candidate !== item);
+  const at = others.findIndex(isRunning) + 1;
+  state.items = [...others.slice(0, at), item, ...others.slice(at)];
+  state.note = "";
+  changed();
+  readLengths();
+  scheduleLyricsLookup();
+  void startQueue({ projectSongsOnly: true });
+  return { ok: true };
+}
+
 const WATCHED_EVENTS = new Set(["stage", "log", "partial_chart", "analysis_audio", "runtime_fallback", "song_map"]);
 
 export function queueJobIdFor(songId) {
@@ -1109,8 +1258,9 @@ export function queueJobFor(songId) {
   if (!queueJobIdFor(songId)) return null;
   const { item, run, seen, startedAt } = current;
   const part = run.part || "guitar";
-  const gen = state.generators[part];
-  const cfg = state.settings.parts[part];
+  const gen = itemGenerator(item, part);
+  const cfg = itemPartCfg(item, part);
+  const presetId = item.recipe ? cfg?.controls?.presetId : cfg?.presetId;
   return {
     jobId: run.jobId,
     startedAt,
@@ -1119,8 +1269,8 @@ export function queueJobFor(songId) {
     hardwareMode: item.hardwareMode,
     generatorId: gen?.id || "",
     generatorLabel: gen?.label || "",
-    presetName: GENERATION_PRESETS.find((preset) => preset.id === cfg?.presetId)?.name || "",
-    style: queuePartStyle(part).filter(({ value }) => value !== "auto").map(({ knob, value }) => ({ name: knob.name, value })),
+    presetName: GENERATION_PRESETS.find((preset) => preset.id === presetId)?.name || "",
+    style: itemPartStyle(item, part).filter(({ value }) => value !== "auto").map(({ knob, value }) => ({ name: knob.name, value })),
     title: item.title,
     artist: item.artist,
     events: [...seen.values()],
@@ -1202,6 +1352,9 @@ function pickedLyricSetFromRecord(record, item) {
 }
 
 async function ensureLyricsReady(item) {
+  // Sung without lyrics, as the project chose: lyrics picked on the song
+  // since then are still read (buildJobForRun), but none are looked up.
+  if (item.recipe?.lyrics === "none") return;
   if (lyricsInFlight.has(item.songId)) {
     await lyricsInFlight.get(item.songId);
     return;
@@ -1271,8 +1424,12 @@ async function runTimedLyricsVocals(item, run) {
 
 async function buildJobForRun(item, run) {
   const part = run.part;
-  const generator = state.generators[part];
-  if (!generator) throw new Error(t(PART_BY_ID[part].noModelInstalled || "No model is installed."));
+  const generator = itemGenerator(item, part);
+  // The panel only runs a part whose model is in; a recipe names its model,
+  // which may have been removed since.
+  if (!generator || (item.recipe && !generator.setup?.ready)) {
+    throw new Error(t(PART_BY_ID[part].noModelInstalled || "No model is installed."));
+  }
   const record = await getSongRecord(item.songId);
   if (!record) throw new Error(t("This project is gone from the library."));
   const audioSource = await getStoredAssetSource(item.songId, record.assets?.audio);
@@ -1302,13 +1459,26 @@ async function buildJobForRun(item, run) {
     }
   }
 
-  const partCfg = state.settings.parts[part];
-  const styleEntries = queuePartStyle(part).map(({ knob, value }) => [knob.key, value]);
-  const controls = controlsForGenerationPreset(partCfg.presetId, {
-    ...DEFAULT_GENERATION_CONTROLS,
-    ...Object.fromEntries(styleEntries),
-    difficulty: run.difficulty,
-  });
+  let controls;
+  if (item.recipe) {
+    // The project's controls as its console had them, at this run's
+    // difficulty. NPS is the guitar's: the project's other parts never send
+    // a target (buildRunSettings in useGenerateProject.js).
+    controls = {
+      ...DEFAULT_GENERATION_CONTROLS,
+      ...item.recipe.parts[part].controls,
+      difficulty: run.difficulty,
+      ...(part === "guitar" ? {} : { nps: "auto" }),
+    };
+  } else {
+    const partCfg = state.settings.parts[part];
+    const styleEntries = queuePartStyle(part).map(({ knob, value }) => [knob.key, value]);
+    controls = controlsForGenerationPreset(partCfg.presetId, {
+      ...DEFAULT_GENERATION_CONTROLS,
+      ...Object.fromEntries(styleEntries),
+      difficulty: run.difficulty,
+    });
+  }
 
   // The tool's answer, waited for: a part that takes SW stems by default
   // (bass, vocals) mustn't run on the model's own because it wasn't in yet.
@@ -1320,16 +1490,20 @@ async function buildJobForRun(item, run) {
     controls,
     part,
     lyrics,
-    separation: runSeparation({ part, generator, status: stemhqStatus }),
+    separation: runSeparation({ part, generator, status: stemhqStatus, ...itemSeparationPick(item, part) }),
+    // A project's lead-in comes with its controls; the panel has none.
+    sourceTransform: item.recipe ? leadInTransform(controls.leadInSilenceSeconds) : NO_LEAD_IN,
     jobId: run.jobId,
     hardwareMode: item.hardwareMode,
-    // Guitar keeps queue replacement behavior; drums/bass/vocals fill empty slots.
-    replaceFinal: part === "guitar",
+    // From the panel, guitar replaces the final chart's slot; a project's run
+    // fills only an empty one, as a run on its page does. Drums, bass and
+    // vocals always fill only empty slots.
+    replaceFinal: part === "guitar" && !item.recipe,
   });
 }
 
 async function runPartJob(item, run) {
-  if (run.part === "vocals" && state.settings.parts.vocals.mode === "timed") {
+  if (run.part === "vocals" && itemVocalsTimed(item)) {
     await runTimedLyricsVocals(item, run);
     return;
   }
@@ -1341,7 +1515,7 @@ async function runPartJob(item, run) {
   current = { item, run, seen: new Map(), startedAt: Date.now() };
   emit();
   try {
-    if (run.part === "vocals" && state.settings.parts.vocals.mode === "sing") {
+    if (run.part === "vocals") {
       await ensureLyricsReady(item);
     }
     const input = await buildJobForRun(item, run);
@@ -1357,7 +1531,7 @@ async function runPartJob(item, run) {
       run.status = "waiting";
     } else if (result?.savedVersion) {
       run.status = "done";
-      const gen = state.generators[run.part];
+      const gen = itemGenerator(item, run.part);
       if (gen && readsStems(gen)) {
         // The stem set this run read, as its settings say.
         const stemSet = runStemSetId(gen, input.generation);
@@ -1407,14 +1581,25 @@ async function autoSave(item) {
   changed();
 }
 
-export async function startQueue() {
+// options.projectSongsOnly: started by a project sending its song
+// (queueProjectRecipe), the queue charts only songs projects sent and stops
+// when they're done; songs the Library put in keep waiting for its Start.
+// Started any other way (Start, Retry) while running so, it charts them all.
+export async function startQueue(options = null) {
   getQueue();
-  if (state.running) return;
+  const projectOnly = options?.projectSongsOnly === true;
+  if (state.running) {
+    if (!projectOnly) projectSongsOnly = false;
+    return;
+  }
   // Nothing starts before the model list is in: the runs would pick the
   // stand-in models the panel shows while it loads.
   if (!state.manifestLoaded) return;
-  const anyEnabled = QUEUE_PARTS.some((part) => state.settings.parts[part]?.enabled && queuePartAvailable(part, state));
+  const anyEnabled = QUEUE_PARTS.some((part) => state.settings.parts[part]?.enabled && queuePartAvailable(part, state))
+    // A song from its project runs its own parts, whatever the panel has on.
+    || state.items.some((item) => item.recipe && item.runs.some((run) => run.status === "waiting"));
   if (!anyEnabled) return;
+  projectSongsOnly = projectOnly;
   stopRequested = false;
   clearWhenStopped = new Set();
   stopSignal = new Promise((resolve) => {
@@ -1429,7 +1614,8 @@ export async function startQueue() {
   const unsubscribe = subscribeGenerationEvents(handleEvent);
   try {
     while (!stopRequested) {
-      const item = state.items.find((candidate) => candidate.runs.some((run) => run.status === "waiting"));
+      const item = state.items.find((candidate) => (!projectSongsOnly || candidate.recipe)
+        && candidate.runs.some((run) => run.status === "waiting"));
       if (!item) break;
       // Finish every enabled part of this song before moving to the next song.
       while (!stopRequested) {
@@ -1455,6 +1641,7 @@ export async function startQueue() {
     state.running = false;
     state.stopping = false;
     state.pauseAfterSong = false;
+    projectSongsOnly = false;
     changed();
   }
 }

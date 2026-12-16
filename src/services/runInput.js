@@ -5,6 +5,7 @@ import {
   buildGenerationSettings,
   generationVersionName,
   nextTakeNumber,
+  normalizeLeadInSilenceSeconds,
 } from "../data/generationSettings.js";
 import { PART_BY_ID } from "../data/modelFamilies.js";
 import { parseChart } from "../lib/chart/parseChart.js";
@@ -31,6 +32,22 @@ export const NO_LEAD_IN = Object.freeze({
   key: "lead-in:0",
   label: "No lead-in",
 });
+
+// The source transform of a run whose controls ask for seconds of silence
+// before the song: the project page's (sourceTransformFromControls in
+// useGenerateProject.js), for a queued run carrying a project's controls.
+export function leadInTransform(seconds) {
+  const leadInSilenceSeconds = normalizeLeadInSilenceSeconds(seconds);
+  const leadInSilenceMs = Math.round(leadInSilenceSeconds * 1000);
+  if (!leadInSilenceMs) return NO_LEAD_IN;
+  return {
+    kind: "lead-in-silence",
+    leadInSilenceSeconds,
+    leadInSilenceMs,
+    key: `lead-in:${leadInSilenceMs}`,
+    label: `+${leadInSilenceSeconds}s lead-in`,
+  };
+}
 
 // The name a take made from timed lyrics is saved with (shown translated, see takeNames.js).
 export const TIMED_LYRICS_NAME = "Timed lyrics";
