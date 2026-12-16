@@ -5,6 +5,13 @@ import { t } from "../i18n/index.js";
 // to true or false; ConfirmHost, mounted once in App, draws it.
 let openRequest = null;
 
+// The same dialog with a few ways on: choices [{ id, label }] (the last is
+// the primary one) beside Cancel. Resolves to the chosen id, or "" for Cancel.
+export async function askChoice(request) {
+  const answer = await askConfirm(request);
+  return typeof answer === "string" ? answer : "";
+}
+
 export function askConfirm(request) {
   return new Promise((resolve) => {
     if (!openRequest) {
@@ -73,14 +80,29 @@ export function ConfirmHost() {
             <button type="button" className="btn-quiet" onClick={() => answer(false)} autoFocus={Boolean(request.danger)}>
               {t("Cancel")}
             </button>
-            <button
-              type="button"
-              ref={confirmRef}
-              className={request.danger ? "btn-quiet btn-danger" : "btn-primary"}
-              onClick={() => answer(true)}
-            >
-              {request.confirmLabel || t("OK")}
-            </button>
+            {Array.isArray(request.choices) ? request.choices.map((choice, index) => {
+              const primary = index === request.choices.length - 1;
+              return (
+                <button
+                  key={choice.id}
+                  type="button"
+                  ref={primary ? confirmRef : undefined}
+                  className={primary ? "btn-primary" : "btn-quiet"}
+                  onClick={() => answer(choice.id)}
+                >
+                  {choice.label}
+                </button>
+              );
+            }) : (
+              <button
+                type="button"
+                ref={confirmRef}
+                className={request.danger ? "btn-quiet btn-danger" : "btn-primary"}
+                onClick={() => answer(true)}
+              >
+                {request.confirmLabel || t("OK")}
+              </button>
+            )}
           </div>
         </div>
       )}

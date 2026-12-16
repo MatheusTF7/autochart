@@ -8,6 +8,7 @@ import {
 } from "../../data/generationSettings.js";
 import { I } from "../../icons.jsx";
 import ProgressRing from "../../components/ProgressRing.jsx";
+import { askChoice } from "../../components/ConfirmDialog.jsx";
 import GenerationProgress from "./GenerationProgress.jsx";
 import StyleFader, { KNOB_COLORS } from "./StyleFader.jsx";
 import { changedSettingsSummary } from "./MoreSettings.jsx";
@@ -19,6 +20,9 @@ import { modelLabel } from "../../data/humanLabels.js";
 import { generatorDifficultyIds } from "../../services/projectRun.js";
 import { SEPARATIONS, SEPARATION_LABELS, STEMHQ } from "../../data/separationChoice.js";
 import { FINAL_SLOT_ORDER } from "../../services/finalChart.js";
+
+// Songs whose vocals went on without lyrics after the warning (Console's lyricsGate).
+const wentWithoutLyrics = new Set();
 
 // A difficulty's state in the Library queue, under the picker: a mark, and
 // what it means for the tooltip.
@@ -207,7 +211,32 @@ export default function Console({ project, parts = null }) {
             ? t("Not available to download yet.")
             : modelDownload.waiting ? t("Another model is downloading.") : ""
           : generateReason;
-  const queuePart = () => project.queuePartRun(part, onVocals ? parts.lyrics.forModel : null);
+  // Vocals with no lyrics at all: the model guesses the words. Say so before
+  // the run, with the lyrics search and paste a click away; once gone on
+  // without them, a song isn't asked again until the app reloads.
+  const lyricsGate = async () => {
+    const lyrics = parts.lyrics;
+    if (!onVocals || !selectedGenerator?.capabilities?.lyrics) return true;
+    if (String(lyrics.forModel.text || "").trim() || lyrics.sets.length) return true;
+    if (project.songId && wentWithoutLyrics.has(project.songId)) return true;
+    const choice = await askChoice({
+      title: t("No lyrics for Vocals"),
+      body: t("The model will guess the words. Find or paste the lyrics first, or go on without them."),
+      choices: [
+        { id: "find", label: t("Find online") },
+        { id: "new", label: t("Add lyrics") },
+        { id: "go", label: t("Generate without lyrics") },
+      ],
+    });
+    if (choice === "find") lyrics.find();
+    else if (choice === "new") lyrics.add();
+    if (choice !== "go") return false;
+    if (project.songId) wentWithoutLyrics.add(project.songId);
+    return true;
+  };
+  const queuePart = async () => {
+    if (await lyricsGate()) project.queuePartRun(part, onVocals ? parts.lyrics.forModel : null);
+  };
   // Where this part's stems come from: the model's own separation or the
   // BS-RoFormer SW tool's, offered where the model reads mel stems and the
   // tool is ready here (src/data/separationChoice.js).
@@ -556,7 +585,9 @@ export default function Console({ project, parts = null }) {
                             : anotherRunning
                               ? queuePart
                               : onPart
-                                ? () => handleGenerate({ part, partSlots: parts.slotsByPart[part], lyrics: onVocals ? parts.lyrics.forModel : null })
+                                ? async () => {
+                                  if (await lyricsGate()) handleGenerate({ part, partSlots: parts.slotsByPart[part], lyrics: onVocals ? parts.lyrics.forModel : null });
+                                }
                                 : () => handleGenerate()
                 }
                 disabled={

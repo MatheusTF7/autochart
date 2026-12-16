@@ -8,6 +8,7 @@ import useDismiss from "../../hooks/useDismiss.js";
 import { coverArtSeed } from "../../lib/coverArt/render.js";
 import { runShownPercent } from "./GenerationProgress.jsx";
 import { PartIcon, PartSlotDots, partSlotTitle } from "./parts.jsx";
+import GenerateAllSheet from "./GenerateAllSheet.jsx";
 import { PARTS } from "../../data/modelFamilies.js";
 import { t } from "../../i18n/index.js";
 
@@ -241,6 +242,13 @@ export default function ProjectBar({ project, parts }) {
   // The song's media can't change while a run is on, or while runs are still
   // queued for it: everything after the swap would chart the wrong audio.
   const mediaLocked = busy || Boolean(project.partsQueued);
+  // "Generate all parts" (desktop, a saved song): its summary sheet.
+  const [allPartsOpen, setAllPartsOpen] = useState(false);
+  const allPartsReason = !project.hasMedia
+    ? t("No media yet")
+    : project.songInLibraryQueue
+      ? t("This song is generating in the Library queue. Stop it there or wait for it to finish.")
+      : "";
 
   return (
     <header className="project-bar" ref={barRef}>
@@ -361,6 +369,19 @@ export default function ProjectBar({ project, parts }) {
             </div>
           </section>
         </BarPopover>
+
+        {project.queueAvailable && parts && (
+          <button
+            className="bar-btn bar-all-parts"
+            onClick={() => setAllPartsOpen(true)}
+            disabled={Boolean(allPartsReason)}
+            title={allPartsReason || t("Generate every part's charts in the Library queue")}
+          >
+            <I.layers />
+            <span>{t("All parts")}</span>
+          </button>
+        )}
+        {allPartsOpen && <GenerateAllSheet project={project} parts={parts} onClose={() => setAllPartsOpen(false)} />}
 
         <button
           className="bar-btn bar-save"

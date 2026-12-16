@@ -618,6 +618,97 @@ async function main() {
     await waitFor(async () => JSON.stringify(await pressed()) === JSON.stringify(["Medium", "Hard", "Expert"]), "the guitar's picks back after the reload");
     console.log("project page: each part's own console, the song's lead-in, saved with the project passed");
 
+    // 13. Vocals with no lyrics warn before a run: Cancel runs nothing,
+    // "Generate without lyrics" sings without them, and the song isn't asked
+    // again. "All parts" sums up each part's console (a part whose model
+    // isn't installed can't go), warns of the missing lyrics with the search
+    // a click away (vocals' console, the search sheet open), leaves out a
+    // part unticked, and sends the rest as one recipe sung without lyrics.
+    const dialogOpen = () => evaluate(`Boolean(document.querySelector(".confirm-dialog[open] .lib-prompt-title")?.textContent.includes("No lyrics for Vocals"))`);
+    const dialogButton = (label) => `[...document.querySelectorAll(".confirm-dialog[open] button")].find(b => b.textContent.trim() === ${JSON.stringify(label)})`;
+    await openPart("Vocals");
+    await waitFor(() => evaluate(`!document.querySelector(".gen-cta").disabled`), "vocals Generate ready");
+    const jobsBeforeVocals = jobs.length;
+    await evaluate(`document.querySelector(".gen-cta").click()`);
+    await waitFor(dialogOpen, "the no-lyrics warning");
+    await evaluate(`${dialogButton("Cancel")}.click()`);
+    await waitFor(async () => !(await dialogOpen()), "the warning closed");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal(jobs.length, jobsBeforeVocals, "Cancel ran the vocals");
+    await evaluate(`document.querySelector(".gen-cta").click()`);
+    await waitFor(dialogOpen, "the no-lyrics warning again");
+    await evaluate(`${dialogButton("Generate without lyrics")}.click()`);
+    await expectJobs(jobsBeforeVocals + 1, "the vocals run without lyrics");
+    const vocalsAlone = jobs[jobsBeforeVocals];
+    assert.equal(vocalsAlone.payload.part, "vocals", "the run's part");
+    assert.equal(vocalsAlone.payload.generation.resolved.lyrics || "", "", "vocals without lyrics got some");
+    finish(vocalsAlone);
+    await waitFor(() => evaluate(`!document.querySelector(".gen-cta.is-stop") && !document.querySelector(".gen-cta").disabled`), "the vocals run ended");
+    // Gone on without them once: the song isn't asked again.
+    assert.deepEqual((await song("delta")).parts?.vocals?.lyricSets || [], [], "a lyrics version came out of the run");
+    await evaluate(`document.querySelector(".gen-cta").click()`);
+    await expectJobs(jobsBeforeVocals + 2, "a second vocals run");
+    assert.equal(await dialogOpen(), false, "the warning came back for the same song");
+    finish(jobs[jobsBeforeVocals + 1]);
+    await waitFor(() => evaluate(`!document.querySelector(".gen-cta.is-stop") && !document.querySelector(".gen-cta").disabled`), "the second vocals run ended");
+
+    await openPart("Guitar");
+    const allPartsButton = `document.querySelector(".bar-all-parts")`;
+    await waitFor(() => evaluate(`Boolean(${allPartsButton}) && !${allPartsButton}.disabled`), "All parts ready");
+    await evaluate(`${allPartsButton}.click()`);
+    const sheetOpen = () => evaluate(`Boolean(document.querySelector(".all-parts-sheet[open]"))`);
+    await waitFor(sheetOpen, "the all-parts summary");
+    const rows = await evaluate(`Object.fromEntries([...document.querySelectorAll(".all-parts-row")].map(r => [
+      r.querySelector("b").textContent.trim(),
+      { on: r.querySelector("input").checked, disabled: r.querySelector("input").disabled, text: r.querySelector("small").textContent.trim() },
+    ]))`);
+    assert.deepEqual(Object.keys(rows), ["Guitar", "Drums", "Bass", "Vocals"], "the summary's parts");
+    assert.equal(rows.Guitar.on, true, "guitar goes");
+    assert.match(rows.Guitar.text, /^Fretformer 2 · Medium, Hard, Expert/, "the guitar's line");
+    assert.match(rows.Drums.text, new RegExp(`^Fretformer 3 Drums · Hard · .*${drumsPreset}`), "the drums' line");
+    assert.equal(rows.Bass.disabled, true, "a part whose model isn't installed could go");
+    assert.equal(rows.Bass.on, false, "a part whose model isn't installed was ticked");
+    assert.match(rows.Vocals.text, /^Vocals Large · .*No lyrics$/, "the vocals' line");
+    assert.equal(await evaluate(`Boolean(document.querySelector(".all-parts-warn"))`), true, "no warning for vocals without lyrics");
+    // The search, from the guitar's console: vocals with the search sheet open.
+    await evaluate(`[...document.querySelectorAll(".all-parts-warn button")].find(b => b.textContent.trim() === "Find online").click()`);
+    await waitFor(async () => !(await sheetOpen()), "the summary closed for the search");
+    await waitFor(() => evaluate(`${pill("Vocals")}.getAttribute("aria-selected") === "true" && Boolean(document.querySelector(".lyric-find"))`), "vocals' console with the lyrics search");
+    await evaluate(`document.querySelector(".lyric-find .ms-close").click()`);
+    await waitFor(() => evaluate(`!document.querySelector(".lyric-find")`), "the lyrics search closed");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const lookupsBeforeAll = deltaLyricsRequests;
+    // Back to the summary: drums left out this time.
+    await evaluate(`${allPartsButton}.click()`);
+    await waitFor(sheetOpen, "the all-parts summary again");
+    await evaluate(`[...document.querySelectorAll(".all-parts-row")].find(r => r.querySelector("b").textContent.trim() === "Drums").querySelector("input").click()`);
+    const jobsBeforeAll = jobs.length;
+    await click("Generate 4 charts without lyrics");
+    await waitFor(async () => !(await sheetOpen()), "the summary closed once sent");
+    const allJobs = [];
+    for (let i = 0; i < 4; i += 1) {
+      await expectJobs(jobsBeforeAll + i + 1, `the song's run ${i + 1} of 4`);
+      if (i === 0) {
+        await waitFor(() => evaluate(`${allPartsButton}.disabled`), "All parts off while the song is in the queue");
+      }
+      allJobs.push(jobs[jobsBeforeAll + i].payload);
+      finish(jobs[jobsBeforeAll + i]);
+    }
+    assert.deepEqual(allJobs.map(runKey).sort(), ["guitar:expert", "guitar:hard", "guitar:medium", "vocals:expert"], "the parts' runs");
+    assert.ok(allJobs.every((payload) => payload.audio.projectId === "delta"), "another song ran");
+    assert.equal(allJobs.find((payload) => payload.part === "vocals").generation.resolved.lyrics || "", "", "vocals got lyrics");
+    await waitFor(() => evaluate(`!window.__queueTest.getQueue().running`), "the queue stopped after the song");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal(jobs.length, jobsBeforeAll + 4, "more ran than the song's parts");
+    assert.equal(deltaLyricsRequests, lookupsBeforeAll, "lyrics were looked up for a song sung without them");
+    assert.equal(
+      await evaluate(`window.__queueTest.getQueue().items.find(i => i.songId === "delta").recipe.lyrics`),
+      "none",
+      "the recipe's lyrics"
+    );
+    await waitFor(() => evaluate(`!${allPartsButton}.disabled`), "All parts back once the song is done");
+    console.log("project page: vocals warn without lyrics, All parts sums up, warns, leaves a part out and sends one recipe passed");
+
     assert.deepEqual(errors, [], "renderer errors");
     console.log("generation queue: multi-part panel, lyrics, song-by-song, pause, auto-save, recovery and restore passed");
   } finally {

@@ -142,6 +142,11 @@ Esta é a etapa mais arriscada: `useGenerateProject.js` tem mais de 4000 linhas,
 - **Confirmar:** monta a receita com a configuração de cada parte (§5.2) e manda para a fila.
 - **Ordem:** a fila separa uma vez por conjunto de stems, como já faz.
 
+> **Implementado (E4).** Como ficou:
+> - **Botão:** "Todas as partes" (`.bar-all-parts`) na barra do projeto, ao lado de Save. Aparece só no desktop, com a música salva. Fica desligado sem mídia e enquanto a música tem execuções na fila mandadas pelo projeto.
+> - **Resumo** (`GenerateAllSheet.jsx`): uma linha por parte, por exemplo "Fretformer 2 · Medium, Hard, Expert · Standard". A separação aparece quando o SW está disponível, e em vocals aparece "Letra: {nome}" ou "Sem letra". Uma parte sem modelo instalado aparece desligada, com o motivo. As outras começam marcadas e dá para desmarcar. O botão diz quantos charts vão sair ("Gerar 5 charts").
+> - **Envio:** `queueAllParts` no hook monta a receita com `recipePart` de cada parte marcada (os controles, dificuldades e separação do console dela) e chama `queueProjectRecipe`. Antes, grava as partes e os consoles pendentes.
+
 ### 5.5. Letra ausente
 
 **Quando avisa:** vocals está no lote (ou é a geração individual de vocals), o modelo lê letra e o projeto não tem letra escolhida.
@@ -153,6 +158,10 @@ Esta é a etapa mais arriscada: `useGenerateProject.js` tem mais de 4000 linhas,
 - **Gerar sem letra:** a receita vai com `lyrics: "none"`. A fila não busca, não espera, e o job vai com a letra vazia, como já acontece quando a busca não acha nada.
 
 Antes de implementar, conferir o que a geração individual de vocals faz hoje sem letra, para não avisar duas vezes.
+
+> **Implementado (E4).** O que a verificação mostrou: a geração individual de vocals não avisava nada. Ela gerava com a letra vazia, e o console só dizia "Opcional. Sem ela o modelo escreve o que ouve". Como ficou:
+> - **No resumo de "Todas as partes":** com vocals marcado, um modelo que lê letra e nenhuma letra escolhida, aparece um aviso em âmbar com "Buscar na internet" e "Adicionar letra". Cada um fecha o resumo e abre a folha certa no console de Vocals, a partir de qualquer parte ou aba (`parts.openLyrics`, `lyrics.openOnVocals`). Confirmar ("Gerar N charts sem letra") manda `lyrics: "none"`. Com letra escolhida, vai `"auto"`, e a fila usa a letra escolhida no projeto. Assim um "Nenhuma" escolhido no projeto nunca vira busca no LRCLIB.
+> - **No Generate individual de vocals** (e no "Adicionar à fila" de vocals): quando a música não tem nenhuma versão de letra, abre um diálogo com Cancelar / Buscar na internet / Adicionar letra / Gerar sem letra (`askChoice`, uma variante do `ConfirmDialog`). Depois de "Gerar sem letra", a mesma música não pergunta de novo até o app recarregar. Se a música já tem versões de letra e "Nenhuma" está escolhida, foi escolha do usuário, e o diálogo não aparece.
 
 ### 5.6. Andamento e parada no projeto
 
@@ -184,7 +193,7 @@ Antes de implementar, conferir o que a geração individual de vocals faz hoje s
 | E1 | Receita no item da fila (§5.1): `plan`, `buildJobForRun`, salvamento v3, entrada na frente, `queueProjectRecipe` — **feito** | M | — |
 | E2 | Várias dificuldades no console + enviar para a fila + andamento por dificuldade (§5.3, §5.6) — **feito** | M | E1 |
 | E3 | Configuração por parte no projeto (§5.2) — **feito** | L | — |
-| E4 | Gerar todas as partes + aviso de letra (§5.4, §5.5) | M | E1, E3 |
+| E4 | Gerar todas as partes + aviso de letra (§5.4, §5.5) — **feito** | M | E1, E3 |
 | E5 | Revisado (§5.7) | S–M | — |
 | E6 | Separação no popover da fila (§5.8) | S | — |
 
@@ -213,12 +222,13 @@ E2 entrega o FD logo, ainda com a configuração compartilhada, porque a escolha
 
 Lembrete do AGENTS.md: os testes Electron podem sair com código 0 mesmo quando falham. Conferir a linha final "passed".
 
-### 7.1. Estado dos testes (E1 a E3, 16/12/2026)
+### 7.1. Estado dos testes (E1 a E4, 16/12/2026)
 
 - **`test:generation-queue`:** passa, incluindo os cenários novos:
   - passo 10: receita mandada direto pelo serviço
   - passo 11: pela interface do projeto. Três dificuldades, linha de andamento, Stop da parte.
   - passo 12: console por parte. Preset e dificuldade de drums não mexem na guitar, o lead-in é da música, o job de drums leva os controles de drums, e tudo volta depois de recarregar o app.
+  - passo 13: aviso de letra no Generate de vocals (Cancelar não roda nada, "Gerar sem letra" roda sem letra e não pergunta de novo). "Todas as partes": as linhas do resumo, a Bass sem modelo desligada, o aviso, "Buscar na internet" abrindo a busca no console de Vocals, uma parte desmarcada ficando de fora, uma receita só com `lyrics: "none"` e nenhuma busca de letra.
 - **`test:project-recipe`:** passa (paridade entre o projeto e a fila, mais as funções do console por parte).
   - O harness agora força a interface em inglês (`--lang=en-US`); antes falhava num Windows em português.
   - Erro intermitente: `ENOENT` em `projects/<id>/notes.chart` dentro de `copyProjectContents` (save da biblioteca), visto em 2 de 6 execuções, sempre nas execuções da música nova. Leituras e escritas do projeto são serializadas, e nada no save apaga o arquivo. A suspeita é o Windows (antivírus/indexador) mexendo na pasta temporária, mas não está provado. Investigar à parte.

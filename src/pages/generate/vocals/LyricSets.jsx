@@ -120,8 +120,12 @@ export function useLyricSets(project, part, vocals) {
     [saveSongPart, saved]
   );
 
+  // A sheet asked for from another part's console (openOnVocals) opens once
+  // vocals show; any other switch closes the sheet.
+  const pendingOpenRef = useRef("");
   useEffect(() => {
-    setEditingId("");
+    setEditingId(part === "vocals" ? pendingOpenRef.current : "");
+    pendingOpenRef.current = "";
   }, [part, project.songId]);
 
   // Words a vocals take just came back with are kept as a version when the
@@ -197,6 +201,12 @@ export function useLyricSets(project, part, vocals) {
     },
     edit: open,
     add: () => open("new"),
+    // The search ("find") or a new version ("new") from anywhere: the caller
+    // shows vocals' Generate tab, and the sheet opens there.
+    openOnVocals: (mode) => {
+      if (part === "vocals") open(mode);
+      else pendingOpenRef.current = mode;
+    },
     close: () => setEditingId(""),
     // A new version is saved once it has words, and picked. Editing the
     // chart's words saves them as a version of their own. `origin` marks a

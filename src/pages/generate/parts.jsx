@@ -376,9 +376,18 @@ export default function useParts(project) {
     setPartState(id);
   };
 
+  // The lyrics search ("find") or a new version to paste ("new"), from any
+  // part or tab: vocals' Generate tab with the sheet open.
+  const openLyrics = (mode) => {
+    lyrics.openOnVocals(mode);
+    setPart("vocals");
+    if (isEditTab(project.workTab)) void project.openWorkTab?.("generate");
+  };
+
   return {
     part,
     setPart,
+    openLyrics,
     isGuitar: part === "guitar",
     slotsByPart,
     editDifficulty,

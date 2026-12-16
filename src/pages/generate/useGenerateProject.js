@@ -110,7 +110,7 @@ import {
 import { DEFAULT_DEMUCS_ID, newSongId } from "../../services/songSchema.js";
 import { flushPendingSaves, registerPendingSave } from "../../services/pendingSaves.js";
 import { initialPartSlots, matchedLyricsTake, withLyrics } from "../../services/runInput.js";
-import { controlsOfPart, partGenerationFromSaved, partGenerationToSave, projectRunGeneration, recipePart, validDifficultyPicks, withPartControls } from "../../services/projectRecipe.js";
+import { CONTROL_PARTS, controlsOfPart, partGenerationFromSaved, partGenerationToSave, projectRunGeneration, recipePart, validDifficultyPicks, withPartControls } from "../../services/projectRecipe.js";
 import { getQueue, queueJobFor, queueJobIdFor, queueProjectRecipe, queueRunByJob, queueSongRuns, stopQueue, stopQueuedSong, subscribeQueue, subscribeQueueRecords } from "../../services/generationQueue.js";
 import {
   generatorDifficultyIds,
@@ -3240,6 +3240,55 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
   // Stops what the Library queue still has to make of this part.
   const stopQueuedPart = (part) => stopQueuedSong(songId, part);
 
+  // "Generate all parts" (docs/autochart_geracao_em_lote.md §5.4): what each
+  // part would send, for the summary to show before anything goes. A part
+  // whose model isn't installed can't go.
+  const allPartsPlan = () => CONTROL_PARTS.map((part) => {
+    const generator = partModel(part);
+    const separation = separationFor(part);
+    return {
+      part,
+      generator,
+      ready: Boolean(generator?.setup?.ready),
+      difficulties: generator ? difficultiesFor(part) : [],
+      separation: separation.offered ? separation.value : "",
+      presetId: controlsFor(part).presetId,
+      readsLyrics: Boolean(generator?.capabilities?.lyrics),
+    };
+  });
+  // Sends the picked parts to the Library queue as one recipe, each with its
+  // console's settings. Vocals with no lyrics go without (the model guesses
+  // the words): the queue looks none up, so a project's "None" holds.
+  const queueAllParts = async (partIds, { lyricsText = "" } = {}) => {
+    if (!queueAvailable || !modelsResolved) return false;
+    const rows = allPartsPlan().filter((row) => partIds.includes(row.part) && row.ready && row.difficulties.length);
+    if (!rows.length) return false;
+    await flushSongPartsRef.current?.();
+    await flushPartGenerationRef.current?.();
+    const record = await getSongRecord(songId);
+    if (!record) {
+      setStatusMsg(t("This project is gone from the library."));
+      return false;
+    }
+    const sent = await queueProjectRecipe(record, {
+      parts: Object.fromEntries(rows.map((row) => [row.part, recipePart({
+        generator: row.generator,
+        controls: controlsFor(row.part),
+        difficulties: row.difficulties,
+        separationPick: separationPicks[row.part],
+      })])),
+      lyrics: String(lyricsText || "").trim() ? "auto" : "none",
+    });
+    if (!sent.ok) {
+      setStatusMsg(sent.reason === "running"
+        ? t("This song is generating in the Library queue. Stop it there or wait for it to finish.")
+        : t("The Library queue couldn't take this song."));
+      return false;
+    }
+    setStatusMsg("");
+    return true;
+  };
+
   // While parts wait, or one of this song's runs is in flight, the song
   // holds the engine turn between its runs, so the Library's queue can't
   // slip a song in while the project count is briefly at zero. The hold
@@ -4306,6 +4355,9 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
     difficultiesFor,
     toggleDifficulty,
     queueDifficulties,
+    allPartsPlan,
+    queueAllParts,
+    songInLibraryQueue: songQueue.fromProject && songQueue.runs.some((run) => run.status === "waiting" || run.status === "running"),
     queueRunsFor,
     queuePendingFor,
     stopQueuedPart,

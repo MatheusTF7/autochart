@@ -9689,3 +9689,36 @@ html.is-dragging-take * { cursor: grabbing !important; }
 }
 /* Full screen: the speed and the stems on the highway itself, top right. */
 .stage-top-keys { position: absolute; z-index: 6; top: 10px; right: 12px; display: flex; align-items: center; }
+
+/* "Generate all parts": one line a part, the lyrics warning under them. */
+.all-parts-sheet { width: min(600px, calc(100vw - 2 * var(--sp-6))); }
+.all-parts-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-1); }
+.all-parts-row label {
+  display: grid;
+  grid-template-columns: auto auto auto 1fr;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: 8px 10px;
+  border-radius: var(--r-box);
+  background: var(--surface-2);
+  cursor: pointer;
+}
+.all-parts-row.is-off label { cursor: not-allowed; opacity: .6; }
+.all-parts-row svg { width: 16px; height: 16px; color: var(--text-dim); }
+.all-parts-row.is-on svg { color: var(--purple); }
+.all-parts-row b { font-size: var(--fs-sm); }
+.all-parts-row small { color: var(--text-dim); font-size: var(--fs-xs); min-width: 0; overflow-wrap: anywhere; }
+.all-parts-warn {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--sp-2);
+  padding: 10px 12px;
+  border: 1px solid var(--amber-bd);
+  border-radius: var(--r-box);
+  background: var(--amber-bg);
+}
+.all-parts-warn > svg { width: 16px; height: 16px; color: var(--amber-fg); margin-top: 2px; }
+.all-parts-warn > div { display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-sm); }
+.all-parts-warn span { color: var(--text-dim); }
+.all-parts-warn-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: 4px; }
+.all-parts-warn-actions svg { width: 14px; height: 14px; }
