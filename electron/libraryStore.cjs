@@ -7,7 +7,7 @@ const { pathToFileURL } = require("url");
 const { resolveFfmpegPath } = require("./ffmpegPath.cjs");
 const { isStrictChild, safeFolderName, strictFileName } = require("./pathSafety.cjs");
 const { fsyncDirectory: syncDirectory, fsyncHandle, promoteStagedFile, streamVerifiedToStaging } = require("./fileSafety.cjs");
-const { writeStemAudio } = require("./stemExport.cjs");
+const { writeStemAudio, writeStemFileAudio } = require("./stemExport.cjs");
 const {
   ROLE_POLICY,
   assertInlineMediaAsset,
@@ -1379,6 +1379,19 @@ async function canonicalCacheFile(filePath, cacheRoots) {
 // The take's separation as mel tables: [{ name, path }] for the export, so
 // reopening the folder needn't separate the song again. Tables no longer in
 // the cache are left out.
+// A separation's stem files for an export ({ files, gain } from the host),
+// each checked to be a cache file: { files, gain }, or null to use the masks.
+async function exportStemFiles(separated, stemNames, cacheRoots) {
+  if (!separated?.files || !(Number(separated.gain) > 0)) return null;
+  const files = {};
+  for (const name of stemNames) {
+    const canonical = await canonicalCacheFile(separated.files[name], cacheRoots);
+    if (!canonical) return null;
+    files[name] = canonical;
+  }
+  return { files, gain: Number(separated.gain) };
+}
+
 async function exportTables(song, version, cacheRoots, projectFile) {
   const tables = [];
   for (const { stemSet, path: tablesPath } of projectFile.exportableTables(song, version)) {
@@ -1689,12 +1702,25 @@ async function exportSnapshotToFolder(userDataPath, songId, snapshot, destDir, o
   // own stem file, when the separation the export's audio was made with can
   // provide them at the audio's lead-in. Otherwise the export is as before.
   let stemNames = [];
+  let stemFiles = null;
   if (options.exportStems) {
     const { chartedStems, separationLeadInMs } = await import("../shared/stemSplit.js");
     const separation = projectFile.separationForVersion(song, exportVersion, leadInSilenceMs);
-    stemNames = separation && separationLeadInMs(separation) === leadInSilenceMs && tables.length
+    const wanted = separation && separationLeadInMs(separation) === leadInSilenceMs
       ? chartedStems({ chartText, parts: exportChart.parts, sungVocals: notesFile.sungVocals === true })
       : [];
+    // A separation that kept each part as audio (the BS-RoFormer SW tool's,
+    // options.separatedStems: the host finds it, or separates it now) gives
+    // the parts as they are rather than the masks' share of the song.
+    if (wanted.length && options.separatedStems) {
+      try {
+        stemFiles = await exportStemFiles(await options.separatedStems({ songId, song, separation }), wanted, engineCacheRoots);
+      } catch (err) {
+        console.warn(`[export] The separation's stem files aren't available, splitting with the masks: ${err?.message || err}`);
+      }
+    }
+    // Without them, the masks need the separation's tables.
+    stemNames = stemFiles || tables.length ? wanted : [];
   }
   const resolvedDestDir = path.resolve(destDir);
   const parentDir = path.dirname(resolvedDestDir);
@@ -1750,7 +1776,8 @@ async function exportSnapshotToFolder(userDataPath, songId, snapshot, destDir, o
       // Part stems replace song.ogg with the song minus them; anything the
       // split can't do falls back to the single file.
       const stemResult = stemNames.length
-        ? await writeStemAudio({ audioSourcePath, padAudioMs, tables, stems: stemNames, stageDir })
+        ? (stemFiles && await writeStemFileAudio({ audioSourcePath, padAudioMs, ...stemFiles, stems: stemNames, stageDir }))
+          || await writeStemAudio({ audioSourcePath, padAudioMs, tables, stems: stemNames, stageDir })
         : null;
       if (!stemResult) {
         await writeCloneHeroAudio(audioSourcePath, stageDir, path.basename(audioSourcePath), exportCacheDir, padAudioMs);

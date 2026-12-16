@@ -51,6 +51,14 @@ function jobSeparation(requested, settings = {}) {
   return { backend, toolDir: toolDir(settings) };
 }
 
+// A finished SW separation in dir (a stem set's stemDir): its stem files and
+// the gain they were written at (they hold stem × gain), or null.
+function separatedStems(dir) {
+  if (!dir) return null;
+  const separation = stemhq.readSeparation(path.resolve(String(dir)));
+  return separation ? { dir: separation.dir, files: separation.files, gain: Number(separation.gain), frames: Number(separation.frames) } : null;
+}
+
 // The stem set the engine writes SW stems to, for engineManager's listing.
 const STEM_SET = Object.freeze({
   id: stemhq.STEM_SET_ID,
@@ -58,4 +66,4 @@ const STEM_SET = Object.freeze({
   stems: [...stemhq.STEMS],
 });
 
-module.exports = { toolDir, stemhqStatus, forgetStatus, jobSeparation, STEM_SET };
+module.exports = { toolDir, stemhqStatus, forgetStatus, jobSeparation, separatedStems, STEM_SET };

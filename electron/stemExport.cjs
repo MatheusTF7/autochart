@@ -310,4 +310,165 @@ async function mixStemFiles(sources, dest) {
   }
 }
 
-module.exports = { writeStemAudio, mixStemFiles };
+// The Vorbis encoder arguments, as encodeVorbis picks them, for an encode fed
+// a stream: libvorbis where the bundled FFmpeg has it, else its own encoder.
+let vorbisArgsPending = null;
+function streamingVorbisArgs() {
+  if (!vorbisArgsPending) {
+    vorbisArgsPending = new Promise((resolve) => {
+      let out = "";
+      const child = spawn(resolveFfmpegPath(), ["-hide_banner", "-encoders"], { stdio: ["ignore", "pipe", "ignore"] });
+      child.stdout.on("data", (chunk) => { out += chunk.toString(); });
+      child.on("error", () => resolve(null));
+      child.on("close", () => resolve(/\blibvorbis\b/.test(out)
+        ? ["-c:a", "libvorbis", "-q:a", "5"]
+        : ["-ac", "2", "-c:a", "vorbis", "-strict", "-2", "-q:a", "5"]));
+    });
+  }
+  return vorbisArgsPending;
+}
+
+// An encoder fed float stereo frames as they come (streamingFloatWavHeader).
+function streamingEncoder(dest, encoderArgs) {
+  const child = spawn(resolveFfmpegPath(), [
+    "-hide_banner", "-loglevel", "error", "-y",
+    "-ignore_length", "1", "-f", "wav", "-i", "pipe:0", ...encoderArgs, dest,
+  ], { stdio: ["pipe", "ignore", "pipe"] });
+  let stderr = "";
+  child.stderr.on("data", (chunk) => {
+    stderr = (stderr + chunk.toString()).slice(-8000);
+  });
+  child.stdin.on("error", () => {}); // a dead encoder is reported by its exit
+  const done = new Promise((resolve, reject) => {
+    child.on("error", reject);
+    child.on("close", (code, signal) => {
+      if (code === 0) return resolve();
+      reject(new Error(signal
+        ? "The stem encode was stopped."
+        : `Could not encode "${path.basename(dest)}" for Clone Hero / YARG. ${stderr.trim()}`));
+    });
+  });
+  done.catch(() => {});
+  const write = async (buffer) => {
+    if (child.stdin.write(buffer)) return;
+    await Promise.race([new Promise((resolve) => child.stdin.once("drain", resolve)), done]);
+  };
+  return { child, done, write };
+}
+
+async function fillBuffer(input, size) {
+  while (!input.ended && input.buffered.length < size) {
+    const next = await input.chunks.next();
+    if (next.done) input.ended = true;
+    else input.buffered = input.buffered.length ? Buffer.concat([input.buffered, next.value]) : next.value;
+  }
+}
+
+// The first bytes of a decoded buffer as float samples, in an array of its
+// own (decoded chunks needn't sit on a 4-byte boundary), zero past them.
+function floatsOf(buffer, bytes, size = bytes) {
+  const floats = new Float32Array(size / 4);
+  new Uint8Array(floats.buffer).set(buffer.subarray(0, bytes));
+  return floats;
+}
+
+// A part stem file and the song may differ by decoder and resampler rounding;
+// more than this (0.1 s) is not the audio the stems were separated from.
+const FILE_LENGTH_SLACK = Math.round(RATE * 0.1);
+
+/**
+ * The stem files of one export from a separation that kept each part as
+ * audio (the BS-RoFormer SW tool's FLACs, engine/lib/stemhq.cjs): each part
+ * is its own file, the gain the tool wrote them at undone, and song.ogg is
+ * the song minus those parts, so the files summed are the song. Everything
+ * streams through a block at a time. Resolves to { stems } or, when the files
+ * aren't the song's length or anything fails, null with nothing left behind,
+ * so the export can split with the masks or write song.ogg alone.
+ *
+ * @param {object} args
+ * @param {string} args.audioSourcePath the export's audio (its lead-in included when padAudioMs is 0)
+ * @param {number} args.padAudioMs lead-in silence still to put in front of it
+ * @param {Record<string, string>} args.files the separation's file of each stem
+ * @param {number} args.gain the gain the files were written at (they hold stem × gain)
+ * @param {string[]} args.stems the stems to write (shared/stemSplit.js chartedStems)
+ * @param {string} args.stageDir the export's staging folder
+ */
+async function writeStemFileAudio({ audioSourcePath, padAudioMs, files, gain, stems, stageDir }) {
+  const names = stems.filter((name) => files?.[name]);
+  if (!names.length || names.length !== stems.length || !(Number(gain) > 0)) return null;
+  const encoderArgs = await streamingVorbisArgs();
+  if (!encoderArgs) return null;
+  const undo = 1 / Number(gain);
+  const padBytes = Math.max(0, Math.round(((Number(padAudioMs) || 0) / 1000) * RATE)) * 8;
+  const song = decodeStream(audioSourcePath);
+  song.buffered = Buffer.alloc(padBytes); // the lead-in the stems already have
+  const parts = names.map((name) => ({ name, input: decodeStream(files[name]), bytes: 0 }));
+  const outputs = [path.join(stageDir, "song.ogg"), ...names.map((name) => path.join(stageDir, `${name}.ogg`))];
+  const encoders = outputs.map((dest) => streamingEncoder(dest, encoderArgs));
+  const inputs = [song, ...parts.map((part) => part.input)];
+  try {
+    for (const encoder of encoders) await encoder.write(streamingFloatWavHeader());
+    let songBytes = 0;
+    for (;;) {
+      const failed = inputs.find((input) => input.error) || null;
+      if (failed) throw failed.error;
+      await fillBuffer(song, MIX_BLOCK);
+      let size = Math.min(song.buffered.length, MIX_BLOCK);
+      size -= size % 8;
+      if (!size) break;
+      const rest = floatsOf(song.buffered, size);
+      song.buffered = song.buffered.subarray(size);
+      const blocks = [];
+      for (const part of parts) {
+        await fillBuffer(part.input, size);
+        const take = Math.min(size, part.input.buffered.length - (part.input.buffered.length % 8));
+        const out = floatsOf(part.input.buffered, take, size); // a stem that ends early is silent after
+        for (let i = 0; i < take / 4; i += 1) {
+          out[i] *= undo;
+          rest[i] -= out[i];
+        }
+        part.input.buffered = part.input.buffered.subarray(take);
+        part.bytes += take;
+        blocks.push(out);
+      }
+      songBytes += size;
+      await Promise.all([rest, ...blocks].map((block, index) => encoders[index].write(Buffer.from(block.buffer))));
+    }
+    // Whatever the stems hold past the song's end counts against their length.
+    for (const part of parts) {
+      for (;;) {
+        part.bytes += part.input.buffered.length;
+        part.input.buffered = Buffer.alloc(0);
+        if (part.input.ended) break;
+        await fillBuffer(part.input, MIX_BLOCK);
+      }
+    }
+    await Promise.all(inputs.map((input) => input.done));
+    if (!songBytes) throw new Error("The song audio is empty.");
+    const songFrames = songBytes / 8;
+    for (const part of parts) {
+      const frames = Math.floor(part.bytes / 8);
+      if (Math.abs(frames - songFrames) > FILE_LENGTH_SLACK) {
+        throw new Error(`${part.name} is ${frames} frames, the song ${songFrames}: not the audio it was separated from`);
+      }
+    }
+    for (const encoder of encoders) encoder.child.stdin.end();
+    await Promise.all(encoders.map((encoder) => encoder.done));
+    return { stems: names };
+  } catch (err) {
+    console.warn(`[export] Exporting without the separation's stem files: ${err?.message || err}`);
+    for (const input of inputs) {
+      input.child.stdout.destroy();
+      input.child.kill("SIGKILL");
+    }
+    for (const encoder of encoders) {
+      encoder.child.stdin.destroy();
+      encoder.child.kill("SIGKILL");
+    }
+    await Promise.all(encoders.map((encoder) => encoder.done.catch(() => {})));
+    await Promise.all(outputs.map((dest) => fs.rm(dest, { force: true })));
+    return null;
+  }
+}
+
+module.exports = { writeStemAudio, writeStemFileAudio, mixStemFiles };

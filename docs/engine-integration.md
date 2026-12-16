@@ -251,6 +251,13 @@ model's own separation, as before.
 A chart result's `generation` carries `separation: "stemhq"` when the run
 used the SW stems, so the take keeps it (its name and "Use settings" read it).
 
+With "Mute a part on a miss" on, a Clone Hero / YARG export takes each part
+from the SW stem files of the export's separation (`writeStemFileAudio` in
+`electron/stemExport.cjs`, the tool's gain undone; `song.ogg` is the song
+minus them). Without them and with the tool ready, main separates first
+(`exportSeparatedStems`, a `prepare-demucs` with `stemhq`); otherwise, or when
+the files aren't the song's length, the export splits with the masks.
+
 The engine (`engine/lib/stemhq.cjs`, `stemhqSeparate` in
 `engine/bin/autochart-engine.cjs`) has the tool's Python separate the job's
 audio into six 24-bit FLAC stems, which become tables the way Demucs stems do

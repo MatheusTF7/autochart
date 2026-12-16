@@ -927,7 +927,55 @@ function registerIpcHandlers() {
       .catch(() => {});
   }
 
-  ipcMain.handle("library:exportSong", async (_event, payload) => {
+  // The BS-RoFormer SW stems of an export's separation, for libraryStore's
+  // options.separatedStems: the ones a run already kept, else, with the tool
+  // ready, separated now (prepare-demucs, which reuses a stored separation).
+  // null where neither can be had, and the export splits with the masks.
+  function exportSeparatedStems(event, appSettings) {
+    return async ({ songId, song, separation }) => {
+      const kept = stemhqTool.separatedStems(separation?.stemSets?.[stemhqTool.STEM_SET.id]?.stemDir);
+      if (kept) return kept;
+      const audioName = song?.assets?.audio;
+      if (!separation || !audioName) return null;
+      const status = await stemhqTool.stemhqStatus(appSettings);
+      if (!status?.ready) return null;
+      // Any installed model that reads the mel stems separates with it.
+      const manifest = await engineManager.loadManifest();
+      if (!manifest.available) return null;
+      const runtimeSettings = await readRuntimeSettings();
+      const catalog = await modelManager.loadCatalog(manifest);
+      const scan = await scanModelSetup(runtimeSettings, manifest);
+      const generator = (manifest.generators || []).find((item) =>
+        item.separation?.model === "mel-stems"
+        && modelManager.readinessForCommand(scan, catalog, item.id, { command: "prepare-demucs" })?.ready);
+      if (!generator) return null;
+      console.log(`[export] Separating "${song.meta?.title || songId}" with BS-RoFormer SW for its part stems`);
+      const result = await runEngineCommand(
+        event,
+        {
+          generatorId: generator.id,
+          audio: { kind: "project-asset", projectId: songId, fileName: audioName },
+          separationId: separation.engineId || separation.id,
+          name: separation.name,
+          sourceTransform: separation.sourceTransform,
+          metadata: { title: song.meta?.title || "", artist: song.meta?.artist || "" },
+          title: song.meta?.title || "",
+          separation: { backend: "stemhq" },
+        },
+        { command: "prepare-demucs", fallbackError: "The BS-RoFormer SW separation failed." },
+        ({ enginePayload, settings }) =>
+          engineManager.prepareDemucs(userDataPath(), event.sender, enginePayload, { settings })
+      );
+      return stemhqTool.separatedStems(result?.stemSets?.[stemhqTool.STEM_SET.id]?.stemDir);
+    };
+  }
+  const exportOptions = (event, settings, options) => ({
+    ...options,
+    exportStems: settings.exportStems === true,
+    ...(settings.exportStems === true ? { separatedStems: exportSeparatedStems(event, settings) } : {}),
+  });
+
+  ipcMain.handle("library:exportSong", async (event, payload) => {
     const { songId, versionId, albumArt, labels } = normalizeExportPayload(payload);
     if (!songId) throw new Error("No project selected to export.");
     const win = BrowserWindow.getFocusedWindow();
@@ -948,7 +996,7 @@ function registerIpcHandlers() {
     const selectedRoot = await fs.realpath(path.resolve(result.filePaths[0]));
     const dest = strictChildPath(selectedRoot, defaultName);
     const settings = await readAppSettings();
-    const out = await libraryStore.exportSongToFolder(context, songId, dest, { versionId, albumArt, exportStems: settings.exportStems === true });
+    const out = await libraryStore.exportSongToFolder(context, songId, dest, exportOptions(event, settings, { versionId, albumArt }));
     countSongExport(context, songId, "folder");
     return {
       canceled: false,
@@ -980,12 +1028,12 @@ function registerIpcHandlers() {
       throw new Error("Choose the export folder again.");
     }
     const settings = await readAppSettings();
-    const out = await libraryStore.exportSongIntoFolder(await libraryContext(), songId, exportGrant.folder, exportGrant.taken, { versionId, albumArt, exportStems: settings.exportStems === true });
+    const out = await libraryStore.exportSongIntoFolder(await libraryContext(), songId, exportGrant.folder, exportGrant.taken, exportOptions(event, settings, { versionId, albumArt }));
     countSongExport(await libraryContext(), songId, "folder");
     return { path: out.path, format: out.format };
   });
 
-  ipcMain.handle("library:saveSongToCloneHeroLibrary", async (_event, payload = {}) => {
+  ipcMain.handle("library:saveSongToCloneHeroLibrary", async (event, payload = {}) => {
     const { songId, versionId, albumArt } = normalizeExportPayload(payload);
     if (!songId) throw new Error("No project selected to save.");
 
@@ -998,7 +1046,7 @@ function registerIpcHandlers() {
       await libraryContext(),
       songId,
       settings.cloneHeroLibraryFolder,
-      { versionId, albumArt, exportStems: settings.exportStems === true }
+      exportOptions(event, settings, { versionId, albumArt })
     );
     countSongExport(await libraryContext(), songId, "library");
     return {

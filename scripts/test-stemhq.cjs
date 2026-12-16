@@ -288,9 +288,101 @@ async function choiceChecks() {
   console.log("[stemhq] app choice: ok (defaults, picks, settings, take name, queue job)");
 }
 
+// The export from the separation's stem files (electron/stemExport.cjs
+// writeStemFileAudio): each part is its file with the tool's gain undone, the
+// lead-in the stems already have put in front of the song, song.ogg the song
+// minus the parts, and stems that aren't the song's length write nothing.
+async function exportChecks() {
+  const { spawnSync } = require("child_process");
+  const { resolveFfmpegPath } = require("../electron/ffmpegPath.cjs");
+  const { writeStemFileAudio } = require("../electron/stemExport.cjs");
+  const RATE = 44100;
+  const ffmpeg = (args) => {
+    const result = spawnSync(resolveFfmpegPath(), ["-hide_banner", "-loglevel", "error", "-y", ...args], { maxBuffer: 512 * 1024 * 1024 });
+    if (result.status !== 0) throw new Error(`ffmpeg ${args.join(" ")}: ${result.stderr}`);
+    return result.stdout;
+  };
+  const decode = (file) => {
+    const raw = ffmpeg(["-i", file, "-ac", "2", "-ar", String(RATE), "-f", "f32le", "pipe:1"]);
+    const floats = new Float32Array(raw.length / 4);
+    new Uint8Array(floats.buffer).set(raw);
+    return floats;
+  };
+  // Tones: the guitar, the bass and what the export leaves in song.ogg.
+  const seconds = 3;
+  const padMs = 500;
+  const pad = Math.round((padMs / 1000) * RATE);
+  const frames = seconds * RATE;
+  const tone = (hz, amp, i) => amp * Math.sin((2 * Math.PI * hz * i) / RATE);
+  const guitar = (i) => tone(330, 0.35, i);
+  const bass = (i) => tone(82, 0.3, i);
+  const other = (i) => tone(660, 0.2, i);
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), "autochart-stemhq-export-"));
+  try {
+    const writeRaw = (file, sample, count, lead = 0) => {
+      const floats = new Float32Array((lead + count) * 2);
+      for (let i = 0; i < count; i += 1) {
+        floats[2 * (lead + i)] = sample(i);
+        floats[2 * (lead + i) + 1] = sample(i) * 0.8;
+      }
+      const raw = path.join(work, `${path.basename(file)}.f32`);
+      fs.writeFileSync(raw, Buffer.from(floats.buffer));
+      ffmpeg(["-f", "f32le", "-ar", String(RATE), "-ac", "2", "-i", raw, ...(file.endsWith(".flac") ? ["-c:a", "flac", "-sample_fmt", "s32"] : []), file]);
+    };
+    const gain = 0.5;
+    const song = path.join(work, "song.wav");
+    writeRaw(song, (i) => guitar(i) + bass(i) + other(i), frames);
+    // The tool's files hold stem × gain, separated from the song with its lead-in.
+    const files = { guitar: path.join(work, "guitar.flac"), bass: path.join(work, "bass.flac") };
+    writeRaw(files.guitar, (i) => guitar(i) * gain, frames, pad);
+    writeRaw(files.bass, (i) => bass(i) * gain, frames, pad);
+
+    const stage = path.join(work, "stage");
+    fs.mkdirSync(stage);
+    const result = await writeStemFileAudio({ audioSourcePath: song, padAudioMs: padMs, files, gain, stems: ["guitar", "bass"], stageDir: stage });
+    assert.deepEqual(result, { stems: ["guitar", "bass"] });
+    assert.deepEqual(fs.readdirSync(stage).sort(), ["bass.ogg", "guitar.ogg", "song.ogg"]);
+    // Against what each file should hold (Vorbis loses a little): error at
+    // least 20 dB under the signal, and the lead-in silent.
+    const check = (file, sample) => {
+      const got = decode(path.join(stage, file));
+      assert.ok(Math.abs(got.length / 2 - (pad + frames)) < 2048, `${file} is the song's length with its lead-in (${got.length / 2} frames)`);
+      let signal = 0;
+      let error = 0;
+      let lead = 0;
+      for (let i = 0; i < pad + frames && 2 * i + 1 < got.length; i += 1) {
+        const want = i < pad ? 0 : sample(i - pad);
+        if (i < pad - 2048) lead = Math.max(lead, Math.abs(got[2 * i]));
+        signal += want * want;
+        error += (got[2 * i] - want) ** 2;
+      }
+      const snr = 10 * Math.log10(signal / Math.max(error, 1e-12));
+      assert.ok(snr > 20, `${file} matches (SNR ${snr.toFixed(1)} dB)`);
+      assert.ok(lead < 0.01, `${file}'s lead-in is silent (peak ${lead})`);
+      return snr;
+    };
+    const snrs = [check("guitar.ogg", guitar), check("bass.ogg", bass), check("song.ogg", other)];
+
+    // Stems a second short aren't this song's: nothing written, and the export uses the masks.
+    const short = path.join(work, "short.flac");
+    writeRaw(short, (i) => bass(i) * gain, frames - RATE, pad);
+    const stage2 = path.join(work, "stage2");
+    fs.mkdirSync(stage2);
+    const none = await writeStemFileAudio({ audioSourcePath: song, padAudioMs: padMs, files: { ...files, bass: short }, gain, stems: ["guitar", "bass"], stageDir: stage2 });
+    assert.equal(none, null);
+    assert.deepEqual(fs.readdirSync(stage2), [], "nothing left behind");
+    // A stem the separation lacks: the masks.
+    assert.equal(await writeStemFileAudio({ audioSourcePath: song, padAudioMs: 0, files, gain, stems: ["guitar", "drums"], stageDir: stage2 }), null);
+    console.log(`[stemhq] export from the stem files: ok (SNR guitar ${snrs[0].toFixed(1)}, bass ${snrs[1].toFixed(1)}, rest ${snrs[2].toFixed(1)} dB; short stems refused)`);
+  } finally {
+    if (!keep) fs.rmSync(work, { recursive: true, force: true });
+  }
+}
+
 (async () => {
   configChecks();
   await choiceChecks();
+  await exportChecks();
   const status = await toolChecks();
   await engineRun(status);
   console.log("[stemhq] passed");
