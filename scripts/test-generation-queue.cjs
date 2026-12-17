@@ -537,22 +537,22 @@ async function main() {
     const multiFirst = jobs[jobsBeforeMulti];
     assert.equal(multiFirst.payload.audio.projectId, "delta", "another song ran instead of the project's");
     assert.equal(multiFirst.payload.part || "guitar", "guitar", "the console's part");
-    assert.equal(multiFirst.payload.difficulty, "medium", "the difficulties run in slot order");
+    assert.equal(multiFirst.payload.difficulty, "expert", "the difficulties run hardest first");
     assert.equal(multiFirst.payload.replaceFinal, false, "a run from the project page replaced the final chart's slot");
     assert.equal(multiFirst.payload.generatorId, "autochart.fretformer.v2-onnx", "the console's model");
     const queueLine = () => evaluate(`document.querySelector(".diff-queue-line")?.innerText || ""`);
-    await waitFor(async () => /Medium ▶/.test(await queueLine()) && /Hard ·/.test(await queueLine()), "the queue's progress under the picker");
+    await waitFor(async () => /Expert ▶/.test(await queueLine()) && /Hard ·/.test(await queueLine()), "the queue's progress under the picker");
     finish(multiFirst);
     await expectJobs(jobsBeforeMulti + 2, "the project's second difficulty started");
     assert.equal(jobs[jobsBeforeMulti + 1].payload.difficulty, "hard", "the second difficulty");
-    await waitFor(async () => /Medium ✓/.test(await queueLine()), "a finished difficulty marked done");
+    await waitFor(async () => /Expert ✓/.test(await queueLine()), "a finished difficulty marked done");
     // The console shows the queue's run as its own: Stop ends this part there.
     await click("Stop");
     await waitFor(() => evaluate(`!window.__queueTest.getQueue().running`), "the queue stopped once the project's part was stopped");
     await new Promise((resolve) => setTimeout(resolve, 300));
-    assert.equal(jobs.length, jobsBeforeMulti + 2, "Expert ran after the part was stopped");
+    assert.equal(jobs.length, jobsBeforeMulti + 2, "Medium ran after the part was stopped");
     const deltaRuns = await evaluate(`window.__queueTest.queueSongRuns("delta").runs.filter(r => r.part === "guitar").map(r => r.difficulty + ":" + r.status)`);
-    assert.deepEqual(deltaRuns, ["medium:done"], "what the stopped part kept in the queue");
+    assert.deepEqual(deltaRuns, ["expert:done"], "what the stopped part kept in the queue");
     await waitFor(async () => !(await queueLine()), "the progress line goes once nothing is left");
     await waitFor(() => hasButton("Generate 3 difficulties"), "Generate is back after Stop");
     assert.equal(await evaluate(`Boolean(document.querySelector(".rail-toast[role=alert]"))`), false, "Stop showed a failure");

@@ -568,9 +568,11 @@ function plan(item) {
     const cfg = itemPartCfg(item, part);
     const gen = itemGenerator(item, part);
     const supported = gen ? generatorDifficultyIds(gen) : FINAL_SLOT_ORDER;
+    // Hardest first (Expert → Easy): the first take made is the one the
+    // preview opens on, and the hardest chart is the one reviewed most.
     const diffs = part === "vocals"
       ? ["expert"]
-      : FINAL_SLOT_ORDER.filter((d) => cfg.difficulties.includes(d) && supported.includes(d));
+      : FINAL_SLOT_ORDER.filter((d) => cfg.difficulties.includes(d) && supported.includes(d)).reverse();
     const effectiveDiffs = diffs.length ? diffs : [supported.includes("expert") ? "expert" : supported[supported.length - 1]];
     for (const difficulty of effectiveDiffs) {
       if (kept.some((run) => run.part === part && run.difficulty === difficulty)) continue;
