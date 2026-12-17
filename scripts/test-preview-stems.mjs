@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { stageStemSource, fileStageStream } from "../src/pages/generate/stageStemAudio.js";
+import { stageStemSource, fileStageStream, decodedStemFiles, clearStemPcmCache } from "../src/pages/generate/stageStemAudio.js";
 import { createWindowedSong } from "../src/pages/generate/windowedSong.js";
 import { STREAM_RATE as rate } from "../src/pages/generate/stemStream.js";
 
@@ -87,4 +87,54 @@ stream = fileStageStream({ key: "broken", parts: [broken], separationLead: 0, ta
 await assert.rejects(stream.readyAt(0), /removed file/);
 assert.equal(errorSeen?.message, "removed file", "window failures notify the hook to select its fallback");
 stream.dispose();
-console.log("Preview stems: SW priority, native fallback, exact stereo audio, combinations, lead-ins, seeks and bounded windows passed");
+// Decoded SW files are cached: switching picks never decodes a file twice,
+// a combination's missing files decode in parallel, a new source key (a
+// regenerated set) decodes again, failures aren't kept, and the byte budget
+// drops the least recently used file but never one being asked for.
+clearStemPcmCache();
+const pcmOf = (n) => ({ length: n, left: new Float32Array(n), right: new Float32Array(n) });
+let decodeCalls = [];
+let inFlight = 0;
+let maxInFlight = 0;
+const decodeFile = async (path) => {
+  decodeCalls.push(path);
+  inFlight += 1; maxInFlight = Math.max(maxInFlight, inFlight);
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  inFlight -= 1;
+  if (path === "bad.flac") throw new Error("unreadable");
+  return pcmOf(100);
+};
+const [g1] = await decodedStemFiles("k1", ["guitar.flac"], decodeFile);
+await decodedStemFiles("k1", ["bass.flac"], decodeFile);
+const [g2, b2] = await decodedStemFiles("k1", ["guitar.flac", "bass.flac"], decodeFile);
+assert.equal(g1, g2, "switching back reuses the decoded guitar");
+assert.deepEqual(decodeCalls, ["guitar.flac", "bass.flac"], "each file decodes once");
+decodeCalls = []; maxInFlight = 0;
+await decodedStemFiles("k1", ["drums.flac", "vocals.flac", "piano.flac"], decodeFile);
+assert.equal(maxInFlight, 3, "a combination's files decode in parallel");
+const same = await Promise.all([decodedStemFiles("k1", ["other.flac"], decodeFile), decodedStemFiles("k1", ["other.flac"], decodeFile)]);
+assert.equal(same[0][0], same[1][0]);
+assert.equal(decodeCalls.filter((path) => path === "other.flac").length, 1, "concurrent asks share one decode");
+decodeCalls = [];
+const [g3] = await decodedStemFiles("k2", ["guitar.flac"], decodeFile);
+assert.notEqual(g3, g1, "a regenerated set (new source key) decodes again");
+await assert.rejects(decodedStemFiles("k1", ["bad.flac"], decodeFile), /unreadable/);
+await assert.rejects(decodedStemFiles("k1", ["bad.flac"], decodeFile), /unreadable/);
+assert.equal(decodeCalls.filter((path) => path === "bad.flac").length, 2, "a failed decode isn't cached");
+clearStemPcmCache(); decodeCalls = [];
+const budget = 2 * 800; // two 100-sample stereo files
+await decodedStemFiles("k", ["a"], decodeFile, { budget });
+await decodedStemFiles("k", ["b"], decodeFile, { budget });
+await decodedStemFiles("k", ["a"], decodeFile, { budget }); // a is now the most recent
+await decodedStemFiles("k", ["c"], decodeFile, { budget }); // evicts b
+await decodedStemFiles("k", ["a"], decodeFile, { budget });
+assert.deepEqual(decodeCalls, ["a", "b", "c"], "least recently used goes first");
+await decodedStemFiles("k", ["b"], decodeFile, { budget });
+assert.equal(decodeCalls.at(-1), "b", "an evicted file decodes again");
+decodeCalls = [];
+const big = await decodedStemFiles("k", ["x", "y", "z"], decodeFile, { budget });
+assert.equal(big.length, 3);
+await decodedStemFiles("k", ["x", "y", "z"], decodeFile, { budget });
+assert.deepEqual(decodeCalls, ["x", "y", "z"], "a request over the budget keeps its own files");
+clearStemPcmCache();
+console.log("Preview stems: SW priority, native fallback, exact stereo audio, combinations, lead-ins, seeks, bounded windows and the decoded-file cache passed");

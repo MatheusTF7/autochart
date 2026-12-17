@@ -36,6 +36,59 @@ export function stageStemSource(project, takeLead, unavailable = new Set()) {
   return { artifact, stemSetId, tablesPath: tablesFor(artifact, stemSetId), files: null, key: "" };
 }
 
+// Decoded SW files, so switching picks (guitar → bass → guitar) or adding a
+// stem to a combination never reads and decodes a file twice. Keyed by the
+// source key (song, artifact and its update time, files) and the path, so a
+// regenerated set never reuses old samples. Least recently used first out,
+// over a byte budget; a file being asked for now is never evicted by its own
+// request, and a failed decode isn't kept.
+export const PCM_CACHE_BYTES = 512 * 1024 * 1024;
+const pcmCache = new Map(); // key -> { promise, bytes }
+const pcmBytes = (pcm) => (pcm.left.byteLength || 0) + (pcm.right !== pcm.left ? pcm.right.byteLength || 0 : 0);
+function trimPcmCache(keep, budget) {
+  let total = 0;
+  for (const entry of pcmCache.values()) total += entry.bytes;
+  for (const [key, entry] of pcmCache) {
+    if (total <= budget) break;
+    if (keep.has(key) || !entry.bytes) continue;
+    pcmCache.delete(key);
+    total -= entry.bytes;
+  }
+}
+
+// paths: the files to have decoded; decode(path) -> { length, left, right }.
+// Decodes the missing ones in parallel; resolves to their PCM in path order.
+export function decodedStemFiles(sourceKey, paths, decode, { budget = PCM_CACHE_BYTES } = {}) {
+  const keys = paths.map((path) => `${sourceKey}|${path}`);
+  const keep = new Set(keys);
+  return Promise.all(paths.map((path, i) => {
+    const key = keys[i];
+    let entry = pcmCache.get(key);
+    if (entry) {
+      pcmCache.delete(key); // re-insert: most recently used
+      pcmCache.set(key, entry);
+      return entry.promise;
+    }
+    entry = { bytes: 0, promise: null };
+    entry.promise = Promise.resolve().then(() => decode(path)).then((pcm) => {
+      if (pcmCache.get(key) === entry) {
+        entry.bytes = pcmBytes(pcm);
+        trimPcmCache(keep, budget);
+      }
+      return pcm;
+    }, (error) => {
+      if (pcmCache.get(key) === entry) pcmCache.delete(key);
+      throw error;
+    });
+    pcmCache.set(key, entry);
+    return entry.promise;
+  }));
+}
+
+export function clearStemPcmCache() {
+  pcmCache.clear();
+}
+
 // Files already contain their separation's lead-in. Map them directly onto
 // the take, preserving every sample; no mel mask or mix audio is involved.
 // Each part is either decoded PCM or a bounded windowedSong source.

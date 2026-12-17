@@ -14,7 +14,16 @@ import { GAINS_SUPERSEDED, stemLookGains, stemLookGraph, stemLookLevels, stemLoo
 import { stemCombo, stemParts, stemRowsFor } from "./stemSets.js";
 import { separationLeadInSeconds } from "./useGenerateProject.js";
 import StemIcon from "../../highway/StemIcon.jsx";
-import { fileStageStream, stageStemSource } from "./stageStemAudio.js";
+import { decodedStemFiles, fileStageStream, stageStemSource } from "./stageStemAudio.js";
+
+// One SW stem file, read from the engine cache and decoded at the stream rate.
+async function decodeStemFile(path) {
+  const bytes = await readEngineCacheFile(path);
+  const decoded = await new OfflineAudioContext(2, 1, STREAM_RATE).decodeAudioData(bytes);
+  const left = decoded.getChannelData(0);
+  if (!left.length) throw new Error("Empty stem file.");
+  return { length: left.length, left, right: decoded.numberOfChannels > 1 ? decoded.getChannelData(1) : left };
+}
 
 // The stems on the highway's stage: pick one and the board plays it and lays
 // it under the notes, so a note can be lined up with what it plays. Shift-
@@ -212,7 +221,8 @@ export function useStageStems(project, { takeLead = 0, chartOffset = 0, enabled 
   }, [windowKey, Boolean(files)]);
 
   // SW files are the actual separated audio. Short songs decode only the
-  // picked files; long songs read bounded windows directly from the cache.
+  // picked files, in parallel, and keep them decoded (switching picks reuses
+  // them); long songs read bounded windows directly from the cache.
   // A removed/unreadable cache falls back to the model's tables.
   const useFileWindows = !project.songBytes && !project.audioBuffer && Boolean(project.audioDurationSeconds) && canDecodeAudioWindows();
   const fileKey = files && picked && picked !== "mix"
@@ -228,28 +238,23 @@ export function useStageStems(project, { takeLead = 0, chartOffset = 0, enabled 
       setUnavailableFiles((prev) => new Set([...prev, fileSourceKey]));
     };
     const durationSamples = Math.round((project.audioDurationSeconds || 0) * STREAM_RATE);
-    const parts = [];
+    const paths = stemParts(picked).map((id) => files[id].path);
     (async () => {
-      for (const id of stemParts(picked)) {
-        const source = { kind: "engine-cache", path: files[id].path };
-        if (useFileWindows) {
-          parts.push(createWindowedSong({
+      let parts;
+      if (useFileWindows) {
+        parts = paths.map((path) => {
+          const source = { kind: "engine-cache", path };
+          return createWindowedSong({
             rate: STREAM_RATE,
             durationSamples: durationSamples + Math.round(separationLead * STREAM_RATE),
             decodeWindow: (start, count) => decodeAudioWindow(source, start / STREAM_RATE, count / STREAM_RATE)
               .then((buffer) => new Float32Array(buffer)),
             cancelWindows: (ranges) => cancelAudioWindows(source, ranges),
-          }));
-        } else {
-          const bytes = await readEngineCacheFile(source.path);
-          if (cancelled) return;
-          const ctx = new OfflineAudioContext(2, 1, STREAM_RATE);
-          const decoded = await ctx.decodeAudioData(bytes);
-          if (cancelled) return;
-          const left = decoded.getChannelData(0);
-          if (!left.length) throw new Error("Empty stem file.");
-          parts.push({ length: left.length, left, right: decoded.numberOfChannels > 1 ? decoded.getChannelData(1) : left });
-        }
+          });
+        });
+      } else {
+        // Decoded once per file and kept (stageStemAudio.js), all at once.
+        parts = await decodedStemFiles(fileSourceKey, paths, decodeStemFile);
       }
       if (cancelled) return;
       stream = fileStageStream({ key: fileKey, parts, separationLead, takeLead, durationSamples, onError: fail });

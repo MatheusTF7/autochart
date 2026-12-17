@@ -2,7 +2,7 @@
 
 ## Commands
 
-- `npm run test:preview-stems` — preview preference for existing SW audio files, model separation fallback, exact stereo playback, combined picks, lead-in alignment, seeks and bounded stem-file windows; `test:preview-lead-in` also plays all six SW stems (including Other/Piano); `PREVIEW_STEMS_SAMPLE=/path/to/sw/stems` adds real Other/Piano FLAC sample and level checks
+- `npm run test:preview-stems` — preview preference for existing SW audio files, model separation fallback, exact stereo playback, combined picks, lead-in alignment, seeks, bounded stem-file windows and the decoded-file cache (each file decoded once, in parallel, LRU over a byte budget); `test:preview-lead-in` also plays all six SW stems (including Other/Piano); `PREVIEW_STEMS_SAMPLE=/path/to/sw/stems` adds real Other/Piano FLAC sample and level checks
 
 - `npm run test:windows-media-locks` — paused media reads release handles between pulls, project saves/swaps use a per-project read barrier, pause/resume exact bytes across saves and copy fallback, replacement security, and bounded Windows EPERM/EBUSY/EACCES retry/revalidation checks
 - `npm run test:preview-lead-in` — real Electron preview/editor lead-in regressions: part takes (vocals, bass, drums, guitar), edits, take/part switches, compare, streamed vs buffered padded audio and stems
