@@ -69,6 +69,7 @@
     "test:chart-interoperability": "node scripts/test-chart-interoperability.cjs",
     "test:clone-hero-export": "node scripts/test-clone-hero-export.cjs",
     "test:export-stems-reopen": "node scripts/test-export-stems-reopen.cjs",
+    "test:count-in": "node scripts/test-count-in.mjs",
     "test:multitrack-import": "node scripts/test-multitrack-import.cjs",
     "test:yarg-export": "node scripts/test-yarg-export.cjs",
     "test:yarg-engine": "node scripts/test-yarg-engine.cjs",

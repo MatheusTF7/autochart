@@ -363,6 +363,38 @@ async function exportChecks() {
     };
     const snrs = [check("guitar.ogg", guitar), check("bass.ogg", bass), check("song.ogg", other)];
 
+    // A drum count-in (shared/countIn.js): its lead-in past the stems' own
+    // goes in front of every file, its clicks in song.ogg alone.
+    const { renderCountIn } = await import("../shared/countIn.js");
+    const extraMs = 1500;
+    const lead = pad + Math.round((extraMs / 1000) * RATE);
+    const clicks = [0.3, 0.6, 0.9, 1.6];
+    const clickSamples = renderCountIn(clicks, RATE, lead);
+    const stage3 = path.join(work, "stage3");
+    fs.mkdirSync(stage3);
+    const counted = await writeStemFileAudio({ audioSourcePath: song, padAudioMs: padMs, extraPadMs: extraMs, countInClicks: clicks, files, gain, stems: ["guitar", "bass"], stageDir: stage3 });
+    assert.deepEqual(counted, { stems: ["guitar", "bass"] });
+    const checkCounted = (file, sample, withClicks) => {
+      const got = decode(path.join(stage3, file));
+      assert.ok(Math.abs(got.length / 2 - (lead + frames)) < 2048, `${file} holds the count-in's lead-in (${got.length / 2} frames)`);
+      let signal = 0;
+      let error = 0;
+      let leadPeak = 0;
+      for (let i = 0; i < lead + frames && 2 * i + 1 < got.length; i += 1) {
+        const want = i < lead ? (withClicks ? clickSamples[i] : 0) : sample(i - lead);
+        if (i < lead - 2048) leadPeak = Math.max(leadPeak, Math.abs(got[2 * i]));
+        signal += want * want;
+        error += (got[2 * i] - want) ** 2;
+      }
+      const snr = 10 * Math.log10(signal / Math.max(error, 1e-12));
+      assert.ok(snr > 20, `${file} with a count-in matches (SNR ${snr.toFixed(1)} dB)`);
+      if (withClicks) assert.ok(leadPeak > 0.1, `${file} counts in (peak ${leadPeak})`);
+      else assert.ok(leadPeak < 0.01, `${file}'s lead-in stays silent (peak ${leadPeak})`);
+    };
+    checkCounted("guitar.ogg", guitar, false);
+    checkCounted("bass.ogg", bass, false);
+    checkCounted("song.ogg", other, true);
+
     // Stems a second short aren't this song's: nothing written, and the export uses the masks.
     const short = path.join(work, "short.flac");
     writeRaw(short, (i) => bass(i) * gain, frames - RATE, pad);
@@ -373,7 +405,7 @@ async function exportChecks() {
     assert.deepEqual(fs.readdirSync(stage2), [], "nothing left behind");
     // A stem the separation lacks: the masks.
     assert.equal(await writeStemFileAudio({ audioSourcePath: song, padAudioMs: 0, files, gain, stems: ["guitar", "drums"], stageDir: stage2 }), null);
-    console.log(`[stemhq] export from the stem files: ok (SNR guitar ${snrs[0].toFixed(1)}, bass ${snrs[1].toFixed(1)}, rest ${snrs[2].toFixed(1)} dB; short stems refused)`);
+    console.log(`[stemhq] export from the stem files: ok (SNR guitar ${snrs[0].toFixed(1)}, bass ${snrs[1].toFixed(1)}, rest ${snrs[2].toFixed(1)} dB; drum count-in; short stems refused)`);
   } finally {
     if (!keep) fs.rmSync(work, { recursive: true, force: true });
   }

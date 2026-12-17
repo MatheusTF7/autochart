@@ -46,6 +46,79 @@ what it's missing.
 > [!NOTE]
 > Autochart is in beta. Download it from the [Releases](../../releases) page.
 
+## About this fork
+
+This is a personal experimental fork of [Autochart by dvar0](https://github.com/dvar0/autochart).
+Primary credit for Autochart, its models, and the original application belongs
+to **dvar0 and the upstream contributors**. This fork builds on their work to
+explore ideas and address practical issues I encounter in my own use,
+especially disk usage, file management, and stem audio quality.
+
+The main additions in this fork are:
+
+- **Full-band and multi-difficulty generation directly from the project:**
+  select several difficulties for a part, or use **Generate all parts** to
+  submit the project's parts and selected difficulties together, with a
+  summary before starting and a warning when vocals have no lyrics. Upstream
+  already supports full-band, multi-difficulty generation through the Library
+  queue; this fork brings that workflow to the project page, where generation
+  otherwise requires selecting each part and difficulty individually. These
+  requests use the existing Library queue and run one at a time.
+  See the [project batch-generation implementation notes](docs/autochart_geracao_em_lote.md).
+- **Per-part controls and project-specific generation recipes:** each
+  instrument's selected difficulties and generation controls are saved with
+  the project. Upstream already lets you choose a model for each part; this
+  fork carries those model choices and the project's controls into its batch
+  requests, rather than using the Library queue's global configuration.
+  Each request retains its chosen model, sampling controls, separation choice,
+  and the song's shared lead-in and timing settings.
+- **Manual review marker for personal tracking:** toggle **Reviewed** on the
+  project page to keep track of songs you have checked after generating a
+  batch. The mark appears in the Library and queue, with a reviewed count in
+  the queue. It is set and cleared manually; it does not assess chart quality
+  or mark a song automatically when generation finishes. While marked,
+  subsequent Library queue runs also preserve the song's final chart
+  selections and only add new takes.
+- **Cache and file management:** a desktop **Settings → Storage** view with
+  measured disk usage for projects, models, separation caches, temporary files,
+  and the SW environment. Targeted cleanup preserves project content and
+  models, with checks for overlapping folders and active operations.
+  See [storage management](docs/storage-management.md).
+- **Higher-quality stem audio with BS-RoFormer SW:** an optional local
+  separator producing six stereo FLAC stems (guitar, bass, drums, vocals,
+  other, and piano), integrated into preview and export to explore cleaner
+  instrument isolation and better listening quality.
+- **Generation experiments using SW instead of Melsplit:** separation choices
+  on the project page and in the Library queue, reuse of SW stems, and an
+  A/B comparison harness (`npm run ab:stemhq`). **Using SW increases generation
+  time** because its separation step is more expensive than Melsplit; reusing
+  cached SW stems avoids repeating that step. Preliminary observations in
+  this fork suggest a **small improvement in charting**, but these results
+  are not conclusive and do not establish a consistent benefit across songs.
+  See the [integration study and plan](docs/autochart_integracao_stems_hq.md).
+- **SW setup and diagnostics in Settings:** local Python environment
+  preparation, progress and cancellation, requirement checks, repair, and
+  separate controls for removing the checkpoint or environment.
+  See the [SW tool documentation](tools/autochart-stemhq/README.md).
+- **Regression checks for these additions:** dedicated harnesses for storage
+  cleanup, SW setup, stem preview, project generation recipes, and reviewed
+  chart preservation.
+- **Local model mirroring:** download and verify a local copy of the model
+  catalog, with resumable downloads and size/SHA256 checks, for reuse and
+  installation from a local server. See [Keeping the models local](#keeping-the-models-local).
+
+SW is currently a **desktop-only experiment for source checkouts**, requiring
+64-bit Python 3.11–3.13 and an NVIDIA GPU compatible with CUDA 12.6.
+Enabling it requires **an additional model download (about 700 MB)**, separate
+from Autochart's existing models, plus a private **Python environment with
+PyTorch/CUDA dependencies that downloads and occupies several GB**. Allow
+about **15 GB of free disk space for setup**, including the model, environment,
+and temporary package downloads; generated stems and caches need additional
+space as you use it. Its distribution in app releases remains
+planned work. The standard Autochart generation path still runs through ONNX
+without Python. Upstream features and third-party credits are described below;
+these experiments do not imply endorsement by the original creator.
+
 ## Download
 
 | System | File |

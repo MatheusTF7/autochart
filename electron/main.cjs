@@ -1124,6 +1124,7 @@ function registerIpcHandlers() {
   const exportOptions = (event, settings, options) => ({
     ...options,
     exportStems: settings.exportStems === true,
+    countIn: settings.exportCountIn === true,
     ...(settings.exportStems === true && settings.stemhqExport !== false ? { separatedStems: exportSeparatedStems(event, settings) } : {}),
   });
 

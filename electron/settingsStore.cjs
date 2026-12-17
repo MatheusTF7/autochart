@@ -56,6 +56,9 @@ const DEFAULT_SETTINGS = {
   // With exportStems: each part's file comes from the BS-RoFormer SW tool's
   // stems, separated first when the song has none (main.cjs exportSeparatedStems).
   stemhqExport: true,
+  // Exports put a drum count-in in the song's lead-in (shared/countIn.js); a
+  // song's own choice (meta.countIn) wins over this.
+  exportCountIn: false,
   // Once a day, look for a newer release (electron/appUpdates.cjs).
   checkForUpdates: true,
   // The one-time usage counts notice was answered (components/UsageNoticeSheet.jsx).
@@ -127,6 +130,7 @@ function normalizeSettings(settings = {}, defaults = {}) {
   next.keepStems = next.keepStems === true;
   next.exportStems = next.exportStems === true;
   next.stemhqExport = next.stemhqExport !== false;
+  next.exportCountIn = next.exportCountIn === true;
   next.checkForUpdates = next.checkForUpdates !== false;
   next.usageNoticeSeen = next.usageNoticeSeen === true;
   next.shareUsageCounts = next.shareUsageCounts !== false;

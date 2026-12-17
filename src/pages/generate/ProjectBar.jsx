@@ -10,6 +10,8 @@ import { runShownPercent } from "./GenerationProgress.jsx";
 import { PartIcon, PartSlotDots, partSlotTitle } from "./parts.jsx";
 import GenerateAllSheet from "./GenerateAllSheet.jsx";
 import { PARTS } from "../../data/modelFamilies.js";
+import { getAppSettings } from "../../services/appSettings.js";
+import { isWebApp } from "../../services/runtimeBridge.js";
 import { t } from "../../i18n/index.js";
 
 // The generated cover a song without album art gets in the Library and its
@@ -106,6 +108,60 @@ function CoverMenu({ artUrl, children }) {
         </div>
       )}
     </div>
+  );
+}
+
+// The song's drum count-in for its exports (shared/countIn.js): the app's
+// setting (Settings → Folders), or on or off for this song alone. Desktop
+// only: the browser export has none.
+function CountInSection({ project }) {
+  const [appSetting, setAppSetting] = useState(null);
+  useEffect(() => {
+    let live = true;
+    getAppSettings()
+      .then((settings) => live && setAppSetting(settings?.exportCountIn === true))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
+  if (!project.songId) return null;
+  if (project.countInInAudio) {
+    return (
+      <section className="song-pop-section">
+        <span className="song-pop-label">{t("Drum count-in")}</span>
+        <small className="song-pop-note">{t("This song's audio came from an export that already counts in.")}</small>
+      </section>
+    );
+  }
+  const choices = [
+    {
+      value: null,
+      label: appSetting == null ? t("Default") : appSetting ? t("Default (on)") : t("Default (off)"),
+      title: t("Follow the Drum count-in setting in Settings"),
+    },
+    { value: "on", label: t("On"), title: t("Exports of this song count in") },
+    { value: "off", label: t("Off"), title: t("Exports of this song start with lead-in silence only") },
+  ];
+  return (
+    <section className="song-pop-section">
+      <span className="song-pop-label" id="song-count-in-label">{t("Drum count-in")}</span>
+      <div className="song-pop-buttons" role="radiogroup" aria-labelledby="song-count-in-label">
+        {choices.map((choice) => (
+          <button
+            key={String(choice.value)}
+            type="button"
+            role="radio"
+            aria-checked={project.countIn === choice.value}
+            className={"bar-pop-btn" + (project.countIn === choice.value ? " is-set" : "")}
+            onClick={() => void project.setCountIn(choice.value)}
+            title={choice.title}
+          >
+            <span>{choice.label}</span>
+          </button>
+        ))}
+      </div>
+    </section>
   );
 }
 
@@ -368,6 +424,7 @@ export default function ProjectBar({ project, parts }) {
               </div>
             </div>
           </section>
+          {!isWebApp() && project.setCountIn && <CountInSection project={project} />}
         </BarPopover>
 
         {songId && (

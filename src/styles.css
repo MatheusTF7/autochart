@@ -3791,6 +3791,7 @@ video.bg-layer {
 .song-pop-buttons .bar-pop-btn { justify-content: center; padding: 0 8px; gap: 7px; }
 .song-pop-buttons .bar-pop-btn span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .song-pop .bar-pop-fields { margin-top: 0; }
+.song-pop-note { color: var(--text-dim); font-size: var(--fs-xs); line-height: 1.4; }
 /* ---------- preview stage (monitor) ---------- */
 .gen-preview-card {
   grid-area: stage;

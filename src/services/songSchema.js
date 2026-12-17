@@ -294,6 +294,11 @@ export function migrateRecord(raw) {
       favorite: Boolean(meta.favorite ?? meta.fav ?? raw.favorite ?? raw.fav),
       // The person's mark that the song's charts are checked (when, or null).
       reviewedAt: Number(meta.reviewedAt) > 0 ? Number(meta.reviewedAt) : null,
+      // The song's own drum count-in choice ("on", "off"), or null for the
+      // app's setting; and whether its audio came from an export that already
+      // counts in (shared/countIn.js countInEnabled).
+      countIn: meta.countIn === "on" || meta.countIn === "off" ? meta.countIn : null,
+      countInInAudio: meta.countInInAudio === true,
     },
     settings: raw.settings || {
       difficulty: meta.difficulty || "expert",

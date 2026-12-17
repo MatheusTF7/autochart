@@ -22,6 +22,8 @@ const DEFAULT_SETTINGS = {
   keepStems: false,
   exportStems: false,
   stemhqExport: true,
+  // Desktop only: exports put a drum count-in in the lead-in (shared/countIn.js).
+  exportCountIn: false,
   checkForUpdates: true,
   // Browser version: what Export downloads, "sng" or "zip".
   exportFormat: "sng",

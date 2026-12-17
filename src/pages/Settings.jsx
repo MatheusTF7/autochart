@@ -55,6 +55,7 @@ const EMPTY_SETTINGS = {
   keepStems: false,
   exportStems: false,
   stemhqExport: true,
+  exportCountIn: false,
   pathDefaults: null,
   homeFolder: "",
   settingsRecovery: null,
@@ -70,6 +71,8 @@ const FOLDER_ROWS = [
 const KEEP_STEMS_HELP = msg("Charts only need a few MB from each separation, so the separated stems (hundreds of MB a song) are deleted afterwards. Turn this on to keep them. Playing stems separates the song again when they're gone.");
 
 const EXPORT_STEMS_HELP = msg("Saves each charted part's sound in its own file, so Clone Hero and YARG can quiet it when you miss. Hitting every note sounds the same as the original.");
+
+const EXPORT_COUNT_IN_HELP = msg("Exports start with drumsticks counting in, two bars in the song's tempo, in place of plain lead-in silence. Nothing is generated again. A song can turn it on or off for itself in its Song menu.");
 
 const FILL_IN_DRAFTS_HELP = msg("Inpaint normally redoes the bars you pick. Turn this on to also use it in Generate to write a whole chart, and to pick it for new projects. It's still experimental.");
 
@@ -1010,6 +1013,22 @@ export default function Settings() {
                   aria-labelledby="settings-export-stems"
                   className={"model-switch" + (settings.exportStems ? " on" : "")}
                   onClick={() => void updateModelPreference({ exportStems: !settings.exportStems })}
+                >
+                  <span className="model-switch-knob" aria-hidden="true" />
+                </button>
+              </div>
+              <div className="folder-option">
+                <span id="settings-export-count-in">{t("Drum count-in")}</span>
+                <i className="ms-info" role="img" aria-label={t(EXPORT_COUNT_IN_HELP)} title={t(EXPORT_COUNT_IN_HELP)}>
+                  <I.info />
+                </i>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={settings.exportCountIn}
+                  aria-labelledby="settings-export-count-in"
+                  className={"model-switch" + (settings.exportCountIn ? " on" : "")}
+                  onClick={() => void updateModelPreference({ exportCountIn: !settings.exportCountIn })}
                 >
                   <span className="model-switch-knob" aria-hidden="true" />
                 </button>

@@ -222,6 +222,52 @@ async function main() {
     delete record.versions[1].editHistory;
     await save();
 
+    // The drum count-in (shared/countIn.js): its clicks take the lead-in's
+    // place, which grows to hold them (two bars at the chart's 120 BPM and a
+    // second before), and the take moves later by it; nothing is generated.
+    const { countInPlan } = await import("../shared/countIn.js");
+    const plan = countInPlan(record.versions[0].chart.text, 0, 2000);
+    assert.equal(plan.leadInMs, 5000);
+    assert.deepEqual(plan.clicks, [1, 2, 3, 3.5, 4, 4.5], "ta... ta... ta ta ta ta, leading into the first beat");
+    await library.exportSongToFolder(context, record.id, dest, { versionId: "easy", countIn: true });
+    const countChart = await fs.readFile(path.join(dest, "notes.chart"), "utf8");
+    noteTimes(countChart).forEach((time, i) => assert(Math.abs(time - originalTimes[i] - 5) < 1e-6, "notes move later by the count-in's lead-in"));
+    assert.match(await ini(), /^video_start_time = -5000$/m);
+    assert.match(await ini(), /^song_length = 35000$/m);
+    const countPcm = run(["-i", path.join(dest, "song.ogg"), "-ar", "22050", "-ac", "1", "-f", "f32le", "pipe:1"]);
+    const countSamples = new Float32Array(countPcm.buffer.slice(countPcm.byteOffset, countPcm.byteOffset + countPcm.length - (countPcm.length % 4)));
+    assert(Math.abs(countSamples.length / 22050 - 35) < 0.1, "the audio holds the count-in's lead-in");
+    const peak = (fromSec, toSec) => {
+      let max = 0;
+      for (let i = Math.floor(fromSec * 22050); i < Math.min(countSamples.length, Math.floor(toSec * 22050)); i += 1) max = Math.max(max, Math.abs(countSamples[i]));
+      return max;
+    };
+    assert(peak(0, 0.9) < 1e-3, "silence before the first click");
+    for (const click of plan.clicks) assert(peak(click, click + 0.03) > 0.1, `a click at ${click} s`);
+    assert(peak(1.25, 1.75) < 1e-3 && peak(2.25, 2.75) < 1e-3, "silence between the first clicks");
+    assert(peak(4.6, 4.95) < 1e-3, "the last click rings out before the song");
+    const countFile = projectFile.parseProjectFile(await fs.readFile(path.join(dest, projectFile.PROJECT_FILE), "utf8"));
+    assert.equal(countFile.leadInSilenceMs, 5000);
+    assert.deepEqual(countFile.countIn.clicks, plan.clicks);
+    const countRestore = await projectFile.restoreProject(countFile, countChart);
+    assert.equal(countRestore.editedChart, false);
+    assert.equal(countRestore.project.meta.countInInAudio, true, "reopened, the song knows its audio counts in");
+    assert.equal(countRestore.project.versions[0].chart.text, projectFile.delayChart(record.versions[0].chart.text, 5000).chartText);
+    assert.equal(countRestore.project.versions[3].chart.text, projectFile.delayChart(record.versions[3].chart.text, 3000).chartText, "a take with lead-in moves by the rest");
+    const { countInEnabled } = await import("../shared/countIn.js");
+    assert.equal(countInEnabled(countRestore.project, true), false, "and its next export adds no other");
+    // A song's own choice wins over the app's setting.
+    record.meta.countIn = "off";
+    await save();
+    await library.exportSongToFolder(context, record.id, dest, { versionId: "easy", countIn: true });
+    assert.match(await ini(), /^song_length = 32000$/m, "a song set off exports with lead-in silence only");
+    record.meta.countIn = "on";
+    await save();
+    await library.exportSongToFolder(context, record.id, dest, { versionId: "easy" });
+    assert.match(await ini(), /^song_length = 35000$/m, "a song set on counts in with the setting off");
+    delete record.meta.countIn;
+    await save();
+
     // Keep custom files (including nested managed names), remove competing root
     // assets, and don't read/copy the old media just to discard it afterward.
     await fs.mkdir(path.join(dest, "extras"));
@@ -331,7 +377,7 @@ async function main() {
     await save();
     await assert.rejects(library.exportSongToFolder(context, record.id, dest), /Add song audio/);
     assert.equal(await ini(), before);
-    console.log("Clone Hero export: four difficulties, metadata/audio, GIF/WebP, VP9/AV1 (8/10-bit) to VP8, cached video, padded timing, lead-in project restore and failed-conversion preservation passed.");
+    console.log("Clone Hero export: four difficulties, metadata/audio, GIF/WebP, VP9/AV1 (8/10-bit) to VP8, cached video, padded timing, lead-in project restore, drum count-in and failed-conversion preservation passed.");
   } finally {
     if (previousFfmpeg == null) delete process.env.AUTOCHART_FFMPEG_PATH;
     else process.env.AUTOCHART_FFMPEG_PATH = previousFfmpeg;

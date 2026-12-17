@@ -3472,6 +3472,31 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
     }
   };
 
+  // The song's own drum count-in choice for its exports (meta.countIn: "on",
+  // "off", or null for the app's setting; shared/countIn.js). A song reopened
+  // from an export that counted in has one in its audio already.
+  const savedCountIn = importedSong?.meta?.countIn === "on" || importedSong?.meta?.countIn === "off"
+    ? importedSong.meta.countIn
+    : null;
+  const countInInAudio = importedSong?.meta?.countInInAudio === true;
+  const [countIn, setCountInState] = useState(savedCountIn);
+  useEffect(() => {
+    setCountInState(savedCountIn);
+  }, [songId, savedCountIn]);
+  const setCountIn = async (next) => {
+    if (!songId) return;
+    const value = next === "on" || next === "off" ? next : null;
+    const before = countIn;
+    setCountInState(value);
+    try {
+      await updateSongRecord(songId, { meta: { countIn: value } });
+      onSaved?.();
+    } catch (err) {
+      setCountInState(before);
+      reportSaveError(songId, err);
+    }
+  };
+
   // "Generate all parts" (docs/autochart_geracao_em_lote.md §5.4): what each
   // part would send, for the summary to show before anything goes. A part
   // whose model isn't installed can't go.
@@ -4548,6 +4573,9 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
     queueAllParts,
     reviewed: Boolean(reviewedAt),
     toggleReviewed,
+    countIn,
+    countInInAudio,
+    setCountIn,
     songInLibraryQueue: songQueue.fromProject && songQueue.runs.some((run) => run.status === "waiting" || run.status === "running"),
     queueRunsFor,
     queuePendingFor,

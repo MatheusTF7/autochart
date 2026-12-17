@@ -35,6 +35,37 @@ padding is the engine's cached analysis copy when it holds that lead-in, and
 otherwise the song's own audio with the silence added during export, so an
 export no longer depends on the engine cache.
 
+### Drum count-in
+
+**Settings → Folders → Drum count-in** (off by default), or a song's own
+choice in its **Song** menu (Default / On / Off, `meta.countIn`), fills the
+lead-in with drumsticks counting in instead of silence (`shared/countIn.js`):
+"ta... ta... ta ta ta ta", two bars of four (beats 1 and 3, then all four),
+in the exported take's tempo, ending on the song's first beat. A song faster
+than about 171 BPM counts in half time and one slower than about 86 BPM in
+double time, so the clicks last 2.8–5.6 s, after a second of silence. The tempo
+is the middle gap of the song's first beats, and a first beat off it (a
+generated grid starts at tick 0 whatever the song does) is passed over, so the
+count-in stays on the song's grid. Every click rings out before the song
+starts.
+
+It is export-only: the models never hear the clicks and nothing is generated
+again. The export's lead-in becomes the longer of the takes' (above) and the
+count-in's, and the chart moves later by the difference with `chartDelay.js`,
+as for a take with less lead-in. The click is synthesized, with no recorded
+sample. FFmpeg has no mixing filter in the bundled build, so the count-in is a
+second input as long as the lead-in, put in front of the song with `concat` in
+place of `anullsrc`. Such an export always pads the song's own audio. With part
+stems, the stems keep the separation's lead-in plus the count-in's extra
+silence, and the clicks go in `song.ogg` alone.
+
+`autochart.json` records the count-in's lead-in and clicks. Reopening the
+folder marks the song `meta.countInInAudio`, because its audio now holds the
+clicks, so its next export adds no second count-in. A count-in that made the
+lead-in longer than the separation's leaves the tables out of the folder (they
+no longer line up), and the reopened song separates again. The app's
+preview/editor doesn't play the count-in yet.
+
 ## Fixes and verification
 
 This review fixed WebP/GIF bytes being copied unchanged or renamed to PNG,

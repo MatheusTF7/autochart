@@ -161,7 +161,9 @@ export function songStemFiles(file, fileNames) {
 // autochart.json for an export of `version` with this notes.chart text.
 // stemSets: the tables files written beside it. songStems: the part stems
 // written as their own files, which the song audio leaves out.
-export async function buildProjectFile(record, { version = null, chartText, stemSets = [], songStems = [] }) {
+// leadInSilenceMs: the exported audio's lead-in, when a drum count-in
+// (shared/countIn.js countInPlan, `countIn`) made it longer than the takes'.
+export async function buildProjectFile(record, { version = null, chartText, stemSets = [], songStems = [], leadInSilenceMs = null, countIn = null }) {
   const project = portable({
     source: record.source,
     status: record.status,
@@ -182,9 +184,12 @@ export async function buildProjectFile(record, { version = null, chartText, stem
     exportedVersionId: version?.id || null,
     chartSha256: await sha256Text(chartText),
     // The exported audio's lead-in, which every take fits.
-    leadInSilenceMs: audioLeadInMs(record, version),
+    leadInSilenceMs: leadInMs(leadInSilenceMs) || audioLeadInMs(record, version),
     tables: Object.fromEntries(stemSets.map((stemSet) => [stemSet, tablesFileName(stemSet)])),
     ...(songStems.length ? { songStems: songStems.filter((name) => SONG_STEMS.includes(name)) } : {}),
+    // The audio's lead-in holds a drum count-in: reopened, the song keeps it
+    // and its next export adds no other.
+    ...(countIn?.clicks?.length ? { countIn: { clicks: countIn.clicks, beatSec: countIn.beatSec } } : {}),
     project,
   }, null, 1);
 }
@@ -313,6 +318,8 @@ export async function restoreProject(file, chartText) {
   return {
     project: {
       ...file.project,
+      // The folder's audio already counts in (shared/countIn.js countInEnabled).
+      ...(file.countIn ? { meta: { ...(file.project.meta || {}), countInInAudio: true } } : {}),
       chart: chart?.text && chartDelay > 0 ? { ...chart, text: delayChart(chart.text, chartDelay).chartText } : chart,
       versions,
       parts,

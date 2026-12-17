@@ -107,6 +107,36 @@ function encodeVorbis(wav, dest) {
   });
 }
 
+// What a drum count-in adds to a stem export (libraryStore.cjs): extraFrames
+// of lead-in in front of every file, past the separation's own, and its
+// clicks (shared/countIn.js), in song.ogg alone, counted from the export's
+// first frame. clicks is null without a count-in.
+async function countInLayer({ extraPadMs = 0, countInClicks = null } = {}) {
+  const extraFrames = Math.max(0, Math.round(((Number(extraPadMs) || 0) / 1000) * RATE));
+  if (!Array.isArray(countInClicks) || !countInClicks.length) return { extraFrames, clicks: null };
+  const { renderCountIn } = await import("../shared/countIn.js");
+  const frames = Math.ceil((Math.max(...countInClicks) + 0.2) * RATE);
+  return { extraFrames, clicks: renderCountIn(countInClicks, RATE, frames) };
+}
+
+// Adds the clicks that fall in a block starting at the export's frame `at`.
+function addClicks(clicks, at, left, right = left, interleaved = false) {
+  if (!clicks || at >= clicks.length) return;
+  const frames = interleaved ? left.length / 2 : left.length;
+  const end = Math.min(frames, clicks.length - at);
+  for (let i = 0; i < end; i += 1) {
+    const value = clicks[at + i];
+    if (!value) continue;
+    if (interleaved) {
+      left[2 * i] += value;
+      left[2 * i + 1] += value;
+    } else {
+      left[i] += value;
+      right[i] += value;
+    }
+  }
+}
+
 // One worker per split: it holds a whole song of float audio, so it goes away
 // as soon as its arrays are back. Any failure — a file it can't load, tables
 // that don't line up — resolves to null and the export stays as it is.
@@ -154,15 +184,19 @@ function splitInWorker({ interleaved, padFrames, frames, tables, stems }) {
  * @param {object} args
  * @param {string} args.audioSourcePath the audio the tables saw (its lead-in included when padAudioMs is 0)
  * @param {number} args.padAudioMs lead-in silence still to put in front
+ * @param {number} [args.extraPadMs] a drum count-in's lead-in past the tables' (countInLayer)
+ * @param {number[]} [args.countInClicks] the count-in's clicks, seconds into the export
  * @param {{ stemSet: string, path: string }[]} args.tables the separation's stored mel tables
  * @param {string[]} args.stems the stems to write (shared/stemSplit.js chartedStems)
  * @param {string} args.stageDir the export's staging folder
  * @returns {{ stems: string[] } | null} what was written, or null to write song.ogg alone
  */
-async function writeStemAudio({ audioSourcePath, padAudioMs, tables, stems, stageDir }) {
+async function writeStemAudio({ audioSourcePath, padAudioMs, extraPadMs = 0, countInClicks = null, tables, stems, stageDir }) {
   if (!stems.length || !tables.length) return null;
   let split;
+  let layer;
   try {
+    layer = await countInLayer({ extraPadMs, countInClicks });
     const interleaved = await decodeF32le(audioSourcePath);
     const frames = Math.floor(interleaved.length / 8);
     if (!frames) return null;
@@ -179,11 +213,26 @@ async function writeStemAudio({ audioSourcePath, padAudioMs, tables, stems, stag
     console.warn(`[export] Exporting without part stems: ${err?.message || err}`);
     return null;
   }
+  // A count-in's extra lead-in goes in front of every file, its clicks in song.ogg.
+  const lead = (audio, clicks) => {
+    if (!layer.extraFrames && !clicks) return audio;
+    let { left, right } = audio;
+    if (layer.extraFrames) {
+      left = new Float32Array(layer.extraFrames + audio.left.length);
+      right = new Float32Array(layer.extraFrames + audio.right.length);
+      left.set(audio.left, layer.extraFrames);
+      right.set(audio.right, layer.extraFrames);
+    }
+    addClicks(clicks, 0, left, right);
+    return { left, right };
+  };
   // The split is in: from here a failed encode fails the export (the staging
   // folder is discarded whole), rather than leaving one part doubled.
-  await encodeVorbis(floatWav(split.rest.left, split.rest.right), path.join(stageDir, "song.ogg"));
+  const rest = lead(split.rest, layer.clicks);
+  await encodeVorbis(floatWav(rest.left, rest.right), path.join(stageDir, "song.ogg"));
   for (const [name, audio] of Object.entries(split.stems)) {
-    await encodeVorbis(floatWav(audio.left, audio.right), path.join(stageDir, `${name}.ogg`));
+    const stem = lead(audio, null);
+    await encodeVorbis(floatWav(stem.left, stem.right), path.join(stageDir, `${name}.ogg`));
   }
   return { stems: Object.keys(split.stems) };
 }
@@ -395,16 +444,25 @@ const FILE_LENGTH_SLACK = Math.round(RATE * 0.1);
  * @param {object} args
  * @param {string} args.audioSourcePath the export's audio (its lead-in included when padAudioMs is 0)
  * @param {number} args.padAudioMs lead-in silence still to put in front of it
+ * @param {number} [args.extraPadMs] a drum count-in's lead-in past the stem files' (countInLayer)
+ * @param {number[]} [args.countInClicks] the count-in's clicks, seconds into the export
  * @param {Record<string, string>} args.files the separation's file of each stem
  * @param {number} args.gain the gain the files were written at (they hold stem × gain)
  * @param {string[]} args.stems the stems to write (shared/stemSplit.js chartedStems)
  * @param {string} args.stageDir the export's staging folder
  */
-async function writeStemFileAudio({ audioSourcePath, padAudioMs, files, gain, stems, stageDir }) {
+async function writeStemFileAudio({ audioSourcePath, padAudioMs, extraPadMs = 0, countInClicks = null, files, gain, stems, stageDir }) {
   const names = stems.filter((name) => files?.[name]);
   if (!names.length || names.length !== stems.length || !(Number(gain) > 0)) return null;
   const encoderArgs = await streamingVorbisArgs();
   if (!encoderArgs) return null;
+  let layer;
+  try {
+    layer = await countInLayer({ extraPadMs, countInClicks });
+  } catch (err) {
+    console.warn(`[export] Exporting without the separation's stem files: ${err?.message || err}`);
+    return null;
+  }
   const undo = 1 / Number(gain);
   const padBytes = Math.max(0, Math.round(((Number(padAudioMs) || 0) / 1000) * RATE)) * 8;
   const song = decodeStream(audioSourcePath);
@@ -415,6 +473,16 @@ async function writeStemFileAudio({ audioSourcePath, padAudioMs, files, gain, st
   const inputs = [song, ...parts.map((part) => part.input)];
   try {
     for (const encoder of encoders) await encoder.write(streamingFloatWavHeader());
+    // A count-in's lead-in past the files' own: silence in every file, but
+    // for its clicks in song.ogg.
+    for (let at = 0; at < layer.extraFrames;) {
+      const frames = Math.min(layer.extraFrames - at, MIX_BLOCK / 8);
+      const silence = new Float32Array(frames * 2);
+      const rest = new Float32Array(frames * 2);
+      addClicks(layer.clicks, at, rest, rest, true);
+      await Promise.all(encoders.map((encoder, index) => encoder.write(Buffer.from((index ? silence : rest).buffer))));
+      at += frames;
+    }
     let songBytes = 0;
     for (;;) {
       const failed = inputs.find((input) => input.error) || null;
@@ -438,6 +506,7 @@ async function writeStemFileAudio({ audioSourcePath, padAudioMs, files, gain, st
         part.bytes += take;
         blocks.push(out);
       }
+      addClicks(layer.clicks, layer.extraFrames + songBytes / 8, rest, rest, true);
       songBytes += size;
       await Promise.all([rest, ...blocks].map((block, index) => encoders[index].write(Buffer.from(block.buffer))));
     }

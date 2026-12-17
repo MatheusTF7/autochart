@@ -1488,40 +1488,54 @@ function runFfmpeg(args) {
   });
 }
 
-async function writeCloneHeroAudio(src, destDir, sourceFileName, cacheDir, leadInSilenceMs = 0) {
+// countInClicks: the drum count-in's clicks (shared/countIn.js countInPlan),
+// which then fill the lead-in in place of silence. They all fall inside it.
+async function writeCloneHeroAudio(src, destDir, sourceFileName, cacheDir, leadInSilenceMs = 0, countInClicks = null) {
   const destName = "song.ogg";
   const dest = path.join(destDir, destName);
+  const countIn = leadInSilenceMs > 0 && Array.isArray(countInClicks) && countInClicks.length ? countInClicks : null;
   if (isOggAudioAsset(sourceFileName) && !leadInSilenceMs) {
     await fs.copyFile(src, dest, COPYFILE_FICLONE);
     return;
   }
   // Lead-in silence goes in front the way the engine pads its analysis audio
   // (engineManager.cjs applySourceTransform), with the bundled FFmpeg's filters.
-  const audio = leadInSilenceMs
-    ? [
-        "-filter_complex",
-        `anullsrc=channel_layout=stereo:sample_rate=48000:d=${leadInSilenceMs / 1000}[s];` +
-          "[0:a:0]aresample=48000,aformat=channel_layouts=stereo,asetpts=PTS-STARTPTS[a];[s][a]concat=n=2:v=0:a=1[out]",
-        "-map",
-        "[out]",
-      ]
-    : ["-map", "0:a:0", "-vn"];
-  const variant = leadInSilenceMs ? `-lead-in-${leadInSilenceMs}` : "";
-  const cachePath = await cachePathForSource(cacheDir, src, "song", ".ogg", `ogg-vorbis-q5-v1${variant}`);
+  // A count-in is a second input as long as the lead-in, put there instead.
+  const song = "[0:a:0]aresample=48000,aformat=channel_layouts=stereo,asetpts=PTS-STARTPTS[a];[s][a]concat=n=2:v=0:a=1[out]";
+  const audio = countIn
+    ? ["-filter_complex", `[1:a:0]aresample=48000,aformat=channel_layouts=stereo,asetpts=PTS-STARTPTS[s];${song}`, "-map", "[out]"]
+    : leadInSilenceMs
+      ? ["-filter_complex", `anullsrc=channel_layout=stereo:sample_rate=48000:d=${leadInSilenceMs / 1000}[s];${song}`, "-map", "[out]"]
+      : ["-map", "0:a:0", "-vn"];
+  const variant = (leadInSilenceMs ? `-lead-in-${leadInSilenceMs}` : "") +
+    (countIn ? `-count-in-v1-${countIn.map((sec) => sec.toFixed(4)).join(",")}` : "");
+  // Inside the export's cache folder, but never kept with it (.tmp- names aren't).
+  const countInPath = countIn ? path.join(cacheDir, `count-in.tmp-${process.pid}-${crypto.randomUUID()}.wav`) : "";
+  const inputs = ["-i", src, ...(countIn ? ["-i", countInPath] : [])];
   try {
-    await copyCachedOrTranscode({
-      cachePath,
-      dest,
-      args: ["-y", "-i", src, ...audio, "-c:a", "libvorbis", "-q:a", "5"],
-    });
-  } catch (err) {
-    if (!/Unknown encoder 'libvorbis'|Encoder not found/i.test(String(err?.stderr || err?.message || ""))) throw err;
-    const fallbackCachePath = await cachePathForSource(cacheDir, src, "song", ".ogg", `ogg-vorbis-native-q5-v1${variant}`);
-    await copyCachedOrTranscode({
-      cachePath: fallbackCachePath,
-      dest,
-      args: ["-y", "-i", src, ...audio, "-ac", "2", "-c:a", "vorbis", "-strict", "-2", "-q:a", "5"],
-    });
+    if (countIn) {
+      const { countInWav } = await import("../shared/countIn.js");
+      await fs.mkdir(cacheDir, { recursive: true });
+      await fs.writeFile(countInPath, countInWav(countIn, 48000, Math.round((leadInSilenceMs / 1000) * 48000)));
+    }
+    const cachePath = await cachePathForSource(cacheDir, src, "song", ".ogg", `ogg-vorbis-q5-v1${variant}`);
+    try {
+      await copyCachedOrTranscode({
+        cachePath,
+        dest,
+        args: ["-y", ...inputs, ...audio, "-c:a", "libvorbis", "-q:a", "5"],
+      });
+    } catch (err) {
+      if (!/Unknown encoder 'libvorbis'|Encoder not found/i.test(String(err?.stderr || err?.message || ""))) throw err;
+      const fallbackCachePath = await cachePathForSource(cacheDir, src, "song", ".ogg", `ogg-vorbis-native-q5-v1${variant}`);
+      await copyCachedOrTranscode({
+        cachePath: fallbackCachePath,
+        dest,
+        args: ["-y", ...inputs, ...audio, "-ac", "2", "-c:a", "vorbis", "-strict", "-2", "-q:a", "5"],
+      });
+    }
+  } finally {
+    if (countInPath) await fs.rm(countInPath, { force: true });
   }
 }
 
@@ -1940,7 +1954,15 @@ async function exportSnapshotToFolder(userDataPath, songId, snapshot, destDir, o
   // The audio holds the longest lead-in any take was charted with, so the
   // project file can bring every take back; this take moves later by the rest.
   const takeLeadInMs = projectFile.versionLeadInMs(exportVersion || { meta: exportChart.meta });
-  const leadInSilenceMs = projectFile.audioLeadInMs(song, exportVersion || { meta: exportChart.meta });
+  const audioLeadInMs = projectFile.audioLeadInMs(song, exportVersion || { meta: exportChart.meta });
+  // The drum count-in (the app's setting, or the song's own): its clicks fill
+  // the lead-in, which grows to hold them when the takes have less. The song's
+  // separation and tables stay on audioLeadInMs; the rest goes in front.
+  const { countInEnabled, countInPlan } = await import("../shared/countIn.js");
+  const countIn = countInEnabled(song, options.countIn === true)
+    ? countInPlan(exportChart.chartText, takeLeadInMs, audioLeadInMs)
+    : null;
+  const leadInSilenceMs = countIn ? countIn.leadInMs : audioLeadInMs;
   const chartText = projectFile.delayChart(exportChart.chartText, leadInSilenceMs - takeLeadInMs).chartText;
   // Sung vocals make the chart a notes.mid; otherwise the words go in the .chart.
   const { exportNotesFile } = await import("../shared/vocalsExport.js");
@@ -1961,8 +1983,9 @@ async function exportSnapshotToFolder(userDataPath, songId, snapshot, destDir, o
   ].filter(Boolean);
   // The engine's analysis copy of the take's audio when it holds the export's
   // lead-in; otherwise (a take with less, or the copy left the cache) the
-  // song's own audio, padded here.
-  const canonicalAnalysisAudio = takeLeadInMs === leadInSilenceMs
+  // song's own audio, padded here. A count-in always pads the song's own
+  // audio: its clicks take the place of the silence.
+  const canonicalAnalysisAudio = takeLeadInMs === leadInSilenceMs && !countIn
     ? await canonicalCacheFile(analysisAudioPath, engineCacheRoots)
     : "";
   const audioAsset = !canonicalAnalysisAudio && song.assets?.audio
@@ -1970,6 +1993,13 @@ async function exportSnapshotToFolder(userDataPath, songId, snapshot, destDir, o
     : null;
   const audioSourcePath = canonicalAnalysisAudio || audioAsset?.path || "";
   const padAudioMs = canonicalAnalysisAudio ? 0 : leadInSilenceMs;
+  // The stem split pads to the separation's lead-in, then puts the rest of
+  // the count-in's lead-in in front of every file.
+  const stemLead = {
+    padAudioMs: canonicalAnalysisAudio ? 0 : audioLeadInMs,
+    extraPadMs: leadInSilenceMs - audioLeadInMs,
+    countInClicks: countIn?.clicks || null,
+  };
   if (!audioSourcePath) throw new Error("Add song audio before exporting to Clone Hero / YARG.");
   const preparedAlbum = preparedAlbumArt(options.albumArt);
   const albumAsset = !preparedAlbum && song.assets?.albumArt
@@ -1998,8 +2028,8 @@ async function exportSnapshotToFolder(userDataPath, songId, snapshot, destDir, o
   let stemFiles = null;
   if (options.exportStems) {
     const { chartedStems, separationLeadInMs } = await import("../shared/stemSplit.js");
-    const separation = projectFile.separationForVersion(song, exportVersion, leadInSilenceMs);
-    const wanted = separation && separationLeadInMs(separation) === leadInSilenceMs
+    const separation = projectFile.separationForVersion(song, exportVersion, audioLeadInMs);
+    const wanted = separation && separationLeadInMs(separation) === audioLeadInMs
       ? chartedStems({ chartText, parts: exportChart.parts, sungVocals: notesFile.sungVocals === true })
       : [];
     // A separation that kept each part as audio (the BS-RoFormer SW tool's,
@@ -2069,11 +2099,11 @@ async function exportSnapshotToFolder(userDataPath, songId, snapshot, destDir, o
       // Part stems replace song.ogg with the song minus them; anything the
       // split can't do falls back to the single file.
       const stemResult = stemNames.length
-        ? (stemFiles && await writeStemFileAudio({ audioSourcePath, padAudioMs, ...stemFiles, stems: stemNames, stageDir }))
-          || await writeStemAudio({ audioSourcePath, padAudioMs, tables, stems: stemNames, stageDir })
+        ? (stemFiles && await writeStemFileAudio({ audioSourcePath, ...stemLead, ...stemFiles, stems: stemNames, stageDir }))
+          || await writeStemAudio({ audioSourcePath, ...stemLead, tables, stems: stemNames, stageDir })
         : null;
       if (!stemResult) {
-        await writeCloneHeroAudio(audioSourcePath, stageDir, path.basename(audioSourcePath), exportCacheDir, padAudioMs);
+        await writeCloneHeroAudio(audioSourcePath, stageDir, path.basename(audioSourcePath), exportCacheDir, padAudioMs, countIn?.clicks);
       }
       songStems = stemResult?.stems || [];
     }
@@ -2087,14 +2117,19 @@ async function exportSnapshotToFolder(userDataPath, songId, snapshot, destDir, o
     }
     // The project says which part stems the song audio leaves out, so
     // opening the folder adds them back.
+    // Tables made on less lead-in than a count-in gave the audio don't line
+    // up with it: the folder goes without, and reopening it separates again.
+    const folderTables = leadInSilenceMs === audioLeadInMs ? tables : [];
     const projectJson = await projectFile.buildProjectFile(song, {
       version: exportVersion,
       chartText: notesFile.name === "notes.chart" ? notesFile.data : chartText,
-      stemSets: tables.map((table) => table.stemSet),
+      stemSets: folderTables.map((table) => table.stemSet),
       songStems,
+      leadInSilenceMs,
+      countIn,
     });
     await atomicWrite(path.join(stageDir, projectFile.PROJECT_FILE), projectJson);
-    for (const table of tables) {
+    for (const table of folderTables) {
       await atomicWrite(path.join(stageDir, table.name), await fs.readFile(table.path));
     }
 
