@@ -84,6 +84,14 @@ The main additions in this fork are:
   and the SW environment. Targeted cleanup preserves project content and
   models, with checks for overlapping folders and active operations.
   See [storage management](docs/storage-management.md).
+- **Drum count-in using the project's existing lead-in:** desktop exports can
+  replace plain lead-in silence with drumstick clicks ("ta... ta... ta ta ta ta"),
+  aligned to the chart's beat grid and tempo, with half- or double-time counting
+  for very fast or slow songs. The export reuses the project's lead-in and
+  extends it only when needed, keeping audio and chart in sync without
+  regenerating any takes. Enable **Drum count-in** in **Settings**, or override
+  it for one song in its **Song** menu. Reopening an Autochart export that
+  already contains the count-in prevents it from being added a second time.
 - **Higher-quality stem audio with BS-RoFormer SW:** an optional local
   separator producing six stereo FLAC stems (guitar, bass, drums, vocals,
   other, and piano), integrated into preview and export to explore cleaner

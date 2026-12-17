@@ -41,6 +41,7 @@ import { electronPlatform, isWebApp } from "../services/runtimeBridge.js";
 import { useStemhqManagement } from "../hooks/useStemhqManagement.js";
 import { StemhqModel, StemhqDiagnostics } from "../components/StemhqModels.jsx";
 import StorageSettings from "../components/StorageSettings.jsx";
+import { playCountInPreview, stopCountInPreview } from "../services/countInPreview.js";
 
 const EMPTY_SETTINGS = {
   setupComplete: false,
@@ -445,6 +446,18 @@ export default function Settings() {
   };
 
   // Model preferences save quietly: the selected row and the switch show the result.
+  // The drum count-in's preview (services/countInPreview.js).
+  const [countInPlaying, setCountInPlaying] = useState(false);
+  useEffect(() => stopCountInPreview, []);
+  const toggleCountInPreview = () => {
+    if (countInPlaying) {
+      stopCountInPreview();
+      return;
+    }
+    setCountInPlaying(true);
+    playCountInPreview(() => setCountInPlaying(false));
+  };
+
   const updateModelPreference = async (patch) => {
     const previous = settings;
     setSettings((current) => ({ ...current, ...patch }));
@@ -1022,6 +1035,15 @@ export default function Settings() {
                 <i className="ms-info" role="img" aria-label={t(EXPORT_COUNT_IN_HELP)} title={t(EXPORT_COUNT_IN_HELP)}>
                   <I.info />
                 </i>
+                <button
+                  type="button"
+                  className={"count-in-preview" + (countInPlaying ? " is-playing" : "")}
+                  onClick={toggleCountInPreview}
+                  aria-label={countInPlaying ? t("Stop the count-in") : t("Hear the count-in")}
+                  title={countInPlaying ? t("Stop the count-in") : t("Hear the count-in")}
+                >
+                  {countInPlaying ? <I.stop /> : <I.play />}
+                </button>
                 <button
                   type="button"
                   role="switch"

@@ -870,6 +870,8 @@ export default {
   "models {size}": "modelos {size}",
   "Mute a part on a miss": "Silenciar uma parte ao errar",
   "Drum count-in": "Contagem de baquetas",
+  "Hear the count-in": "Ouvir a contagem",
+  "Stop the count-in": "Parar a contagem",
   "Exports start with drumsticks counting in, two bars in the song's tempo, in place of plain lead-in silence. Nothing is generated again. A song can turn it on or off for itself in its Song menu.": "As exportações começam com as baquetas contando, dois compassos no andamento da música, no lugar do silêncio inicial. Nada é gerado de novo. Cada música pode ligar ou desligar isso no seu menu Música.",
   "This song's audio came from an export that already counts in.": "O áudio desta música veio de uma exportação que já tem a contagem.",
   "Default (on)": "Padrão (sim)",

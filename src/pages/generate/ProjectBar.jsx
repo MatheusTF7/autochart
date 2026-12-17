@@ -114,6 +114,13 @@ function CoverMenu({ artUrl, children }) {
 // The song's drum count-in for its exports (shared/countIn.js): the app's
 // setting (Settings → Folders), or on or off for this song alone. Desktop
 // only: the browser export has none.
+// What the song's exports will do, from its choice and the app's setting.
+function countInNote(choice, appSetting) {
+  const on = choice === "on" || (choice == null && appSetting === true);
+  if (choice == null && appSetting == null) return "";
+  return on ? t("Exports of this song count in") : t("Exports of this song start with lead-in silence only");
+}
+
 function CountInSection({ project }) {
   const [appSetting, setAppSetting] = useState(null);
   useEffect(() => {
@@ -146,21 +153,26 @@ function CountInSection({ project }) {
   return (
     <section className="song-pop-section">
       <span className="song-pop-label" id="song-count-in-label">{t("Drum count-in")}</span>
-      <div className="song-pop-buttons" role="radiogroup" aria-labelledby="song-count-in-label">
-        {choices.map((choice) => (
-          <button
-            key={String(choice.value)}
-            type="button"
-            role="radio"
-            aria-checked={project.countIn === choice.value}
-            className={"bar-pop-btn" + (project.countIn === choice.value ? " is-set" : "")}
-            onClick={() => void project.setCountIn(choice.value)}
-            title={choice.title}
-          >
-            <span>{choice.label}</span>
-          </button>
-        ))}
+      <div className="song-pop-buttons song-pop-choice" role="radiogroup" aria-labelledby="song-count-in-label">
+        {choices.map((choice) => {
+          const picked = project.countIn === choice.value;
+          return (
+            <button
+              key={String(choice.value)}
+              type="button"
+              role="radio"
+              aria-checked={picked}
+              className="bar-pop-btn"
+              onClick={() => !picked && void project.setCountIn(choice.value)}
+              title={choice.title}
+            >
+              {picked && <I.check />}
+              <span>{choice.label}</span>
+            </button>
+          );
+        })}
       </div>
+      <small className="song-pop-note">{countInNote(project.countIn, appSetting)}</small>
     </section>
   );
 }

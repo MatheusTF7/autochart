@@ -2141,6 +2141,22 @@ button.q-pt:hover { background: color-mix(in srgb, var(--text) 15%, transparent)
   font-weight: 600;
 }
 .folder-option .model-switch { margin-left: auto; }
+/* Settings → Folders → Drum count-in: hear it (services/countInPreview.js). */
+.count-in-preview {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+.count-in-preview:hover { color: var(--text); border-color: var(--text-faint); }
+.count-in-preview.is-playing { color: var(--purple-bri); border-color: var(--purple-bri); }
+.count-in-preview svg { width: 11px; height: 11px; }
 
 /* Help and feedback: the rail item's menu opens upward, placed on the
    window because the rail clips. */
@@ -3792,6 +3808,16 @@ video.bg-layer {
 .song-pop-buttons .bar-pop-btn span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .song-pop .bar-pop-fields { margin-top: 0; }
 .song-pop-note { color: var(--text-dim); font-size: var(--fs-xs); line-height: 1.4; }
+/* A choice of one (the drum count-in): the picked one filled and outlined,
+   so it reads apart from a hovered one. */
+.song-pop-choice .bar-pop-btn { box-shadow: inset 0 0 0 1px transparent; }
+.song-pop-choice .bar-pop-btn[aria-checked="true"],
+.song-pop-choice .bar-pop-btn[aria-checked="true"]:hover:not(:disabled) {
+  background: var(--purple-bg);
+  color: var(--purple);
+  box-shadow: inset 0 0 0 1px var(--purple-bd);
+}
+.song-pop-choice .bar-pop-btn svg { width: 13px; height: 13px; }
 /* ---------- preview stage (monitor) ---------- */
 .gen-preview-card {
   grid-area: stage;
