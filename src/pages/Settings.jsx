@@ -40,6 +40,7 @@ import { SITE_LINKS } from "../data/siteLinks.js";
 import { electronPlatform, isWebApp } from "../services/runtimeBridge.js";
 import { useStemhqManagement } from "../hooks/useStemhqManagement.js";
 import { StemhqModel, StemhqDiagnostics } from "../components/StemhqModels.jsx";
+import StorageSettings from "../components/StorageSettings.jsx";
 
 const EMPTY_SETTINGS = {
   setupComplete: false,
@@ -1097,6 +1098,11 @@ export default function Settings() {
             </section>
           )}
           </div>
+
+        {!web && <StorageSettings
+          refreshKey={[settings.projectsFolder, settings.modelsFolder, settings.cacheFolder, busy, stemhq.preparing, stemhq.operating].join("|")}
+          blocked={Boolean(busy) || stemhq.preparing || Boolean(stemhq.operating)}
+        />}
 
         {/* About is quiet text, not a card that looks like a setting. */}
         <footer className="settings-about-foot" aria-label={t("About")}>

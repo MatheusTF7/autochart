@@ -31,6 +31,7 @@
     "ab:stemhq": "node scripts/stemhq-ab.cjs",
     "test:stemhq": "node scripts/test-stemhq.cjs",
     "test:stemhq-setup": "node scripts/test-stemhq-setup.cjs && electron scripts/test-stemhq-setup-electron.cjs",
+    "test:storage": "node scripts/test-storage.cjs && node scripts/test-storage-ui.cjs",
     "smoke:generate": "node scripts/smoke-generate.cjs",
     "test:installer": "node scripts/test-asset-installer.cjs",
     "test:web-model-store": "node scripts/test-web-model-store.mjs && node scripts/test-web-engine-models.mjs",

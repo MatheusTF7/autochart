@@ -237,6 +237,9 @@ def probe_env():
 
 def setup(_args):
     """Creates .venv and installs into it only: the global Python is left alone."""
+    # Keep future package downloads attributable to this tool and removable
+    # from Settings, without purging other applications' shared pip cache.
+    os.environ["PIP_CACHE_DIR"] = str(ROOT / ".pip-cache")
     if sys.version_info[:2] not in PYTHONS or sys.maxsize <= 2 ** 32:
         raise StemHQError("python", "Use 64-bit Python 3.11, 3.12 or 3.13 (Windows: py -3.13 main.py setup).")
     if not env_python().is_file():

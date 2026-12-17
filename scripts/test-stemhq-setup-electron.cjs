@@ -83,6 +83,8 @@ async function main() {
       return { removed: true };
     });
     ipcMain.handle("settings:get", () => ({ setupComplete: true }));
+    ipcMain.handle("settings:storage", () => ({ categories: [], totalBytes: 0, cleanableBytes: 0, scannedAt: Date.now(), partial: false, issues: [] }));
+    ipcMain.handle("settings:storageBusy", () => false);
     ipcMain.handle("modelSetup:scan", () => ({ components: [], packs: [], combinedStatus: "ready" }));
     ipcMain.handle("hardware:probe", hardware);
     ipcMain.handle("engine:getManifest", () => ({ generators: [] }));

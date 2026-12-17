@@ -1724,6 +1724,42 @@ button.q-pt:hover { background: color-mix(in srgb, var(--text) 15%, transparent)
   align-items: start;
 }
 .settings-col { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+.settings-card.settings-storage { display: block; grid-column: 1 / -1; min-width: 0; }
+.storage-overview { display: block; list-style: none; cursor: pointer; border-radius: 4px; }
+.storage-overview::-webkit-details-marker { display: none; }
+.storage-overview:focus-visible { outline: 2px solid var(--purple-bri); outline-offset: 6px; }
+.storage-overview .settings-card-head { align-items: center; margin-bottom: 0; }
+.storage-chevron { width: 8px; height: 8px; border-right: 2px solid var(--text-dim); border-bottom: 2px solid var(--text-dim); transform: rotate(45deg); margin: 0 4px 4px; }
+.settings-storage[open] > .storage-overview .storage-chevron { transform: rotate(225deg); margin-bottom: -4px; }
+.storage-overview .storage-bar { margin-bottom: 0; }
+.storage-expanded { margin-top: 18px; }
+.settings-storage:not([open]) > .storage-expanded { display: none; }
+.storage-tools { display: flex; justify-content: flex-end; margin-bottom: 12px; }
+.storage-summary { display: flex; flex-wrap: wrap; gap: 18px 48px; align-items: end; margin: 20px 0 12px; }
+.storage-summary > div { display: flex; flex-direction: column; gap: 4px; }
+.storage-summary strong { font-size: 28px; font-variant-numeric: tabular-nums; }
+.storage-summary span, .storage-summary small { color: var(--text-dim); font-size: var(--fs-sm); }
+.storage-summary > small { margin-left: auto; }
+.storage-bar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: var(--border); margin-bottom: 18px; }
+.storage-bar > span { min-width: 1px; }
+.storage-swatch { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 8px; }
+.storage-row { display: flex; justify-content: space-between; gap: 24px; padding: 16px 0; border-top: 1px solid var(--border); }
+.storage-row-copy { min-width: 0; flex: 1; }
+.storage-row-copy p, .storage-deletion-note, .storage-notice { color: var(--text-dim); font-size: var(--fs-sm); line-height: 1.55; margin: 6px 0; }
+.storage-row-copy > b > small { font-weight: 400; color: var(--text-dim); }
+.storage-row summary, .storage-issues summary { cursor: pointer; color: var(--text-dim); font-size: var(--fs-sm); }
+.settings-storage code { display: block; overflow-wrap: anywhere; font: 11px var(--font-mono); color: var(--text-dim); margin: 6px 0; }
+.storage-row ul { list-style: none; padding: 0; margin: 10px 0 0; max-height: 260px; overflow: auto; }
+.storage-row li { display: flex; justify-content: space-between; gap: 16px; padding: 4px 0; font-size: var(--fs-sm); }
+.storage-row li span { overflow-wrap: anywhere; }
+.storage-row li b { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.storage-row-actions { display: flex; flex-direction: column; align-items: end; gap: 10px; flex-shrink: 0; }
+.storage-row-actions > b { font-variant-numeric: tabular-nums; }
+.storage-deletion-note { border-top: 1px solid var(--border); padding-top: 14px; }
+@media (max-width: 600px) {
+  .storage-row { gap: 12px; }
+  .storage-row-actions .settings-secondary { max-width: 125px; white-space: normal; }
+}
 @media (max-width: 1180px) {
   .settings-grid { grid-template-columns: minmax(0, 1fr); }
 }

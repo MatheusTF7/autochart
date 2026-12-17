@@ -59,6 +59,10 @@ function forgetStatus() {
 // A compatible Python found for a folder, kept until a refresh (Settings
 // opening again doesn't probe every interpreter on PATH).
 const pythonCache = new Map();
+function forgetEnvironment() {
+  forgetStatus();
+  pythonCache.clear();
+}
 function cachedSetupPython(dir, runFile, refresh) {
   if (runFile || refresh || !pythonCache.has(dir)) {
     const found = findSetupPython(dir, runFile).catch(() => null);
@@ -322,4 +326,4 @@ function setupChangePayload(snapshot) {
 }
 
 const setup = createSetupController();
-module.exports = { toolDir, stemhqStatus, forgetStatus, jobSeparation, separatedStems, STEM_SET, setup, createSetupController, setupChangePayload, inspectTool, removeModel, modelInventory, MODEL_SIZES };
+module.exports = { toolDir, stemhqStatus, forgetStatus, forgetEnvironment, jobSeparation, separatedStems, STEM_SET, setup, createSetupController, setupChangePayload, inspectTool, removeModel, modelInventory, MODEL_SIZES };

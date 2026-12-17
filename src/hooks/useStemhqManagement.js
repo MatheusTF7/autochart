@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { cancelStemhqSetup, getStemhqDetails, getStemhqSetup, removeStemhqModel, startStemhqSetup } from "../services/stemhqSetup.js";
 import { loadStemhqStatus, setStemhqStatus } from "../services/stemhqStatus.js";
+import { electronEngine } from "../services/runtimeBridge.js";
 
 export function useStemhqManagement() {
   const [details, setDetails] = useState(null);
@@ -31,6 +32,9 @@ export function useStemhqManagement() {
       if (alive.current && seq === sequence.current) setChecking(false);
     }
   }, []);
+  useEffect(() => electronEngine()?.onStemhqSetupChange?.((change) => {
+    if (change?.phase === "idle") void refresh();
+  }), [refresh]);
   useEffect(() => {
     alive.current = true;
     void refresh();

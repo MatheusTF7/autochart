@@ -569,6 +569,8 @@ async function main() {
     await runNode("Path-backed media persistence harness", "scripts/test-media-persistence.cjs");
     await runNode("Windows media lock and save retry harness", "scripts/test-windows-media-locks.cjs");
     await runNode("Interrupted project save recovery", "scripts/test-library-recovery.cjs");
+    await runNode("Storage inventory and cleanup boundaries", "scripts/test-storage.cjs");
+    await runNode("Storage Settings and preload", "scripts/test-storage-ui.cjs");
     await runNode("Imported audio/video metadata", "scripts/test-media-metadata.cjs");
     await runNode("Final-container readiness harness", "scripts/test-release-smoke.cjs");
     await runNode("Smoke deletion-boundary harness", "scripts/test-smoke-path-safety.cjs");

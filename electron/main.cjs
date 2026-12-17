@@ -16,6 +16,7 @@ const assetInstaller = require("./assetInstaller.cjs");
 const runtimeSelection = require("./runtimeSelection.cjs");
 const { createHostContext } = require("./hostContext.cjs");
 const cacheOwnership = require("./cacheOwnership.cjs");
+const storageManager = require("./storageManager.cjs");
 const { migrateLegacyCache } = require("./cacheMigration.cjs");
 const { FileCapabilityRegistry } = require("./fileCapabilities.cjs");
 const { resolveLibrarySavePayload } = require("./libraryPayload.cjs");
@@ -574,8 +575,71 @@ function registerUpdateHandlers() {
 // Projects a generation is running for (count of runs), so a delete can't
 // trash a project mid-run.
 const generatingProjects = new Map();
+const storageGate = storageManager.createStorageGate(() => engineManager.hasActiveJobs()
+  || assetInstaller.isInstalling() || assetInstaller.isRemoving() || stemhqTool.setup.snapshot().phase === "running");
+let pendingStorageScan;
+// Reopening Settings reuses the last measurement for a minute. Any storage
+// operation (a gated IPC call, a cleanup) moves the stamp and Refresh, a
+// finished job or a cleanup ask for a new one (force), so a kept result never
+// hides a change the app made.
+let storageStamp = 0;
+let keptStorageScan = null;
+const STORAGE_SCAN_REUSE_MS = 60000;
+
+async function inspectStorage({ force = false } = {}) {
+  const options = await storageOptions();
+  const key = JSON.stringify(options);
+  const kept = keptStorageScan;
+  if (!force && kept && kept.key === key && kept.stamp === storageStamp && !storageGate.busy()
+    && Date.now() - kept.result.scannedAt < STORAGE_SCAN_REUSE_MS) return kept.result;
+  if (pendingStorageScan?.key === key) return pendingStorageScan.promise;
+  const stamp = storageStamp;
+  const pending = { key, promise: storageManager.scanStorage(options) };
+  pendingStorageScan = pending;
+  try {
+    const result = await pending.promise;
+    keptStorageScan = { key, stamp, result };
+    return result;
+  } finally { if (pendingStorageScan === pending) pendingStorageScan = null; }
+}
+
+function broadcastStemhqChange(change) {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) win.webContents.send("engine:stemhqSetupChange", change);
+  }
+}
+
+async function storageOptions() {
+  const settings = await readAppSettings();
+  const manifest = await engineManager.loadManifest();
+  const toolDir = stemhqTool.toolDir(settings);
+  return {
+    settings, userDataPath: userDataPath(),
+    toolDir: fsSync.existsSync(path.join(toolDir, "main.py")) || settings.stemhqFolder || process.env.AUTOCHART_STEMHQ_DIR ? toolDir : "",
+    modelRoots: modelManager.rootCandidates(settings, manifest), dangerousPaths: dangerousCachePaths(),
+    installationPath: app.isPackaged ? (process.platform === "darwin" ? path.resolve(process.resourcesPath, "../..") : path.dirname(process.execPath)) : "",
+    beforeDelete: async (roots) => {
+      for (const root of roots) {
+        await windowDecoder.cancelUnderPath(root);
+        await cancelPreviewsUnderPath(root);
+      }
+    },
+  };
+}
 
 function registerIpcHandlers() {
+  // Count operations from every window before their first await. Hold new
+  // cache users/path changes out for the whole duration of a cleanup.
+  const nativeIpc = require("electron").ipcMain;
+  const ipcMain = {
+    on: nativeIpc.on.bind(nativeIpc),
+    handle(channel, handler) {
+      const usesStorage = storageManager.usesStorageChannel(channel);
+      nativeIpc.handle(channel, (...args) => usesStorage
+        ? storageGate.use(() => handler(...args)).finally(() => { storageStamp++; })
+        : handler(...args));
+    },
+  };
   registerCloseGuardIpc();
   ipcMain.handle(
     RELEASE_SMOKE_CHANNEL,
@@ -683,19 +747,53 @@ function registerIpcHandlers() {
     return { ok: true, notice: key };
   });
 
-  ipcMain.handle("settings:clearCache", async (_event, expectedPath) => {
+  ipcMain.handle("settings:storage", async (event, request) => {
+    if (!BrowserWindow.fromWebContents(event.sender)) throw new Error("Unknown sender.");
+    return { ...await inspectStorage({ force: request?.force === true }), busy: storageGate.busy() };
+  });
+  ipcMain.handle("settings:storageBusy", (event) => {
+    if (!BrowserWindow.fromWebContents(event.sender)) throw new Error("Unknown sender.");
+    return storageGate.busy();
+  });
+  ipcMain.handle("settings:clearStorage", async (event, request) => {
+    if (!BrowserWindow.fromWebContents(event.sender)) throw new Error("Unknown sender.");
+    // Answers { ok, code, removedBytes } rather than throwing: the code
+    // survives IPC and the renderer says what went wrong.
+    const result = await storageManager.runStorageCleanup({
+      gate: storageGate, request, getOptions: storageOptions,
+      onEnvironment: ({ toolDir, removed }) => {
+        stemhqTool.forgetEnvironment();
+        const removedStatus = { ready: false, installed: fsSync.existsSync(path.join(toolDir, "main.py")), toolDir, problemCode: "environment" };
+        // After a failure the environment may be intact or half removed:
+        // check it again (imports torch, so not awaited here) instead of guessing.
+        const status = removed ? Promise.resolve(removedStatus)
+          : readAppSettings().then((settings) => stemhqTool.stemhqStatus(settings, { refresh: true })).catch(() => removedStatus);
+        void status.then((next) => broadcastStemhqChange({ phase: "idle", status: next }));
+      },
+    });
+    storageStamp++;
+    if (!result.ok) console.warn(`[storage] cleanup of ${request?.id} failed (${result.code}): ${result.message}`);
+    return result;
+  });
+
+  ipcMain.handle("settings:clearCache", async (_event, expectedPath) => storageGate.clear(async () => {
     const settings = await readAppSettings();
+    storageManager.assertCacheClearSafe(await storageOptions());
     await prepareCacheDirectory(settings);
     const cleared = await cacheOwnership.clearOwnedCacheDirectory(
       settings,
       expectedPath,
-      dangerousCachePaths()
+      dangerousCachePaths(),
+      { beforeRename: async () => {
+        await windowDecoder.cancelUnderPath(settings.cacheFolder);
+        await cancelPreviewsUnderPath(settings.cacheFolder);
+      } }
     );
     return {
       settings: settingsForRenderer(settings),
       path: cleared.path,
     };
-  });
+  }).finally(() => { storageStamp++; }));
 
   ipcMain.handle("modelSetup:scan", async (_event, options = {}) => {
     // "Check files" re-verifies every file instead of trusting cached digests.
@@ -1435,10 +1533,13 @@ function registerMediaProtocol() {
       // Engine cache media (cached padded analysis audio, Demucs stems) gets
       // the same Range-capable streaming as project assets, resolved against
       // the canonical engine cache roots with the readDemucsStem boundary.
-      getCacheSource: async (relPath) =>
+      // Counted by the storage gate: a cleanup waits for a lookup in flight
+      // and none starts during a cleanup. A stream already open isn't
+      // counted; it ends with a read error once its file is removed.
+      getCacheSource: (relPath) => storageGate.use(async () =>
         engineManager.engineCacheMediaSource(userDataPath(), relPath, {
           settings: await readAppSettings(),
-        }),
+        })),
     })
   );
 }

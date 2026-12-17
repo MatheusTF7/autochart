@@ -1,4 +1,5 @@
 .venv/
+.pip-cache/
 .venv-cpu/
 .tools/
 .work/

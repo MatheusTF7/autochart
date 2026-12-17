@@ -120,6 +120,9 @@ contextBridge.exposeInMainWorld("autochart", {
     markSetupComplete: () => invoke("settings:markSetupComplete"),
     openPath: (key) => invoke("settings:openPath", key),
     clearCache: (expectedPath) => invoke("settings:clearCache", expectedPath),
+    storage: (options) => invoke("settings:storage", { force: options?.force === true }),
+    storageBusy: () => invoke("settings:storageBusy"),
+    clearStorage: (request) => invoke("settings:clearStorage", { id: request?.id, paths: request?.paths }),
   },
   notices: {
     open: (key) => invoke("notices:open", key),

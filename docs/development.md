@@ -31,6 +31,9 @@ until it finishes. The model list shows its downloaded size and offers repair,
 removal and requirement diagnostics (also in the main Diagnostics panel).
 Removing SW deletes its checkpoint/config only; the Python environment and
 song caches stay. See [tool setup](../tools/autochart-stemhq/README.md).
+**Settings → Storage** measures actual files and offers separate cleanup for
+separations, analysis, export conversions, and SW's Python environment and
+package download cache. See [storage management](storage-management.md).
 This is a temporary convenience for source checkouts. SW packaging/downloads
 and the ONNX alternative remain [future work](autochart_integracao_stems_hq.md#1031-decisão-temporária-preparação-local-por-um-clique).
 
