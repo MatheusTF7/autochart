@@ -46,6 +46,7 @@
     "test:highway": "node scripts/test-highway.cjs",
     "test:highway-playback": "electron scripts/test-highway-playback-electron.cjs",
     "test:preview-lead-in": "electron scripts/test-preview-lead-in-electron.cjs",
+    "test:preview-stems": "node scripts/test-preview-stems.mjs",
     "test:joined-wheel": "node scripts/test-wheel-seek.cjs && electron scripts/test-joined-wheel-electron.cjs",
     "test:generation-queue": "electron scripts/test-generation-queue.cjs",
     "test:project-recipe": "node scripts/test-project-recipe.mjs",

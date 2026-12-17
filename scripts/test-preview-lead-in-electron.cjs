@@ -104,7 +104,7 @@ async function main() {
           import { encodeMelTables } from './engine/lib/onnx/melTables.mjs';
 
           const RATE = 44100;
-          function makeAudio(seconds) {
+          function makeAudio(seconds, value = 0) {
             const samples = Math.round(seconds * RATE);
             const buffer = new ArrayBuffer(44 + samples * 2);
             const view = new DataView(buffer);
@@ -115,6 +115,7 @@ async function main() {
             view.setUint32(24, RATE, true); view.setUint32(28, RATE * 2, true);
             view.setUint16(32, 2, true); view.setUint16(34, 16, true);
             word(36, 'data'); view.setUint32(40, samples * 2, true);
+            if (value) for (let i = 0; i < samples; i += 1) view.setInt16(44 + i * 2, value, true);
             return buffer;
           }
           const chartText = (section, tick) => '[Song]\\n{\\n Resolution = 192\\n}\\n[SyncTrack]\\n{\\n 0 = B 120000\\n}\\n[' + section + ']\\n{\\n ' + tick + ' = N 0 0\\n}\\n';
@@ -212,12 +213,34 @@ async function main() {
               },
             };
             window.__record = record;
+            window.__leadRecord = structuredClone(record);
             const imported = await recordToImported(record, { audioBuffer: makeAudio(8) });
             window.__fixture = imported;
             return {
               sourceBytes: imported.audioBuffer.byteLength,
               versions: imported.versions.map((v) => [v.id, v.meta.leadInSilenceMs, v.track?.notes?.[0]?.time]),
             };
+          };
+          window.buildSWFixture = async ({ streamed = false, broken = false, tables = true, id = 'sw_fixture' } = {}) => {
+            const record = structuredClone(window.__leadRecord);
+            record.id = id;
+            const stems = {};
+            for (const [name, value] of [['guitar', 4096], ['bass', 2048], ['vocals', 8192], ['drums', 1024], ['other', 512], ['piano', 256]]) {
+              const path = 'sw:' + id + ':' + name;
+              stems[name] = { path, format: 'wav' };
+              if (!broken) window.__cacheFiles[path] = makeAudio(8, value);
+            }
+            window.__cacheFiles['tables:sw:' + id] = await window.__tables();
+            record.sourceArtifacts.demucs.items.push({
+              id: 'sw_' + id, status: 'ready', sourceTransform: transform(0), sourceVariantKey: 'lead-in:0',
+              stemSets: { stemhq_sw: { stems, ...(tables ? { melTables: { path: 'tables:sw:' + id } } : {}) } },
+            });
+            const imported = await recordToImported(record, { audioBuffer: makeAudio(8) });
+            return streamed ? {
+              ...imported, audioBuffer: null,
+              audioUrl: URL.createObjectURL(new Blob([makeAudio(8)], { type: 'audio/wav' })),
+              audioDurationSeconds: 8, audioSource: { kind: 'project-asset', projectId: id, fileName: 'song.wav' },
+            } : imported;
           };
           // A second fixture with its own song/media and one lead-in guitar take.
           window.buildSwapFixture = async ({ id, sourceSeconds = 8, analysisPath, analysisSeconds, leadInMs = 2000, tick = 845, name }) => {
@@ -281,6 +304,12 @@ async function main() {
     });
     await fs.copyFile(path.join(__dirname, '../src/styles.css'), path.join(temp, 'app.css'));
     const bridgeScript = `
+      localStorage.setItem('autochart.language', 'en');
+      window.currentFiber = (fiber) => {
+        let root = fiber;
+        while (root?.return) root = root.return;
+        return root?.stateNode?.current === root ? fiber : fiber?.alternate || fiber;
+      };
       window.__cacheFiles = {};
       window.__cacheUrls = {};
       window.__readHooks = {};
@@ -344,7 +373,20 @@ async function main() {
               return window.__cacheUrls[path] || null;
             },
             onJobEvent: () => () => {},
-            decodeAudioWindow: async () => { throw new Error('not used'); },
+            decodeAudioWindow: async ({ source, startSeconds, durationSeconds }) => {
+              (window.__windowCalls ||= []).push({ source, startSeconds, durationSeconds });
+              const bytes = source.kind === 'engine-cache' ? window.__cacheFiles[source.path] : window.__makeAudio(8);
+              if (!bytes) throw new Error('missing window file ' + source.path);
+              const data = new DataView(bytes);
+              const start = Math.round(startSeconds * 44100), count = Math.round(durationSeconds * 44100);
+              const pcm = new Float32Array(count * 2);
+              for (let i = 0; i < count; i += 1) {
+                const offset = 44 + (start + i) * 2;
+                const v = offset >= 44 && offset + 2 <= bytes.byteLength ? data.getInt16(offset, true) / 32768 : 0;
+                pcm[2 * i] = v; pcm[2 * i + 1] = v;
+              }
+              return pcm.buffer;
+            },
             cancelAudioWindows: async () => {},
           },
           modelSetup: {
@@ -378,7 +420,9 @@ async function main() {
       if ((lvl === 'error' || lvl === 3) && !text.includes('Electron Security Warning')) errors.push(text);
     });
     await win.loadFile(path.join(temp, 'index.html'));
-    const evaluate = (code) => win.webContents.executeJavaScript(code, true);
+    const evaluate = (code) => win.webContents.executeJavaScript(code, true).catch((error) => {
+      throw new Error(`${error.message}\n${code.slice(0, 1000)}\n${errors.join('\n')}`);
+    });
     const waitFor = async (code, label, timeout = 8000) => {
       const deadline = Date.now() + timeout;
       let value;
@@ -414,7 +458,7 @@ async function main() {
       const node = document.querySelector('.single-preview');
       if (!node) return null;
       const key = Object.keys(node).find((k) => k.startsWith('__reactFiber$'));
-      let fiber = node[key];
+      let fiber = window.currentFiber(node[key]);
       while (fiber && !(fiber.memoizedProps && 'audioLeadInSeconds' in fiber.memoizedProps)) fiber = fiber.return;
       const p = fiber ? fiber.memoizedProps : null;
       if (!p) return null;
@@ -449,7 +493,7 @@ async function main() {
       const node = document.querySelector('.single-preview');
       if (!node) return false;
       const key = Object.keys(node).find((k) => k.startsWith('__reactFiber$'));
-      let fiber = node[key];
+      let fiber = window.currentFiber(node[key]);
       while (fiber && !(fiber.memoizedProps && 'audioLeadInSeconds' in fiber.memoizedProps)) fiber = fiber.return;
       const p = fiber ? fiber.memoizedProps : null;
       if (!p) return false;
@@ -489,7 +533,7 @@ async function main() {
       const node = document.querySelector('.joined-compare-shell');
       if (!node) return null;
       const key = Object.keys(node).find((k) => k.startsWith('__reactFiber$'));
-      let fiber = node[key];
+      let fiber = window.currentFiber(node[key]);
       while (fiber && !(fiber.memoizedProps && 'charts' in fiber.memoizedProps)) fiber = fiber.return;
       const p = fiber ? fiber.memoizedProps : null;
       if (!p) return null;
@@ -506,7 +550,7 @@ async function main() {
       const node = document.querySelector(${JSON.stringify(selector)});
       if (!node) return null;
       const key = Object.keys(node).find((k) => k.startsWith('__reactFiber$'));
-      let fiber = node[key];
+      let fiber = window.currentFiber(node[key]);
       while (fiber && !(fiber.memoizedProps && fiber.memoizedProps.project)) fiber = fiber.return;
       const p = fiber?.memoizedProps?.project;
       return p ? { lead: p.audioLeadInSeconds || 0, videoOffset: p.activeVideoOffset || 0, trackNote0: p.track?.notes?.[0]?.time ?? null, error: p.previewAudioError || '' } : null;
@@ -547,7 +591,7 @@ async function main() {
     const vocalRollStem = await waitFor(`(() => {
       const node = document.querySelector('.vroll');
       const key = Object.keys(node).find((k) => k.startsWith('__reactFiber$'));
-      let f = node[key];
+      let f = window.currentFiber(node[key]);
       while (f && !(f.memoizedProps && 'ed' in f.memoizedProps)) f = f.return;
       const stem = f?.memoizedProps?.stem;
       return stem && typeof stem.offset === 'number' && typeof stem.wave?.offset === 'number' ? { offset: stem.offset, waveOffset: stem.wave.offset } : null;
@@ -675,7 +719,7 @@ async function main() {
       const node = document.querySelector('.joined-compare-shell');
       if (!node) return false;
       const key = Object.keys(node).find((k) => k.startsWith('__reactFiber$'));
-      let f = node[key];
+      let f = window.currentFiber(node[key]);
       while (f && !(f.memoizedProps && 'charts' in f.memoizedProps)) f = f.return;
       const p = f?.memoizedProps;
       return Boolean(p && p.charts.length === 2 && p.audioBuffer);
@@ -813,7 +857,7 @@ async function main() {
       const node = document.querySelector('.joined-compare-shell');
       if (!node) return false;
       const key = Object.keys(node).find((k) => k.startsWith('__reactFiber$'));
-      let f = node[key];
+      let f = window.currentFiber(node[key]);
       while (f && !(f.memoizedProps && 'charts' in f.memoizedProps)) f = f.return;
       const p = f?.memoizedProps;
       return Boolean(p && p.charts.length === 2 && p.audioBuffer && p.audioBuffer.byteLength === ${wavBytesFor(11)});
@@ -910,6 +954,178 @@ async function main() {
     await assertSingle('song B after error song', { lead: 2, note: 845 / 384, seconds: 14 });
     swapReads = await evaluate("window.__readCalls.filter((p) => p === 'cache:swap_audio').length");
     assert.equal(swapReads, 6, 'song swap after error reloads the new song cache');
+
+    // Existing SW files win for human preview, even for takes generated with
+    // Melsplit and while the Separation tab still shows that model's tables.
+    await evaluate(`window.unmount();`);
+    await evaluate(`(async () => { window.__swFixture = await window.buildSWFixture(); window.mount(window.__swFixture); })()`);
+    await clickPart('vocals');
+    await clickTake('Vocals Lead 2');
+    await assertSingle('SW preview lead 2', { lead: 2, note: 845 / 384, seconds: 10 });
+    const pickStem = async (id, shift = false) => {
+      await waitFor(`document.querySelector('.stage-stems [data-stem="${id}"]:not(:disabled)')`, 'enabled stem ' + id);
+      return evaluate(`document.querySelector('.stage-stems [data-stem="${id}"]:not(:disabled)').dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: ${shift} }))`);
+    };
+    const waitSW = (suffix) => waitFor(`(() => {
+      const s = window.__highway?.engine?.stream;
+      return s && s.key.startsWith('[') && s.key.endsWith(${JSON.stringify(suffix)}) ? s.key : '';
+    })()`, 'SW audio stream ' + suffix);
+    const samplesAt = (sample) => evaluate(`(() => {
+      const s = window.__highway.engine.stream;
+      const pcm = s.open(${sample}).render(16);
+      return { left: [...pcm.left], right: [...pcm.right] };
+    })()`);
+    await pickStem('vocals');
+    await waitSW('|vocals|2|0');
+    let swSamples = await samplesAt(2 * RATE + 137);
+    assert.ok(swSamples.left.every((v) => Math.abs(v - 0.25) < 1 / 32768), 'preview plays the real SW vocal over a silent source song: ' + JSON.stringify(swSamples));
+    assert.deepEqual(swSamples.left, swSamples.right, 'SW stereo decode is preserved');
+    assert.ok((await samplesAt(137)).left.every((v) => v === 0), 'SW audio gains the active take lead-in exactly once');
+    for (const [id, value] of [['guitar', 4096], ['drums', 1024], ['other', 512], ['piano', 256], ['bass', 2048], ['vocals', 8192]]) {
+      await pickStem(id);
+      await waitSW('|' + id + '|2|0');
+      assert.ok((await samplesAt(2 * RATE + 137)).left.every((v) => Math.abs(v - value / 32768) < 1 / 32768), id + ' plays its own SW file');
+      assert.equal(await evaluate(`window.__readCalls.includes('sw:sw_fixture:${id}')`), true, id + ' is read from the SW audio file');
+    }
+    const projectWithSW = await fiberProject('.single-preview');
+    assert.ok(projectWithSW, 'SW preview keeps its project');
+    await pickStem('bass', true);
+    await waitSW('|bass+vocals|2|0');
+    assert.ok((await samplesAt(2 * RATE + 137)).left.every((v) => Math.abs(v - 0.3125) < 1 / 32768), 'shift-click sums the actual vocal and bass files');
+    await clickTake('Vocals Zero');
+    await waitSW('|bass+vocals|0|0');
+    assert.ok((await samplesAt(137)).left.every((v) => Math.abs(v - 0.3125) < 1 / 32768), 'take switches realign the existing SW files');
+    await pickStem('mix');
+    await waitFor('!window.__highway.engine.stream', 'Mix returns to the full song');
+
+    // The same hook drives compare, and files remain playable without tables.
+    await pickStem('vocals');
+    await checkTake('Vocals Zero');
+    await clickPart('guitar');
+    await checkTake('Guitar Zero');
+    await waitFor('document.querySelector(".joined-compare-shell")', 'SW compare opened');
+    await waitFor(`(() => {
+      const node = document.querySelector('.joined-compare-shell');
+      const k = node && Object.keys(node).find((k) => k.startsWith('__reactFiber$'));
+      let f = k ? window.currentFiber(node[k]) : null;
+      while (f && !(f.memoizedProps && 'charts' in f.memoizedProps)) f = f.return;
+      const s = f?.memoizedProps?.audioStream;
+      return s && s.key.startsWith('[') && Math.abs(s.open(137).render(1).left[0] - 0.25) < 1 / 32768;
+    })()`, 'compare uses SW files too');
+    await evaluate(`window.unmount();`);
+    await evaluate(`(async () => { window.mount(await window.buildSWFixture({ id: 'files_only', tables: false })); })()`);
+    await waitFor('document.querySelector(".single-preview .transport-btn:not(:disabled)")', 'files-only preview ready');
+    await pickStem('guitar');
+    await waitSW('|guitar|0|0');
+    assert.ok((await samplesAt(137)).left.every((v) => Math.abs(v - 0.125) < 1 / 32768), 'SW audio does not depend on mel tables');
+
+    // Long songs use bounded engine-cache windows, including pause/seek and
+    // the media element's mute, rather than reading whole stem files.
+    await evaluate(`window.unmount(); window.__windowCalls = []; window.__readCalls = [];`);
+    await evaluate(`(async () => { window.mount(await window.buildSWFixture({ id: 'streamed_sw', streamed: true })); })()`);
+    await clickPart('vocals');
+    await clickTake('Vocals Stream 3');
+    await assertSingle('streamed SW preview', { lead: 3, note: 1229 / 384, seconds: 11, stream: true });
+    await pickStem('vocals');
+    await waitSW('|vocals|3|0');
+    await evaluate(`window.__highway.engine.seek(4); window.__highway.engine.play();`);
+    await waitFor('Boolean(window.__highway.engine.media.muted && window.__highway.engine.voice)', 'streamed SW replaces the full song');
+    assert.ok((await samplesAt(4 * RATE)).left.every((v) => Math.abs(v - 0.25) < 1 / 32768), 'windowed preview reads real SW samples');
+    for (const [id, value] of [['other', 512], ['piano', 256]]) {
+      await pickStem(id);
+      await waitSW('|' + id + '|3|0');
+      await waitFor(`window.__windowCalls.some((r) => r.source.path === 'sw:streamed_sw:${id}')`, id + ' SW window requested');
+      await waitFor('Boolean(window.__highway.engine.media.muted && window.__highway.engine.voice)', id + ' SW voice playing');
+      assert.ok((await samplesAt(4 * RATE)).left.every((v) => Math.abs(v - value / 32768) < 1 / 32768), id + ' plays through SW file windows');
+    }
+    assert.equal(await evaluate(`window.__readCalls.some((p) => p.startsWith('sw:streamed_sw:'))`), false, 'long-song SW files never cross IPC whole');
+    assert.equal(await evaluate(`window.__windowCalls.some((r) => r.source.kind === 'engine-cache' && r.source.path === 'sw:streamed_sw:vocals')`), true, 'window decodes target the SW file');
+    await evaluate('window.__highway.engine.pause();');
+    await pickStem('mix');
+    await evaluate('window.__highway.engine.play();');
+    await waitFor('!window.__highway.engine.media.muted', 'streamed Mix restores the song');
+
+    // Files deleted after their metadata was saved must not leave a spinner
+    // or keep the previous song's stem. Both decode paths fall back.
+    for (const streamed of [false, true]) {
+      await evaluate(`window.unmount();`);
+      await evaluate(`(async () => { window.mount(await window.buildSWFixture({ id: 'broken_${streamed}', broken: true, streamed: ${streamed} })); })()`);
+      await clickPart('vocals');
+      await clickTake(streamed ? 'Vocals Stream 3' : 'Vocals Lead 2');
+      await waitFor('document.querySelector(".single-preview .transport-btn:not(:disabled)")', 'broken SW preview ready');
+      await pickStem('vocals');
+      if (streamed) {
+        await waitSW('|vocals|3|0');
+        await evaluate('window.__highway.engine.seek(4); window.__highway.engine.play();');
+      }
+      await waitFor(`window.__highway?.engine?.stream?.key?.startsWith('tables:')`, 'missing SW file falls back to native tables');
+      await evaluate('window.__highway.engine.pause();');
+    }
+    console.log('Real preview SW files: priority, combinations, lead-ins, compare, files without tables, streaming/mute and removed-file fallback passed');
+
+    // A slow SW read from the song just left must never replace the next
+    // song's native stream when it finally completes.
+    await evaluate(`window.unmount();`);
+    await evaluate(`(async () => {
+      const fixture = await window.buildSWFixture({ id: 'delayed_sw' });
+      let release;
+      const wait = new Promise((resolve) => { release = resolve; });
+      window.__releaseSW = release;
+      window.__readHooks['sw:delayed_sw:vocals'] = [{ wait, data: window.__cacheFiles['sw:delayed_sw:vocals'] }];
+      window.mount(fixture);
+    })()`);
+    await clickPart('vocals');
+    await clickTake('Vocals Zero');
+    await pickStem('vocals');
+    await waitFor(`window.__readCalls.includes('sw:delayed_sw:vocals')`, 'slow SW read started');
+    await evaluate('window.mount(window.__fixture);');
+    await clickPart('guitar');
+    await clickTake('Guitar Zero');
+    await assertSingle('native preview after leaving SW song', { lead: 0, note: 77 / 384, seconds: 8 });
+    await pickStem('guitar');
+    await waitFor(`window.__highway?.engine?.stream?.key === 'tables:0|guitar|0|0'`, 'new song uses its native separation');
+    await evaluate('new Promise((resolve) => { window.__releaseSW(); setTimeout(resolve, 60); })');
+    assert.equal(await evaluate('window.__highway.engine.stream.key'), 'tables:0|guitar|0|0', 'stale SW read cannot overwrite the next song');
+
+    // Optional real SW files: compare the preview against Chromium's own
+    // FLAC decode, sample for sample, at every second across the whole stem.
+    // PREVIEW_STEMS_SAMPLE points to a folder holding other.flac/piano.flac.
+    if (process.env.PREVIEW_STEMS_SAMPLE) {
+      await evaluate('window.unmount();');
+      await evaluate(`(async () => { window.mount(await window.buildSWFixture({ id: 'real_sw', tables: false })); })()`);
+      await clickPart('guitar');
+      await clickTake('Guitar Zero');
+      await assertSingle('real SW files fixture', { lead: 0, note: 77 / 384, seconds: 8 });
+      for (const stem of ['other', 'piano']) {
+        const bytes = await fs.readFile(path.join(path.resolve(process.env.PREVIEW_STEMS_SAMPLE), stem + '.flac'));
+        await win.webContents.executeJavaScript(`window.__cacheFiles['sw:real_sw:${stem}'] = Uint8Array.from(atob('${bytes.toString('base64')}'), (c) => c.charCodeAt(0)).buffer; void 0;`, true);
+        await pickStem(stem);
+        await waitSW('|' + stem + '|0|0');
+        const measured = await evaluate(`(async () => {
+          const ctx = new OfflineAudioContext(2, 1, 44100);
+          const raw = await ctx.decodeAudioData(window.__cacheFiles['sw:real_sw:${stem}'].slice(0));
+          const stream = window.__highway.engine.stream;
+          let error = 0, rawSquares = 0, heardSquares = 0, count = 0, peak = 0;
+          for (let start = 0; start < raw.length; start += 44100) {
+            const n = Math.min(1024, raw.length - start);
+            const got = stream.open(start).render(n);
+            for (let ch = 0; ch < 2; ch++) {
+              const expected = raw.getChannelData(Math.min(ch, raw.numberOfChannels - 1));
+              const heard = ch ? got.right : got.left;
+              for (let i = 0; i < n; i++) {
+                error = Math.max(error, Math.abs(heard[i] - expected[start + i]));
+                rawSquares += expected[start + i] ** 2; heardSquares += heard[i] ** 2;
+                peak = Math.max(peak, Math.abs(heard[i])); count++;
+              }
+            }
+          }
+          return { seconds: raw.duration, maxError: error, sourceRmsDb: 10 * Math.log10(Math.max(1e-40, rawSquares / count)), previewRmsDb: 10 * Math.log10(Math.max(1e-40, heardSquares / count)), peakDb: 20 * Math.log10(Math.max(1e-20, peak)) };
+        })()`);
+        assert.equal(measured.maxError, 0, stem + ' real FLAC samples match the preview exactly');
+        assert.equal(measured.previewRmsDb, measured.sourceRmsDb, stem + ' real FLAC keeps its level in the preview');
+        console.log('Real SW ' + stem + ': ' + JSON.stringify(measured));
+      }
+    }
 
     // Browser-mode bridge (no cache URL path): the same lead-in works through
     // the buffered cache read.

@@ -4578,6 +4578,8 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
     undoEditorChange,
     redoEditorChange,
     demucsArtifacts,
+    stemTablesPath: (artifact, stemSetId) => goneTables.has(tablesKey(artifact, stemSetId))
+      ? "" : artifact?.stemSets?.[stemSetId]?.melTables?.path || "",
     activeDemucsId,
     activeDemucsArtifact,
     currentSourceVariantKey: currentSourceTransform.key,
