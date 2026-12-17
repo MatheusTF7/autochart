@@ -37,6 +37,7 @@ import { GAINS_SUPERSEDED, stemLookGains } from "./stemLook.js";
 import { MIX_GRAPH_COLOR } from "../../data/notePalette.js";
 import { stemParts, stemRowsFor } from "./stemSets.js";
 import { isEditTab } from "./WorkTabs.jsx";
+import { versionLeadInMs } from "../../../shared/projectFile.js";
 
 // A stem file's bytes decoded at the live player's rate.
 async function decodeStemFile(bytes) {
@@ -47,7 +48,7 @@ async function decodeStemFile(bytes) {
 }
 
 function leadInSilenceSecondsFromVersion(version = null) {
-  return (Number(version?.meta?.leadInSilenceMs) || 0) / 1000;
+  return versionLeadInMs(version) / 1000;
 }
 
 function waveformPeaksFromBuffer(buffer, bucketCount = 260) {
@@ -1488,7 +1489,7 @@ export default function PreviewStage({ project, parts = null, ws, highwayRef, on
               playOnReady={comparePlaying}
               className="joined-compare-shell"
               onProgress={regenCompare ? regenProgress : (time, duration) => setCompareProgress({ time, duration })}
-              onPlayingChange={regenCompare ? ws.setPlaying : undefined}
+              onPlayingChange={regenCompare ? ws.setPlaying : setComparePlaying}
             />
           )}
 

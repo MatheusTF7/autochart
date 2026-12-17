@@ -15,6 +15,7 @@ const {
 } = require("../lib/chartTiming.mjs");
 const { finishProcess } = require("../lib/finishProcess.cjs");
 const stemhq = require("../lib/stemhq.cjs");
+const { ENGINE_WINDOWS_VC_RUNTIME, WINDOWS_VC_RUNTIME_FAILURE, classifyEngineRuntimeError } = require("../../electron/runtimeDiagnostics.cjs");
 const {
   DEFAULT_TRANSCRIBER_SETTINGS,
   MD_TIMING_DETECTOR,
@@ -153,7 +154,7 @@ async function resolveGeneratorConfig(generatorId, job = null) {
 // The shared beat finder components every model can use (engine/manifest.json
 // sharedComponents): { mdBeat, beatThis }.
 async function sharedBeatComponents() {
-  const onnxLib = require("../lib/onnx");
+  const onnxLib = loadOnnxLibrary();
   return onnxLib.sharedComponentIds(await loadEngineManifest());
 }
 
@@ -245,6 +246,19 @@ async function chartTimingStats(chartPath) {
   };
 }
 
+function loadOnnxLibrary() {
+  try {
+    return require("../lib/onnx");
+  } catch (error) {
+    const runtimeFailure = classifyEngineRuntimeError(error);
+    if (!runtimeFailure) throw error;
+    const wrapped = new Error(WINDOWS_VC_RUNTIME_FAILURE);
+    wrapped.code = ENGINE_WINDOWS_VC_RUNTIME;
+    wrapped.cause = error;
+    throw wrapped;
+  }
+}
+
 function failedEngineResult(job, jobPath, error, failedStage = "audio") {
   const message = String(error && error.message || error);
   return {
@@ -252,6 +266,7 @@ function failedEngineResult(job, jobPath, error, failedStage = "audio") {
     jobId: job.jobId,
     status: "failed",
     error: message,
+    errorCode: error?.code === ENGINE_WINDOWS_VC_RUNTIME ? error.code : null,
     failedStage,
     generatorId: job.generatorId || null,
     generatorLabel: job.generatorLabel || null,
@@ -292,7 +307,7 @@ async function main() {
   const job = JSON.parse(await fs.readFile(jobPath, "utf8"));
   emit({ type: "stage", stage: "queued", status: "completed", jobId: job.jobId });
 
-  const onnxLib = require("../lib/onnx");
+  const onnxLib = loadOnnxLibrary();
   if (typeof onnxLib.setRuntimeFallbackCallback === "function") {
     onnxLib.setRuntimeFallbackCallback(({ from, reason }) => {
       emit({ type: "runtime_fallback", from, to: "cpu", reason });
@@ -337,7 +352,7 @@ async function main() {
 }
 
 async function onnxSeparate(job, jobPath, { command, generator = null }) {
-  const onnxLib = require("../lib/onnx");
+  const onnxLib = loadOnnxLibrary();
   const separationGenerator = generator || await resolveGeneratorConfig(job.generatorId, job);
   const manifest = await onnxLib.loadModelsManifest(ENGINE_ROOT, job);
   if (!onnxLib.needsStems(manifest)) {
@@ -1224,7 +1239,7 @@ async function adoptLegacyTiming(cacheDir, workspace, timingKey, beatsJsonPath, 
 }
 
 async function onnxDetectBeats(job, jobPath, opts = {}) {
-  const onnxLib = require("../lib/onnx");
+  const onnxLib = loadOnnxLibrary();
   const generator = opts.generator || await resolveGeneratorConfig(job.generatorId, job);
   const settings = opts.settings || normalizeTranscriberSettings(job, generator);
   // Imported chart sync runs no beat model, so it needs no device.
@@ -1571,7 +1586,7 @@ async function songSectionsPass({ job, onnxLib, demucsStage, beatStage, fullMono
 
 async function generateOnnx(job, jobPath, { lifecycle = createGenerationLifecycle({ emit }) } = {}) {
   const generator = await resolveGeneratorConfig(job.generatorId, job);
-  const onnxLib = require("../lib/onnx");
+  const onnxLib = loadOnnxLibrary();
   const outputDir = path.resolve(job.outputDir);
   const logPath = path.join(outputDir, "engine.log");
   let transcriberExecutionProvider = null;
@@ -1881,6 +1896,7 @@ async function generateOnnx(job, jobPath, { lifecycle = createGenerationLifecycl
       jobId: job.jobId,
       status: "failed",
       error: message,
+      errorCode: err?.code === ENGINE_WINDOWS_VC_RUNTIME ? err.code : null,
       failedStage: failure.stage,
       generatorId: job.generatorId,
       generatorLabel: generator.label,
@@ -1937,7 +1953,7 @@ async function generateOnnx(job, jobPath, { lifecycle = createGenerationLifecycl
 // knobs: { [knobName]: 0..6 } (missing = auto), tries: 1..8, seed }.
 async function inpaintOnnx(job, jobPath, { lifecycle = createGenerationLifecycle({ emit }) } = {}) {
   const generator = await resolveGeneratorConfig(job.generatorId, job);
-  const onnxLib = require("../lib/onnx");
+  const onnxLib = loadOnnxLibrary();
   const outputDir = path.resolve(job.outputDir);
   const request = plainObject(job.inpaint);
   const chartText = String(request.chartText || "");
@@ -2040,7 +2056,7 @@ async function inpaintOnnx(job, jobPath, { lifecycle = createGenerationLifecycle
 // { lines: [{ start, end, syllables }] } (seconds; end = a following empty
 // stamp, else null). Returns the lines with per-syllable times and ends.
 async function alignLyricsOnnx(job, jobPath, { lifecycle = createGenerationLifecycle({ emit }) } = {}) {
-  const onnxLib = require("../lib/onnx");
+  const onnxLib = loadOnnxLibrary();
   const generator = await resolveGeneratorConfig(job.generatorId, job);
   const outputDir = path.resolve(job.outputDir);
   const request = plainObject(job.alignLyrics);
@@ -2215,7 +2231,20 @@ async function shutdownAndExit(code) {
 if (require.main === module) main().then(
   (result) => shutdownAndExit(result?.status === "completed" ? 0 : 1),
   (err) => {
-    emit({ type: "error", message: err.message || String(err) });
+    const runtimeFailure = classifyEngineRuntimeError(err, { stderr: "" });
+    if (runtimeFailure) {
+      try {
+        const detail = err?.cause?.stack || err?.stack || err?.message || String(err);
+        process.stderr.write(`${detail}\n`);
+      } catch { /* logs are best effort */ }
+      emit({
+        type: "error",
+        code: runtimeFailure.code,
+        message: WINDOWS_VC_RUNTIME_FAILURE,
+      });
+    } else {
+      emit({ type: "error", message: err.message || String(err) });
+    }
     return shutdownAndExit(1);
   }
 );
