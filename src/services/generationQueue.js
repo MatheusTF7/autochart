@@ -35,8 +35,8 @@ import {
 import { toRomajiLyrics } from "./jaReadings.js";
 import { findSongLyrics, lookupSong, searchLyrics } from "./lyricsLookup.js";
 import { generatorDifficultyIds, readsStems, runStemSetId } from "./projectRun.js";
-import { SEPARATIONS, runSeparation } from "../data/separationChoice.js";
-import { loadStemhqStatus, stemhqStatusNow } from "./stemhqStatus.js";
+import { SEPARATIONS, runSeparation, takesSeparationChoice } from "../data/separationChoice.js";
+import { loadStemhqStatus, stemhqSetupRunning, stemhqStatusNow, whenStemhqSetupEnds } from "./stemhqStatus.js";
 import { NO_LEAD_IN, buildPartJobInput, buildTimedLyricsTake, initialPartSlots, leadInTransform } from "./runInput.js";
 import { recipeRunControls } from "./projectRecipe.js";
 import { hasElectronEngine, isWebApp } from "./runtimeBridge.js";
@@ -1388,6 +1388,18 @@ async function waitForProjects(item) {
   }
 }
 
+// A run whose model can read the SW stems waits out an SW setup (Settings):
+// read meanwhile, the tool isn't ready and the run would quietly use the
+// model's own stems. Stop still ends the wait.
+async function waitForSwSetup(item, run) {
+  if (!takesSeparationChoice(itemGenerator(item, run.part))) return;
+  while (!stopRequested && await stemhqSetupRunning()) {
+    item.stage = msg("Waiting for SW preparation");
+    emit();
+    await Promise.race([whenStemhqSetupEnds(), stopSignal]);
+  }
+}
+
 function pickedLyricSetFromRecord(record, item) {
   const vocals = record?.parts?.vocals;
   const sets = Array.isArray(vocals?.lyricSets) ? vocals.lyricSets : [];
@@ -1562,6 +1574,13 @@ async function runPartJob(item, run) {
   try {
     if (run.part === "vocals") {
       await ensureLyricsReady(item);
+    }
+    await waitForSwSetup(item, run);
+    // Stopped while waiting: don't ask for the tool's answer (main holds it
+    // until the setup ends).
+    if (stopRequested || item.stoppedParts.includes(run.part)) {
+      run.status = "waiting";
+      return;
     }
     const input = await buildJobForRun(item, run);
     await waitForProjects(item);

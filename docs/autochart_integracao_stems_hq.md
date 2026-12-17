@@ -400,14 +400,14 @@ As etapas 3 e 4 são independentes. A 4 dá o ganho de áudio mesmo sem a 3.
 
 ### 9.4. Fora deste plano
 
-- A instalação pela UI e a distribuição: ver o plano da §10.
+- A distribuição do SW pelo app (download gerenciado/Python portátil ou ONNX): ver §10. O atalho local de setup na UI está feito (§10.3.1), mas não encerra essa pendência.
 - A versão web.
 - Opções avançadas (`raw`, `clamp-mask`) na UI.
 - Corrigir no modelo vocal os trechos inteiros marcados como falados (Decida, 53–70 s).
 
 ## 10. Plano futuro: o SW como download do app, sem Python
 
-Hoje o SW depende da ferramenta Python em `tools/autochart-stemhq`, preparada à mão (`python main.py setup`). Isso serviu para testar; para o SW fazer parte do app, ele precisa ser preparado pelo próprio Autochart, como os outros modelos.
+Hoje o SW depende da ferramenta Python em `tools/autochart-stemhq`. Ela pode ser preparada pelo botão local de Settings (§10.3.1) ou pelo comando `python main.py setup`. A distribuição do SW está adiada para versões futuras: o atalho facilita a configuração do código-fonte, mas não torna o SW um download gerenciado pelo app como os outros modelos.
 
 ### 10.1. Dois problemas que não se confundem
 
@@ -428,6 +428,27 @@ Settings baixa um Python portátil, instala PyTorch com CUDA e o audio-separator
 
 - **Prós:** reaproveita a ferramenta como está; a separação não muda.
 - **Contras:** cerca de 8 GB por usuário, só NVIDIA, dependência do PyPI na hora da instalação, e o único componente do app com Python para manter e diagnosticar.
+
+### 10.3.1. Decisão temporária: preparação local por um clique
+
+**Decisão (2026-12-17):** adiar o deploy/distribuição do SW para versões futuras e implementar agora apenas o atalho de preparação da ferramenta existente. É uma medida temporária para quem baixa e configura o código-fonte; **não resolve o problema de distribuição descrito nesta seção** e não significa que a Opção A completa (Python portátil e download gerenciado) foi entregue.
+
+- Em **Settings → Models → Stem separation → Prepare Python environment**, um clique roda `main.py setup` na pasta resolvida por `settings.stemhqFolder`, `AUTOCHART_STEMHQ_DIR` ou `tools/autochart-stemhq` do repositório. O SW aparece junto dos outros modelos no desktop, inclusive quando faltam requisitos; `tools/` continua fora do instalador.
+- O estado do checkpoint é independente da prontidão do ambiente: a lista mostra download ausente/parcial/completo e o tamanho real dos dois arquivos SW, mesmo que Python ou CUDA estejam ausentes. **Repair environment** revalida/repara as dependências e baixa o modelo caso falte. A reparação também funciona quando o Python selecionado já é o do `.venv`.
+- **Remove SW model** pede confirmação e apaga apenas `models/BS-Roformer-SW.ckpt` e `models/BS-Roformer-SW.yaml`, sem seguir links/junctions. Preserva o ambiente Python, modelos não relacionados, charts e stems das músicas; não recupera os vários GB do `.venv`. A remoção é recusada durante preparação ou geração e atualiza a disponibilidade compartilhada.
+- **Requirements and diagnostics**, junto ao modelo e no painel geral **Diagnostics**, mostra Python compatível, ambiente/pacotes, NVIDIA, CUDA, FFmpeg quando ausente, pasta gravável, espaço livre e checkpoint. Falta de Python, GPU, ferramenta, permissão ou espaço impede oferecer uma preparação inviável; **Check again** detecta requisitos instalados fora do app. A disponibilidade CUDA só é confirmada pelo PyTorch do ambiente preparado. Os requisitos são verificados localmente, sem instalar ou baixar nada.
+- O main procura Python 3.11–3.13 de 64 bits já instalado, incluindo o launcher `py` do Windows. O setup continua criando apenas `.venv/` e `models/` nessa pasta, sem instalar pacotes globalmente. Os pré-requisitos continuam sendo Python, NVIDIA/CUDA 12.6, internet para os downloads e cerca de 15 GB livres.
+- A UI informa execução em andamento e exibe um registro limitado aos últimos 32 mil caracteres de stdout/stderr. Uma única preparação roda por vez, sem shell; os caminhos e argumentos vêm do main, não do renderer. A preparação é recusada enquanto há geração ativa. Durante ela, novas separações SW são bloqueadas e as consultas de disponibilidade não importam DLLs que o pip possa estar substituindo; a verificação final é a exceção.
+- O processo pertence ao main: navegar ou recarregar o renderer recupera o estado e o registro sem iniciar outra instalação. É preciso manter o app aberto até terminar; sair do app encerra a árvore de processos do setup e não há retomada automática depois de fechar. Em caso de falha, o usuário corrige o problema e clica novamente; o setup existente reutiliza os arquivos já presentes.
+- Saída 0 sozinha não basta: o app limpa o status guardado e roda `check` novamente (pacotes, modelo e CUDA). Só então informa sucesso e atualiza a disponibilidade compartilhada por Generate, Library e Settings. Falhas mostram a causa e permitem tentar de novo.
+- Verificação sem downloads/GPU: `npm run test:stemhq-setup` (subprocessos reais e cartão React/Electron com preload; falhas, clique duplicado, log limitado, nova tentativa, navegação, reload e atualização de disponibilidade). O download completo e a inferência real do SW exigem validação manual; `npm run test:stemhq` verifica a integração do engine com split fake quando o ambiente e o Fretformer 3 Guitar estão instalados.
+
+**Retomar obrigatoriamente em versão futura (pendência aberta):**
+
+- [ ] Fazer a prova de viabilidade ONNX da §10.5: paridade, operadores e desempenho CPU/WebGPU.
+- [ ] Decidir ONNX ou Opção A completa e entregar download opcional gerenciado, com integridade, progresso e remoção; eliminar a necessidade de uma pasta Python preparada pelo usuário.
+- [ ] Validar as licenças de redistribuição e builds nativas da §10.6 antes de publicar o SW.
+- [ ] Substituir este atalho temporário pelo fluxo definitivo e atualizar a documentação. Este botão **não encerra** o plano de distribuição.
 
 ### 10.4. Opção B (recomendada): o BS-RoFormer SW em ONNX
 

@@ -1,0 +1,97 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { cancelStemhqSetup, getStemhqDetails, getStemhqSetup, removeStemhqModel, startStemhqSetup } from "../services/stemhqSetup.js";
+import { loadStemhqStatus, setStemhqStatus } from "../services/stemhqStatus.js";
+
+export function useStemhqManagement() {
+  const [details, setDetails] = useState(null);
+  const [setup, setSetup] = useState({ phase: "idle", log: "" });
+  const [checking, setChecking] = useState(true);
+  const [operating, setOperating] = useState("");
+  const [error, setError] = useState("");
+  const alive = useRef(false);
+  const sequence = useRef(0);
+  const pollNow = useRef(() => {});
+  // fresh asks the tool again (it imports torch): Check again, Diagnostics.
+  // Otherwise main's kept answer, as when the page opens or a setup ends
+  // (its final check is kept).
+  const refresh = useCallback(async ({ fresh = false } = {}) => {
+    const seq = ++sequence.current;
+    setChecking(true);
+    try {
+      const next = await getStemhqDetails({ refresh: fresh });
+      if (!alive.current || seq !== sequence.current) return;
+      setDetails(next);
+      // Read during a setup, the tool is "not ready" only for now: Generate
+      // and the queue wait for the setup's own answer instead.
+      if (next && !next.preparing) setStemhqStatus(next);
+      setError("");
+    } catch (err) {
+      if (alive.current && seq === sequence.current) setError(err.message);
+    } finally {
+      if (alive.current && seq === sequence.current) setChecking(false);
+    }
+  }, []);
+  useEffect(() => {
+    alive.current = true;
+    void refresh();
+    let disposed = false;
+    let timer;
+    let previousPhase;
+    // Follows a running setup's log each second; idle, it asks once (a
+    // setup can only start from here, or be running already after a reload).
+    async function poll() {
+      clearTimeout(timer);
+      try {
+        const next = await getStemhqSetup();
+        if (disposed) return;
+        setSetup(next);
+        if (["succeeded", "failed"].includes(next.phase) && previousPhase === "running") void refresh();
+        previousPhase = next.phase;
+        if (next.phase === "running") timer = setTimeout(poll, 1000);
+      } catch (err) {
+        if (!disposed) setError(err.message);
+      }
+    }
+    pollNow.current = () => { if (!disposed) void poll(); };
+    void poll();
+    return () => { disposed = true; alive.current = false; sequence.current++; clearTimeout(timer); pollNow.current = () => {}; };
+  }, [refresh]);
+  async function prepare() {
+    setOperating("preparing");
+    setError("");
+    try {
+      setSetup(await startStemhqSetup());
+      // Generate and the queue hold until the setup's answer (main waits).
+      void loadStemhqStatus({ refresh: true });
+      pollNow.current();
+    }
+    catch (err) { setError(err.message); }
+    finally { if (alive.current) setOperating(""); }
+  }
+  async function cancel() {
+    setError("");
+    try {
+      const next = await cancelStemhqSetup();
+      if (next && alive.current) setSetup(next);
+    } catch (err) {
+      if (alive.current) setError(err.message);
+    }
+  }
+  async function remove() {
+    setOperating("removing");
+    setError("");
+    let failure = "";
+    try {
+      await removeStemhqModel();
+      // A previous successful setup is no longer the current model state.
+      setDetails((current) => current ? { ...current, ready: false, model: { ...current.model, downloaded: false, partial: false, bytes: 0 } } : current);
+      setStemhqStatus({ ...(details || {}), ready: false });
+    } catch (err) { failure = err.message; }
+    finally {
+      // Removal forgets main's kept answer: this asks the tool again.
+      await refresh();
+      if (alive.current) { setOperating(""); if (failure) setError(failure); }
+    }
+  }
+  return { details, setup, checking, operating, error, refresh, prepare, cancel, remove, preparing: operating === "preparing" || setup.phase === "running" };
+}

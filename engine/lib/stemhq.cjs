@@ -278,6 +278,10 @@ function checkTool(toolDir, { timeoutMs = 120000, env = process.env } = {}) {
         gpu: report.packages?.gpu || null,
         torch: report.packages?.torch || null,
         tool: report.tool || null,
+        packagesReady: Boolean(report.packages),
+        cudaAvailable: report.packages ? Boolean(report.packages.cuda) : null,
+        problemCode: report.problemCode || null,
+        ffmpeg: report.ffmpeg || null,
       });
     });
   });

@@ -193,6 +193,16 @@ contextBridge.exposeInMainWorld("autochart", {
     cancelAudioWindows: (payload) => invoke("engine:cancelAudioWindows", payload),
     seedSeparation: (payload) => invoke("engine:seedSeparation", payload),
     stemhqStatus: (options) => invoke("engine:stemhqStatus", options),
+    stemhqSetup: () => invoke("engine:stemhqSetup"),
+    stemhqSetupStatus: () => invoke("engine:stemhqSetupStatus"),
+    stemhqCancelSetup: () => invoke("engine:stemhqCancelSetup"),
+    stemhqDetails: (options) => invoke("engine:stemhqDetails", options),
+    stemhqRemoveModel: () => invoke("engine:stemhqRemoveModel"),
+    onStemhqSetupChange: (callback) => {
+      const listener = (_event, payload) => callback(payload);
+      ipcRenderer.on("engine:stemhqSetupChange", listener);
+      return () => ipcRenderer.removeListener("engine:stemhqSetupChange", listener);
+    },
     onJobEvent: (callback) => {
       const listener = (_event, payload) => callback(payload);
       ipcRenderer.on("engine:jobEvent", listener);

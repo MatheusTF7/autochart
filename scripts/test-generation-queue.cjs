@@ -49,6 +49,8 @@ async function main() {
   // Lookups for the song a project sends to sing without lyrics.
   let deltaLyricsRequests = 0;
   let stemhqReadyNow = false;
+  // The SW setup (Settings) as main reports it: idle until step 16 runs one.
+  let swSetupPhase = "idle";
   let win;
   let exportTaken = new Set();
   const audio = await fs.readFile(path.join(ROOT, "fixtures/demo/autochart-demo-30s.wav"));
@@ -154,6 +156,7 @@ async function main() {
     }));
     // The BS-RoFormer SW tool: not set up until step 15 says it is.
     ipcMain.handle("engine:stemhqStatus", () => ({ ready: stemhqReadyNow }));
+    ipcMain.handle("engine:stemhqSetupStatus", () => ({ phase: swSetupPhase, log: "" }));
     ipcMain.handle("engine:keepAwake", (_event, on) => {
       awake.push(on);
     });
@@ -788,10 +791,44 @@ async function main() {
     await waitFor(async () => (await consoleChecked()) === "Melsplit", "drums back on Melsplit in the console");
     await evaluate('document.querySelector(".rail-item[title=Library]").click()');
     await waitFor(async () => /Melsplit$/.test(await evaluate(`${gearOf("drums")}?.title || ""`)), "the queue follows the console's pick");
+    console.log("queue separation: picked in the part settings where the model takes it, named on the gear, one pick with the project's console passed");
+
+    // 16. While an SW setup runs (Settings), a queued run of a model that
+    // reads mel stems waits instead of quietly running on Melsplit, and
+    // starts on SW once the setup ends.
+    await evaluate(`document.querySelector('.q-row[data-song-id="delta"] .q-row-title').click()`);
+    await waitFor(() => evaluate(`Boolean(${pill("Drums")})`), "Delta's project for the SW setup");
+    await openPart("Drums");
+    await evaluate(`[...document.querySelectorAll(".separation-field [role=radio]")].find(b => b.textContent.trim() === "BS-RoFormer SW").click()`);
+    await waitFor(async () => (await consoleChecked()) === "BS-RoFormer SW", "drums on SW for the setup check");
+    for (const name of ["Easy", "Medium", "Hard", "Expert"]) {
+      const want = name === "Medium" || name === "Hard";
+      if ((await pressed()).includes(name) !== want) await evaluate(`${diffSeg(name)}.click()`);
+    }
+    await waitFor(async () => JSON.stringify(await pressed()) === JSON.stringify(["Medium", "Hard"]), "Medium and Hard picked for drums");
+    swSetupPhase = "running";
+    const jobsBeforeSetup = jobs.length;
+    await click("Generate 2 difficulties");
+    const deltaStage = () => evaluate(`window.__queueTest.getQueue().items.find(i => i.songId === "delta")?.stage || ""`);
+    await waitFor(async () => (await deltaStage()) === "Waiting for SW preparation", "the run waits for the SW setup");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal(jobs.length, jobsBeforeSetup, "a run reached the engine during the SW setup");
+    swSetupPhase = "succeeded";
+    win.webContents.send("engine:stemhqSetupChange", { phase: "succeeded", status: { ready: true } });
+    await expectJobs(jobsBeforeSetup + 1, "the run starts once the setup ends");
+    assert.equal(jobs[jobsBeforeSetup].payload.part, "drums");
+    assert.equal(jobs[jobsBeforeSetup].payload.separation?.backend, "stemhq", "the run kept its SW pick through the setup");
+    finish(jobs[jobsBeforeSetup]);
+    await expectJobs(jobsBeforeSetup + 2, "the second difficulty");
+    finish(jobs[jobsBeforeSetup + 1]);
+    await waitFor(() => evaluate(`!window.__queueTest.getQueue().running`), "the queue done after the setup");
+    await evaluate(`[...document.querySelectorAll(".separation-field [role=radio]")].find(b => b.textContent.trim() === "Melsplit").click()`);
+    await evaluate('document.querySelector(".rail-item[title=Library]").click()');
+    console.log("SW setup: a queued SW run waits for it and starts on SW passed");
+
     stemhqReadyNow = false;
     await evaluate(`window.__queueTest.loadStemhqStatus({ refresh: true }).then(() => true)`);
     await waitFor(() => evaluate(`!document.querySelector('.q-part[data-part="vocals"] .q-part-gear')`), "no vocals gear once the tool isn't ready");
-    console.log("queue separation: picked in the part settings where the model takes it, named on the gear, one pick with the project's console passed");
 
     assert.deepEqual(errors, [], "renderer errors");
     console.log("generation queue: multi-part panel, lyrics, song-by-song, pause, auto-save, recovery and restore passed");

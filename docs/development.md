@@ -22,6 +22,18 @@ Python runtime, account, or private download server is required. Model files
 are excluded from the source repository. The app locates installed models in
 the storage folder selected during setup.
 
+The optional experimental BS-RoFormer SW separator has separate requirements:
+installed 64-bit Python 3.11–3.13, NVIDIA/CUDA 12.6, internet and about 15 GB free.
+With `tools/autochart-stemhq` present, open **Settings → Models → Stem separation →
+Prepare Python environment**. The app runs the tool's existing setup in its
+own folder, shows its log and checks readiness afterwards; keep Autochart open
+until it finishes. The model list shows its downloaded size and offers repair,
+removal and requirement diagnostics (also in the main Diagnostics panel).
+Removing SW deletes its checkpoint/config only; the Python environment and
+song caches stay. See [tool setup](../tools/autochart-stemhq/README.md).
+This is a temporary convenience for source checkouts. SW packaging/downloads
+and the ONNX alternative remain [future work](autochart_integracao_stems_hq.md#1031-decisão-temporária-preparação-local-por-um-clique).
+
 Development launches can use your ordinary Autochart profile. To keep testing
 separate, set `AUTOCHART_USER_DATA` to a dedicated test directory and select
 separate project, model, and cache storage during setup. Do not point cleanup

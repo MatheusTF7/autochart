@@ -761,7 +761,42 @@ function registerIpcHandlers() {
   // Whether the BS-RoFormer SW separation can run here (electron/stemhqTool.cjs).
   ipcMain.handle("engine:stemhqStatus", async (_event, options = {}) => {
     const refresh = Boolean(options && typeof options === "object" && options.refresh);
-    return stemhqTool.stemhqStatus(await readAppSettings(), { refresh });
+    // Generate and the Library queue wait out a running SW setup rather than
+    // read "not ready" and run on the model's own stems meanwhile.
+    return stemhqTool.stemhqStatus(await readAppSettings(), { refresh, duringSetup: "wait" });
+  });
+  // A finished SW setup changes the tool's answer for Generate and the
+  // Library queue too, not just Settings: tell every window.
+  stemhqTool.setup.subscribe((snapshot) => {
+    const payload = stemhqTool.setupChangePayload(snapshot);
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) win.webContents.send("engine:stemhqSetupChange", payload);
+    }
+  });
+  ipcMain.handle("engine:stemhqSetupStatus", (event) => {
+    if (!BrowserWindow.fromWebContents(event.sender)) throw new Error("Unknown sender.");
+    return stemhqTool.setup.snapshot();
+  });
+  ipcMain.handle("engine:stemhqDetails", async (event, options) => {
+    if (!BrowserWindow.fromWebContents(event.sender)) throw new Error("Unknown sender.");
+    const refresh = Boolean(options && typeof options === "object" && options.refresh);
+    return stemhqTool.inspectTool(await readAppSettings(), { refresh });
+  });
+  ipcMain.handle("engine:stemhqRemoveModel", async (event) => {
+    if (!BrowserWindow.fromWebContents(event.sender)) throw new Error("Unknown sender.");
+    return stemhqTool.removeModel(await readAppSettings(), {
+      isBusy: () => engineManager.hasActiveJobs() || stemhqTool.setup.snapshot().phase === "running",
+    });
+  });
+  ipcMain.handle("engine:stemhqCancelSetup", (event) => {
+    if (!BrowserWindow.fromWebContents(event.sender)) throw new Error("Unknown sender.");
+    return stemhqTool.setup.cancel();
+  });
+  ipcMain.handle("engine:stemhqSetup", async (event) => {
+    if (!BrowserWindow.fromWebContents(event.sender)) throw new Error("Unknown sender.");
+    const settings = await readAppSettings();
+    if (engineManager.hasActiveJobs()) throw new Error("Wait for generation to finish before preparing SW.");
+    return stemhqTool.setup.start(settings);
   });
 
   // Renderer counts (edit sessions, timed-lyrics takes): one payload from a
@@ -1473,6 +1508,7 @@ if (hasSingleInstanceLock) {
   // with the app: its engine child is killed instead of outliving it.
   app.on("before-quit", () => {
     quitRequested = true;
+    stemhqTool.setup.stop();
     windowDecoder.cancelAll();
     engineManager.cancelAllJobs();
   });

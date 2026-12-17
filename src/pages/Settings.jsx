@@ -38,8 +38,8 @@ import {
 import { NOTICE_LINKS, openNotice } from "../services/notices.js";
 import { SITE_LINKS } from "../data/siteLinks.js";
 import { electronPlatform, isWebApp } from "../services/runtimeBridge.js";
-import { loadStemhqStatus } from "../services/stemhqStatus.js";
-import { useStemhqStatus } from "../hooks/useStemhqStatus.js";
+import { useStemhqManagement } from "../hooks/useStemhqManagement.js";
+import { StemhqModel, StemhqDiagnostics } from "../components/StemhqModels.jsx";
 
 const EMPTY_SETTINGS = {
   setupComplete: false,
@@ -231,7 +231,7 @@ function WebHardwareDetails({ hardware }) {
 
 // Model file checks, hardware, and the folders the scan looked in. Opens over
 // the page so the main cards keep their layout.
-function DiagnosticsSheet({ setup, hardware, busy, onCheck, onClose }) {
+export function DiagnosticsSheet({ setup, hardware, stemhq, busy, onCheck, onClose }) {
   const components = setup?.components || [];
   const chartComponents = components.filter((component) => component.kind === "chart-model");
   const runtimeComponents = components.filter((component) => component.kind === "runtime");
@@ -276,6 +276,7 @@ function DiagnosticsSheet({ setup, hardware, busy, onCheck, onClose }) {
           {[...chartComponents, ...runtimeComponents].map((component) => (
             <ComponentCard key={component.id} component={component} />
           ))}
+          {!isWebApp() && stemhq && <StemhqDiagnostics management={stemhq} />}
           {hardware && isWebApp() && <WebHardwareDetails hardware={hardware} />}
           {hardware && !isWebApp() && (
             <div className="hardware-details">
@@ -303,72 +304,8 @@ function DiagnosticsSheet({ setup, hardware, busy, onCheck, onClose }) {
   );
 }
 
-// The BS-RoFormer SW separation tool (electron/stemhqTool.cjs): whether it
-// can separate here, and where it is. Only shown where the tool is in place
-// (desktop, local use); Generate offers it per part once it's ready.
-function stemhqStatusText(status) {
-  if (status === undefined) return t("Checking…");
-  if (status.ready) return status.gpu ? t("Ready on {gpu}", { gpu: status.gpu }) : t("Ready");
-  if (status.problem === "not-set-up") return t("Not set up yet: run “python main.py setup” in its folder");
-  return t("Can't separate here: {problem}", { problem: status.problem || t("unknown problem") });
-}
-
-const STEMHQ_EXPORT_HELP = msg("With Mute a part on a miss on, each part's file is the BS-RoFormer SW stem. A song without them is separated first, about a minute for a 5-minute song. Off, the export uses the model's stems.");
-
-function StemhqCard({ home, settings, onChange }) {
-  const status = useStemhqStatus();
-  // The card stays while a check is out, once the tool was found.
-  const [toolDir, setToolDir] = useState("");
-  useEffect(() => {
-    if (status?.installed) setToolDir(status.toolDir || "");
-  }, [status]);
-  if (!toolDir && !status?.installed) return null;
-  const checking = status === undefined;
-  return (
-    <section className="settings-card settings-stemhq" aria-labelledby="settings-stemhq-title">
-      <div className="settings-card-head">
-        <h2 className="settings-card-title" id="settings-stemhq-title">{t("Stem separation")}</h2>
-        <span className="settings-card-hint">BS-RoFormer SW</span>
-      </div>
-      <div className="folder-list">
-        <div className="folder-row">
-          <div className="folder-row-copy">
-            <b className={status?.ready || checking ? "" : "warn"} role="status">{stemhqStatusText(status)}</b>
-            <span className="folder-path" title={toolDir}>{shortPath(toolDir, home)}</span>
-          </div>
-          <div className="folder-row-actions">
-            <button
-              className="settings-secondary"
-              onClick={() => void loadStemhqStatus({ refresh: true })}
-              disabled={checking}
-            >
-              {checking ? t("Checking…") : t("Check again")}
-            </button>
-          </div>
-        </div>
-        <div className="folder-option">
-          <span id="settings-stemhq-export">{t("Use SW stems in exports")}</span>
-          <i className="ms-info" role="img" aria-label={t(STEMHQ_EXPORT_HELP)} title={t(STEMHQ_EXPORT_HELP)}>
-            <I.info />
-          </i>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={settings.stemhqExport !== false}
-            aria-labelledby="settings-stemhq-export"
-            className={"model-switch" + (settings.stemhqExport !== false ? " on" : "")}
-            onClick={() => onChange({ stemhqExport: settings.stemhqExport === false })}
-          >
-            <span className="model-switch-knob" aria-hidden="true" />
-          </button>
-        </div>
-      </div>
-      <p className="settings-card-sub">{t("Fretformer 3 and Vocals models can read their stems from it: pick it per part in Generate.")}</p>
-    </section>
-  );
-}
-
 export default function Settings() {
+  const stemhq = useStemhqManagement();
   const [settings, setSettingsState] = useState(() => lastLoaded.settings || EMPTY_SETTINGS);
   const [setup, setSetupState] = useState(() => lastLoaded.setup);
   const [hardware, setHardwareState] = useState(() => lastLoaded.hardware);
@@ -967,6 +904,7 @@ export default function Settings() {
 
             <div className="model-list">
               {MODEL_GENERATIONS.map(modelGroup)}
+              {!web && <StemhqModel management={stemhq} settings={settings} busy={Boolean(busy)} onChange={(patch) => void updateModelPreference(patch)} />}
             </div>
 
             {(busy.startsWith("installing-") || installProgress) && <InstallProgress progress={installProgress} />}
@@ -1111,8 +1049,6 @@ export default function Settings() {
               : hardware?.fallbackReason && <p className="settings-card-sub warn">{hardware.fallbackReason}</p>}
           </section>
 
-          {!isWebApp() && <StemhqCard home={home} settings={settings} onChange={(patch) => void updateModelPreference(patch)} />}
-
           {/* The browser version downloads songs, so it says in what form. */}
           {isWebApp() && (
             <section className="settings-card settings-export" aria-labelledby="settings-export-title">
@@ -1214,8 +1150,9 @@ export default function Settings() {
           <DiagnosticsSheet
             setup={setup}
             hardware={hardware}
+            stemhq={stemhq}
             busy={busy}
-            onCheck={() => loadAll({ fresh: true })}
+            onCheck={() => Promise.all([loadAll({ fresh: true }), ...(!web ? [stemhq.refresh({ fresh: true })] : [])])}
             onClose={() => setDiagnosticsOpen(false)}
           />
         )}

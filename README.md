@@ -204,6 +204,15 @@ npm run electron:dev
 To package, run `npm run dist:linux`, `dist:win`, or `dist:mac` on that system.
 See [development](docs/development.md) for the rest.
 
+For the optional experimental **BS-RoFormer SW** separator, open
+**Settings → Models → Stem separation → Prepare Python environment** in the desktop app.
+This local setup requires installed 64-bit Python 3.11–3.13, NVIDIA/CUDA 12.6,
+internet and about 15 GB free. It is a temporary shortcut for source checkouts;
+SW distribution remains planned for a future release. The model list also
+shows its downloaded size, repair/removal controls and requirement diagnostics. See the
+[tool setup](tools/autochart-stemhq/README.md) and
+[open distribution plan](docs/autochart_integracao_stems_hq.md#1031-decisão-temporária-preparação-local-por-um-clique).
+
 ### Keeping the models local
 
 The models are downloaded from Hugging Face, pinned to fixed revisions in

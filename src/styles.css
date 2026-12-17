@@ -1816,6 +1816,14 @@ button.q-pt:hover { background: color-mix(in srgb, var(--text) 15%, transparent)
   line-height: 1.45;
 }
 .settings-card-sub.warn { color: var(--amber-fg); }
+.stemhq-setup-log { margin-top: 12px; font-size: var(--fs-sm); }
+.stemhq-setup-log pre, .stemhq-live-log { max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: var(--fs-sm); }
+.stemhq-model-tools { display: flex; align-items: start; flex-wrap: wrap; gap: 12px; margin-top: 12px; }
+.stemhq-model-tools > details { flex: 1; min-width: 180px; font-size: var(--fs-sm); }
+.stemhq-diagnostics { margin-top: 12px; min-width: 0; }
+.stemhq-diagnostics .hardware-details b { overflow-wrap: anywhere; min-width: 0; }
+.stemhq-issues { padding-left: 18px; color: var(--amber-fg); line-height: 1.5; font-size: var(--fs-sm); }
+.stemhq-diagnostics summary, .stemhq-model-tools summary { cursor: pointer; }
 .settings-card-sub code { font-family: var(--font-mono); font-size: var(--fs-sm); overflow-wrap: anywhere; }
 .settings-recovery { flex-direction: row; align-items: center; justify-content: space-between; gap: 16px; }
 
@@ -1991,6 +1999,7 @@ button.q-pt:hover { background: color-mix(in srgb, var(--text) 15%, transparent)
 .model-badge.fretformer-3-drums { background: linear-gradient(135deg, var(--fret-r), var(--fret-y)); }
 .model-badge.vocals-large,
 .model-badge.vocals-small { background: linear-gradient(135deg, var(--purple-bri), var(--fret-r)); }
+.model-badge.stemhq { background: var(--purple-bri); }
 .model-row-name { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
 .model-row-name b { min-width: 0; font-size: var(--fs-base); font-weight: 700; color: var(--text); }
 .model-row-copy small { color: var(--text-dim); font-size: var(--fs-sm); line-height: 1.35; }

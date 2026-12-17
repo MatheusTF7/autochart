@@ -3,7 +3,7 @@
 
 Commands:
   setup     create the private environment (.venv), install the pinned packages,
-            download the model and check CUDA. Run once, by hand.
+            download the model and check CUDA. Run once, from Settings or CLI.
   check     report (JSON on stdout) whether the environment and model are ready.
             Installs nothing.
   separate  separate one song into six 24-bit FLAC stems and a stemhq.json in
@@ -46,6 +46,13 @@ ENV = ROOT / ".venv"
 MODELS = ROOT / "models"
 MODEL = "BS-Roformer-SW.ckpt"
 MODEL_CONFIG = "BS-Roformer-SW.yaml"
+# The files audio-separator 0.49.1 downloads: (bytes, sha256). A file of
+# another size is an interrupted download, never a usable model; setup
+# replaces it. Keep MODEL_SIZES in electron/stemhqTool.cjs in step.
+MODEL_FILES = {
+    MODEL: (699412152, "24e7d35ee9c64415673d3fd33e06a67cac2c103c5df6267ba1576459c775916e"),
+    MODEL_CONFIG: (4653, "b558996f1e25eb48798bd6502505a5de94c4f966d6edfb1a0420f06cc40b501a"),
+}
 AUDIO_SEPARATOR = "0.49.1"
 TORCH = ("torch==2.8.0", "torchvision==0.23.0", "torchaudio==2.8.0")
 TORCH_INDEX = "https://download.pytorch.org/whl/cu126"
@@ -97,8 +104,41 @@ def in_env():
         return False
 
 
-def run(args, **kwargs):
-    return subprocess.run([str(a) for a in args], check=True, **kwargs)
+# Setup's own children (pip, the re-run in .venv): ended with it when the
+# caller goes (watch_parent), so no pip goes on installing into .venv alone.
+CHILDREN = set()
+STOPPING = False
+
+
+def run(args):
+    code = run_child(args)
+    if code:
+        raise subprocess.CalledProcessError(code, [str(a) for a in args])
+
+
+def run_child(args):
+    if STOPPING:  # the caller is gone: start nothing more
+        os._exit(130)
+    proc = subprocess.Popen([str(a) for a in args])
+    CHILDREN.add(proc)
+    try:
+        return proc.wait()
+    finally:
+        CHILDREN.discard(proc)
+
+
+def end_children():
+    global STOPPING
+    STOPPING = True
+    for proc in list(CHILDREN):
+        try:
+            if os.name == "nt":
+                # pip's own children too: Windows doesn't end them with it.
+                subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
+            else:
+                proc.kill()
+        except OSError:
+            pass
 
 
 # --- files ------------------------------------------------------------------
@@ -134,8 +174,28 @@ def model_hash(name):
     return value
 
 
+def model_file_complete(name):
+    path = MODELS / name
+    return path.is_file() and path.stat().st_size == MODEL_FILES[name][0]
+
+
 def model_files_present():
-    return all((MODELS / f).is_file() and (MODELS / f).stat().st_size > 0 for f in (MODEL, MODEL_CONFIG))
+    return all(model_file_complete(name) for name in MODEL_FILES)
+
+
+def drop_incomplete_models():
+    """Deletes model files of the wrong size, so the library downloads them again
+    (it skips a file that exists, whole or not)."""
+    for name in MODEL_FILES:
+        path = MODELS / name
+        if path.exists() and not model_file_complete(name):
+            log(f"[setup] {name} is incomplete ({path.stat().st_size} bytes, expected {MODEL_FILES[name][0]}): downloading it again")
+            path.unlink()
+
+
+def damaged_models():
+    """Names of the (complete-size) model files whose sha256 isn't the expected one."""
+    return [name for name, (_size, sha) in MODEL_FILES.items() if model_hash(name) != sha]
 
 
 def write_atomic(path, text):
@@ -177,37 +237,58 @@ def probe_env():
 
 def setup(_args):
     """Creates .venv and installs into it only: the global Python is left alone."""
-    if not in_env():
-        if sys.version_info[:2] not in PYTHONS or sys.maxsize <= 2 ** 32:
-            raise StemHQError("python", "Use 64-bit Python 3.11, 3.12 or 3.13 (Windows: py -3.13 main.py setup).")
-        if not env_python().is_file():
-            log(f"[setup] creating {ENV}")
-            venv.EnvBuilder(with_pip=True).create(ENV)
+    if sys.version_info[:2] not in PYTHONS or sys.maxsize <= 2 ** 32:
+        raise StemHQError("python", "Use 64-bit Python 3.11, 3.12 or 3.13 (Windows: py -3.13 main.py setup).")
+    if not env_python().is_file():
+        log(f"[setup] creating {ENV}")
+        venv.EnvBuilder(with_pip=True).create(ENV)
+    info, problem = probe_env()
+    if problem and "No module named 'audioread'" in problem:
+        run([env_python(), "-m", "pip", "install", "audioread"])
         info, problem = probe_env()
-        if problem and "No module named 'audioread'" in problem:
-            run([env_python(), "-m", "pip", "install", "audioread"])
-            info, problem = probe_env()
+    if problem:
+        log(f"[setup] installing packages into .venv ({problem}); this downloads several GB")
+        py = env_python()
+        run([py, "-m", "pip", "install", "--upgrade", "pip", "setuptools", "wheel"])
+        run([py, "-m", "pip", "install", *TORCH, "--index-url", TORCH_INDEX])
+        run([py, "-m", "pip", "install", f"audio-separator[gpu]=={AUDIO_SEPARATOR}", "imageio-ffmpeg", "audioread", *TORCH])
+        run([py, "-m", "pip", "check"])
+        info, problem = probe_env()
         if problem:
-            log(f"[setup] installing packages into .venv ({problem}); this downloads several GB")
-            py = env_python()
-            run([py, "-m", "pip", "install", "--upgrade", "pip", "setuptools", "wheel"])
-            run([py, "-m", "pip", "install", *TORCH, "--index-url", TORCH_INDEX])
-            run([py, "-m", "pip", "install", f"audio-separator[gpu]=={AUDIO_SEPARATOR}", "imageio-ffmpeg", "audioread", *TORCH])
-            run([py, "-m", "pip", "check"])
-            info, problem = probe_env()
-            if problem:
-                raise StemHQError("environment", f"The environment still fails its check: {problem}")
-        else:
-            log("[setup] packages already installed")
-        return subprocess.call([str(env_python()), str(Path(__file__).resolve()), "setup"])
+            raise StemHQError("environment", f"The environment still fails its check: {problem}")
+    else:
+        log("[setup] packages already installed")
+    if not in_env():
+        parent = ["--parent-pid", str(_args.parent_pid)] if getattr(_args, "parent_pid", None) else []
+        return run_child([env_python(), Path(__file__).resolve(), "setup", *parent])
 
-    # In .venv: fetch the model and load it once on the GPU.
+    # In .venv: fetch the model (replacing an interrupted download), check it
+    # byte for byte, and load it once on the GPU.
     ffmpeg = resolve_ffmpeg(None)
     log(f"[setup] ffmpeg: {ffmpeg}")
-    separator, device = load_separator(allow_download=True)
+    MODELS.mkdir(exist_ok=True)
+    for attempt in range(2):
+        drop_incomplete_models()
+        failure = None
+        try:
+            separator, device = load_separator(allow_download=True)
+            del separator
+        except StemHQError:
+            raise  # CUDA and the like: not the files' fault
+        except Exception as exc:  # noqa: BLE001 - a damaged file fails to load
+            failure = exc
+        damaged = [] if FAKE else [name for name in MODEL_FILES if not model_file_complete(name)] or damaged_models()
+        if not damaged:
+            if failure:
+                raise failure
+            break
+        for name in damaged:
+            log(f"[setup] {name} does not match its expected size/sha256: downloading it again")
+            (MODELS / name).unlink(missing_ok=True)
+        if attempt:
+            raise StemHQError("model", f"The downloaded model does not match its expected sha256: {', '.join(damaged)}")
     log(f"[setup] model loaded on {device['name']} ({device['precision']})")
     log(f"[setup] {MODEL} sha256 {model_hash(MODEL)}")
-    del separator
     log("[setup] ready")
     return 0
 
@@ -226,8 +307,19 @@ def check(_args):
         info, problem = probe_env()
         report["packages"] = info
         report["problem"] = problem or (None if report["model"]["present"] else "model not downloaded")
+        report["problemCode"] = ("environment" if not report["venv"] else "packages") if problem else (None if report["model"]["present"] else "model")
         if not problem and info and not info.get("cuda"):
             report["problem"] = "CUDA is not available"
+            report["problemCode"] = "cuda"
+        if not problem:
+            # Reported whatever else is missing; named the problem only when
+            # nothing more basic (CUDA, the model) is.
+            try:
+                report["ffmpeg"] = resolve_ffmpeg(None)
+            except StemHQError as exc:
+                if report["problem"] is None:
+                    report["problem"] = str(exc)
+                    report["problemCode"] = "ffmpeg"
         report["ready"] = report["problem"] is None
     EVENTS.write(json.dumps(report, ensure_ascii=False) + "\n")
     return 0 if report["ready"] else EXIT_NOT_SET_UP
@@ -481,6 +573,7 @@ def watch_parent(pid):
 
     def gone():
         log(f"process {pid} (the caller) is gone, stopping")
+        end_children()
         os._exit(130)
 
     if os.name == "nt":
@@ -518,7 +611,8 @@ def main(argv):
     global EVENTS
     parser = argparse.ArgumentParser(prog="main.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("setup", help="install the environment and model (once)")
+    setup_cmd = commands.add_parser("setup", help="install the environment and model (once)")
+    setup_cmd.add_argument("--parent-pid", type=int, default=None, help="stop (with pip) when this process (the app) ends")
     commands.add_parser("check", help="JSON report: ready or not, installs nothing")
     sep = commands.add_parser("separate", help="separate one song into six FLAC stems")
     sep.add_argument("--input", required=True, help="the song (any format ffmpeg reads)")
@@ -530,6 +624,8 @@ def main(argv):
     if args.command == "check":
         return check(args)
     if args.command == "setup":
+        if args.parent_pid:
+            watch_parent(args.parent_pid)
         return setup(args)
 
     # separate: stdout is the event stream; anything else printed goes to stderr.

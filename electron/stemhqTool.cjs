@@ -3,25 +3,41 @@
 // The BS-RoFormer SW separation tool (tools/autochart-stemhq) as the app
 // sees it: where it is, whether it can separate on this computer, and the
 // separation a job asks the engine for (engine/lib/stemhq.cjs). Desktop only,
-// local use: the tool and its Python environment are set up by hand
-// (tools/autochart-stemhq/README.md) and aren't packaged.
+// local use: Settings can prepare the private Python environment. This is
+// temporary; the tool and its environment still aren't packaged (plan §10).
+const fs = require("fs");
 const path = require("path");
+const { spawn, execFile } = require("child_process");
+const { promisify } = require("util");
 const stemhq = require("../engine/lib/stemhq.cjs");
 
 const ENGINE_ROOT = path.resolve(__dirname, "..", "engine");
 
 // settings.stemhqFolder, else AUTOCHART_STEMHQ_DIR, else the repository's copy.
-function toolDir(settings = {}, env = process.env) {
+function toolDir(settings = {}, env = process.env, fallback = stemhq.defaultToolDir(ENGINE_ROOT)) {
   const configured = String(settings?.stemhqFolder || "").trim() || String(env.AUTOCHART_STEMHQ_DIR || "").trim();
-  return path.resolve(configured || stemhq.defaultToolDir(ENGINE_ROOT));
+  return path.resolve(configured || fallback);
 }
 
 // The check imports torch (a few seconds), so its answer is kept per folder
 // until asked again (refresh) or a separation fails.
 const statusCache = new Map();
 
-async function stemhqStatus(settings = {}, { refresh = false } = {}) {
+// While a setup runs, the tool isn't checked (that would load DLLs while pip
+// replaces them; only the setup's own final check runs). duringSetup says
+// what a caller gets meanwhile: "wait" (Generate and the Library queue: the
+// answer once the setup ends, so no run quietly falls back to the model's own
+// stems), or "now" (Settings, exports: not ready, at once).
+async function stemhqStatus(settings = {}, { refresh = false, allowDuringSetup = false, duringSetup = "now", controller = setup } = {}) {
   const dir = toolDir(settings);
+  if (!allowDuringSetup && controller.snapshot().phase === "running") {
+    if (duringSetup !== "wait") {
+      return { toolDir: dir, installed: fs.existsSync(path.join(dir, "main.py")), ready: false, problem: null, stemSet: stemhq.STEM_SET_ID, preparing: true };
+    }
+    await controller.whenIdle();
+    // The setup's final check is kept; a failed setup forgot it.
+    return stemhqStatus(settings, { duringSetup, controller });
+  }
   if (!refresh && statusCache.has(dir)) return statusCache.get(dir);
   const pending = stemhq.checkTool(dir).then((status) => ({
     ...status,
@@ -40,6 +56,119 @@ function forgetStatus() {
   statusCache.clear();
 }
 
+// A compatible Python found for a folder, kept until a refresh (Settings
+// opening again doesn't probe every interpreter on PATH).
+const pythonCache = new Map();
+function cachedSetupPython(dir, runFile, refresh) {
+  if (runFile || refresh || !pythonCache.has(dir)) {
+    const found = findSetupPython(dir, runFile).catch(() => null);
+    if (!runFile) pythonCache.set(dir, found);
+    return found;
+  }
+  return pythonCache.get(dir);
+}
+
+async function findSetupPython(dir, runFile = promisify(execFile)) {
+  const privatePython = path.join(dir, ".venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
+  const candidates = [
+    [privatePython, []],
+    ...(process.platform === "win32" ? ["3.13", "3.12", "3.11"].map((version) => ["py", [`-${version}`]]) : []),
+    ...["python3.13", "python3.12", "python3.11", "python", "python3"].map((name) => [name, []]),
+  ];
+  const probe = "import sys; assert sys.version_info[:2] in ((3,11),(3,12),(3,13)) and sys.maxsize > 2**32; print(sys.executable)";
+  for (const [command, args] of candidates) {
+    try {
+      const { stdout } = await runFile(command, [...args, "-c", probe], { windowsHide: true, timeout: 10000, maxBuffer: 4096 });
+      const python = stdout.trim();
+      if (path.isAbsolute(python) && fs.existsSync(python)) return python;
+    } catch { /* Try another installed interpreter, including the Windows launcher. */ }
+  }
+  const error = new Error("Install 64-bit Python 3.11, 3.12 or 3.13, then try again.");
+  error.code = "python";
+  throw error;
+}
+
+// The files audio-separator 0.49.1 downloads, by their exact size (sha256 in
+// MODEL_FILES of tools/autochart-stemhq/main.py; keep both in step). A file of
+// another size is an interrupted download: it isn't "downloaded", and setup
+// replaces it.
+const MODEL_SIZES = Object.freeze({ "BS-Roformer-SW.ckpt": 699412152, "BS-Roformer-SW.yaml": 4653 });
+const MODEL_FILES = Object.freeze(Object.keys(MODEL_SIZES));
+function modelInventory(dir, sizes = MODEL_SIZES) {
+  const files = MODEL_FILES.map((name) => {
+    const target = path.join(dir, "models", name);
+    let bytes = 0;
+    try {
+      const stat = fs.statSync(target);
+      if (stat.isFile()) bytes = stat.size;
+    } catch { /* missing */ }
+    return { name, bytes, expectedBytes: sizes[name], complete: bytes === sizes[name] };
+  });
+  const downloaded = files.every((file) => file.complete);
+  const bytes = files.reduce((sum, file) => sum + file.bytes, 0);
+  return { downloaded, partial: !downloaded && bytes > 0, bytes, files };
+}
+
+// Settings' view of the tool. Opening the page reads the kept answer (the
+// check imports torch); refresh (Check again, Diagnostics) asks again. A
+// folder without the tool that nobody configured is a packaged build or a
+// checkout without it: `configured` tells Settings whether to show SW at all,
+// and nothing more is probed.
+async function inspectTool(settings = {}, { refresh = false, runFile, check = stemhqStatus, hardware = require("./hardwareProbe.cjs").probeHardware, modelSizes, env = process.env, fallbackDir } = {}) {
+  const dir = toolDir(settings, env, fallbackDir);
+  const configured = Boolean(String(settings?.stemhqFolder || "").trim() || String(env.AUTOCHART_STEMHQ_DIR || "").trim());
+  const installed = fs.existsSync(path.join(dir, "main.py"));
+  const [status, python, device] = await Promise.all([
+    check(settings, { refresh, duringSetup: "now" }),
+    installed ? cachedSetupPython(dir, runFile, refresh) : null,
+    installed ? hardware(settings) : {},
+  ]);
+  const model = modelInventory(dir, modelSizes);
+  const environmentPresent = fs.existsSync(path.join(dir, ".venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python"));
+  let freeBytes = null;
+  let writable = false;
+  try {
+    fs.accessSync(dir, fs.constants.W_OK);
+    writable = true;
+    const disk = fs.statfsSync(dir);
+    freeBytes = Number(disk.bavail) * Number(disk.bsize);
+  } catch { /* The diagnostics show an unavailable folder/disk check. */ }
+  const requiredBytes = status.packagesReady || status.ready ? (model.downloaded ? 0 : 1.5e9) : 15e9;
+  const platformSupported = ["win32", "linux"].includes(process.platform) && process.arch === "x64";
+  const nvidia = Boolean(device.nvidia?.detected);
+  const enoughSpace = freeBytes == null ? null : freeBytes >= requiredBytes;
+  return {
+    ...status, toolDir: dir, configured, model, environmentPresent, python, freeBytes, requiredBytes, writable, platformSupported, nvidia,
+    gpu: status.gpu || device.nvidia?.gpus?.map((gpu) => gpu.name).join(", ") || null,
+    enoughSpace,
+    // No GPU detected and little free space are warnings, not locks: the
+    // probe can miss a GPU (nvidia-smi off PATH) and a repair may need far
+    // less than a first install. The setup's own checks have the last word.
+    canPrepare: Boolean(status.installed && python && platformSupported && writable),
+  };
+}
+
+// Fixed checkpoint/config only. Keep the private environment and song caches.
+// Refuse links before deleting, including on Windows; never recurse into a
+// configured directory or accept a renderer-supplied path.
+async function removeModel(settings = {}, { isBusy = () => setup.snapshot().phase === "running" } = {}) {
+  if (isBusy()) throw new Error("Wait for SW preparation or generation to finish before removing the model.");
+  const dir = toolDir(settings);
+  const models = path.join(dir, "models");
+  for (const target of [dir, models, ...MODEL_FILES.map((name) => path.join(models, name))]) {
+    try {
+      const stat = fs.lstatSync(target);
+      if (stat.isSymbolicLink()) throw new Error(`Refusing to remove an SW model through a link: ${target}`);
+    } catch (error) { if (error.code !== "ENOENT") throw error; }
+  }
+  for (const name of MODEL_FILES) {
+    try { fs.unlinkSync(path.join(models, name)); }
+    catch (error) { if (error.code !== "ENOENT") throw error; }
+  }
+  forgetStatus();
+  return { removed: true };
+}
+
 // What a job's payload asked for, as the job's separation: undefined for the
 // model's own (Melsplit), or { backend: "stemhq", toolDir }.
 function jobSeparation(requested, settings = {}) {
@@ -48,6 +177,7 @@ function jobSeparation(requested, settings = {}) {
   if (backend !== "stemhq") {
     throw new Error(`Unknown separation: ${backend} (expected ${stemhq.BACKENDS.join(" or ")}).`);
   }
+  if (setup.snapshot().phase === "running") throw new Error("Wait for SW preparation to finish before separating.");
   return { backend, toolDir: toolDir(settings) };
 }
 
@@ -66,4 +196,130 @@ const STEM_SET = Object.freeze({
   stems: [...stemhq.STEMS],
 });
 
-module.exports = { toolDir, stemhqStatus, forgetStatus, jobSeparation, separatedStems, STEM_SET };
+// Main-process lifetime: leaving Settings or reloading the renderer must not
+// lose an installation or launch a second pip against the same environment.
+// No commands, arguments or paths are accepted from the renderer.
+function createSetupController({ runFile = promisify(execFile), launch = spawn, check = stemhqStatus } = {}) {
+  let state = { phase: "idle", log: "" };
+  let activeChild = null;
+  let canceled = false;
+  const listeners = new Set();
+  function canceledError() {
+    const error = new Error("Preparation canceled.");
+    error.code = "canceled";
+    return error;
+  }
+  const idleWaiters = new Set();
+  function snapshot() { return { ...state }; }
+  // Resolves once no run is in progress (at once if none is).
+  function whenIdle() {
+    return state.phase === "running" ? new Promise((resolve) => idleWaiters.add(resolve)) : Promise.resolve();
+  }
+  // Told when a run ends (succeeded or failed), so main can tell every
+  // window even when Settings isn't open.
+  function subscribe(listener) {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  }
+  function finished() {
+    for (const resolve of idleWaiters) resolve();
+    idleWaiters.clear();
+    const current = snapshot();
+    for (const listener of listeners) {
+      try { listener(current); } catch { /* one window's failure isn't the setup's */ }
+    }
+  }
+  function append(chunk) {
+    state.log = (state.log + String(chunk)).slice(-32000);
+  }
+  async function prepare(settings, dir) {
+    try {
+      if (!fs.existsSync(path.join(dir, "main.py"))) {
+        const error = new Error(`BS-RoFormer SW tool not found in ${dir}`);
+        error.code = "not-installed";
+        throw error;
+      }
+      append("[setup] Looking for 64-bit Python 3.11–3.13…\n");
+      const python = await findSetupPython(dir, runFile);
+      append(`[setup] Python: ${python}\n`);
+      await new Promise((resolve, reject) => {
+        if (canceled) {
+          reject(canceledError());
+          return;
+        }
+        // --parent-pid: the tool ends itself and pip if the app dies without
+        // a quit (a crash), where stop() can't run.
+        const child = launch(python, [path.join(dir, "main.py"), "setup", "--parent-pid", String(process.pid)], {
+          cwd: dir, windowsHide: true, detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"],
+          env: { ...process.env, PYTHONUNBUFFERED: "1", PYTHONIOENCODING: "utf-8", PIP_NO_INPUT: "1" },
+        });
+        activeChild = child;
+        for (const stream of [child.stdout, child.stderr]) {
+          stream.setEncoding("utf8");
+          stream.on("data", append);
+        }
+        child.once("error", reject);
+        child.once("close", (code) => {
+          if (activeChild === child) activeChild = null;
+          if (canceled) reject(canceledError());
+          else if (code === 0) resolve();
+          else reject(new Error(`Setup exited with code ${code}.`));
+        });
+      });
+      append("\n[setup] Checking the environment and CUDA…\n");
+      forgetStatus();
+      state.status = await check(settings, { refresh: true, allowDuringSetup: true });
+      if (!state.status?.ready) throw new Error(state.status?.problem || "The tool is not ready after setup.");
+      state.phase = "succeeded";
+    } catch (error) {
+      state.phase = "failed";
+      state.errorCode = ["python", "not-installed", "canceled"].includes(error.code) ? error.code : "setup";
+      state.problem = String(error.message || error);
+      append(`\n[setup] ${state.problem}\n`);
+      forgetStatus();
+    }
+    finished();
+  }
+  function start(settings = {}) {
+    if (state.phase === "running") return snapshot();
+    const dir = toolDir(settings);
+    canceled = false;
+    state = { phase: "running", toolDir: dir, log: "", problem: null, errorCode: null };
+    void prepare({ ...settings }, dir);
+    return snapshot();
+  }
+  // setup spawns pip and then the venv's Python. End the whole tree on quit
+  // so a later app launch cannot install into an environment still in use.
+  function stop() {
+    const child = activeChild;
+    const pid = child?.pid;
+    if (!pid) return;
+    if (process.platform === "win32") {
+      const killer = spawn("taskkill", ["/PID", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
+      killer.on("error", () => child.kill());
+    } else {
+      try { process.kill(-pid, "SIGTERM"); } catch { child.kill(); }
+    }
+  }
+  // The user's Cancel: ends the run's processes; it ends as failed with
+  // errorCode "canceled". What pip had installed stays (Repair resumes it),
+  // and a cut model download is replaced next time (MODEL_SIZES).
+  function cancel() {
+    if (state.phase !== "running") return snapshot();
+    canceled = true;
+    state.canceling = true;
+    append("\n[setup] Canceling…\n");
+    stop();
+    return snapshot();
+  }
+  return { start, snapshot, stop, cancel, subscribe, whenIdle };
+}
+
+// What windows are told when a run ends: its phase and, after the final
+// check, the tool's status (no log: Settings reads it itself).
+function setupChangePayload(snapshot) {
+  return { phase: snapshot.phase, status: snapshot.status || null };
+}
+
+const setup = createSetupController();
+module.exports = { toolDir, stemhqStatus, forgetStatus, jobSeparation, separatedStems, STEM_SET, setup, createSetupController, setupChangePayload, inspectTool, removeModel, modelInventory, MODEL_SIZES };
