@@ -76,10 +76,18 @@ export function readMidiVocals(bytes, { offset = 0 } = {}) {
   const lead = midiLine(leadTrack);
   if (!lead.notes.length) return null;
   const lines = [{ id: "lead", ...lead }];
-  for (const [id, names] of [["harm2", ["HARM2", "PART HARM2"]], ["harm3", ["HARM3", "PART HARM3"]]]) {
+  let independentParts = false;
+  for (const [id, names] of [["harm1", ["HARM1", "PART HARM1"]], ["harm2", ["HARM2", "PART HARM2"]], ["harm3", ["HARM3", "PART HARM3"]]]) {
     const track = names.map((name) => byName.get(name)).find(Boolean);
     if (!track) continue;
     const line = midiLine(track);
+    // Older exports share the solo and HARM1 notes. Keep a distinct HARM1
+    // when the arrangement gives the solo and duet different material.
+    if (id === "harm1") {
+      // An empty HARM1 isn't a part of its own either.
+      if (track === leadTrack || !line.notes.length || JSON.stringify(line.notes) === JSON.stringify(lead.notes)) continue;
+      independentParts = true;
+    }
     if (line.notes.length) lines.push({ id, ...line });
   }
   return {
@@ -89,6 +97,7 @@ export function readMidiVocals(bytes, { offset = 0 } = {}) {
     offset: Number(offset) || 0,
     sync: midiSync(midi),
     lines,
+    ...(independentParts ? { independentParts: true } : {}),
   };
 }
 

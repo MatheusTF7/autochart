@@ -195,8 +195,8 @@ function PartSwitch({ parts, project, disabled, compact }) {
   return (
     <div className={"part-switch" + (compact ? " compact" : "")} role="tablist" aria-label={t("Part")}>
       {PARTS.map((item) => {
-        const slots = parts.slotsByPart[item.id] || {};
-        // Vocals have one final choice, so one dot, not four.
+        const slots = (item.id === "vocals" ? parts.vocals?.voiceSlots : null) || parts.slotsByPart[item.id] || {};
+        // Vocals share one presence dot across their solo/harmony destinations.
         const single = item.id === "vocals";
         const running = project?.runningPart === item.id;
         const place = project ? project.partQueuePlace?.(item.id) || 0 : 0;

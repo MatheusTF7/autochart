@@ -5894,7 +5894,8 @@ button.take-card.placeholder:disabled { opacity: .55; cursor: not-allowed; }
   opacity: 1;
   transform: translateY(-1px) rotate(45deg) scale(1);
 }
-.take-delete {
+.take-delete,
+.take-detach {
   flex: none;
   width: 24px;
   height: 24px;
@@ -5908,9 +5909,13 @@ button.take-card.placeholder:disabled { opacity: .55; cursor: not-allowed; }
   cursor: pointer;
   transition: .12s;
 }
-.take-delete svg { width: 13px; height: 13px; }
+.take-delete svg,
+.take-detach svg { width: 13px; height: 13px; }
 .take-delete:hover:not(:disabled) { background: var(--red-bg); color: var(--red-fg); }
-.take-delete:disabled { opacity: .5; cursor: not-allowed; }
+.take-detach:hover:not(:disabled) { background: var(--purple-bg); color: var(--purple); }
+.take-delete:disabled,
+.take-detach:disabled { opacity: .5; cursor: not-allowed; }
+.take-detach + .take-delete { margin-inline-start: -4px; }
 .take-spark {
   position: relative;
   height: 26px;

@@ -9,7 +9,7 @@
 import { cleanStarPower, sortTrackLines } from "./chartWriter.js";
 import { VOCALS_TRACK, base64ToBytes, chartToMidi, retimeMidiTrack } from "./chartMidi.js";
 import { applyLyricScript, isJapaneseText } from "./jaLyrics.js";
-import { chartTiming, exportedVocalsTake, importedSource, msToTick, tempoTiming, tickToMs } from "./partTracks.js";
+import { chartTiming, exportedVocalsTake, exportedVocalTakes, vocalSlotLine, importedSource, msToTick, tempoTiming, tickToMs } from "./partTracks.js";
 import { versionLeadInMs } from "./projectFile.js";
 
 const DIFFICULTIES = ["expert", "hard", "medium", "easy"];
@@ -81,14 +81,32 @@ function linePhrases(line, timing) {
  * @param {number} leadInMs the lead-in `chartText` was charted with
  */
 export function exportedVocals(record, chartText, leadInMs = 0) {
+  if (record?.parts?.vocals?.voiceSlots) {
+    const lines = [];
+    for (const { slot, take } of exportedVocalTakes(record)) {
+      const source = take?.vocals || record.parts.vocals.imported;
+      const line = vocalSlotLine(source, slot);
+      // Reuse the same timing/script conversion for each independently selected
+      // take, including its own beat map, offset and lead-in.
+      const single = { ...source, lines: [{ ...line, id: "lead" }] };
+      const sourceLeadInMs = take ? versionLeadInMs(take) : importedSource(record)?.leadInMs || 0;
+      const moved = retimedVocals(record, single, sourceLeadInMs, chartText, leadInMs);
+      if (moved?.lines[0]) lines.push({ ...moved.lines[0], id: slot === "vocals" ? "lead" : slot });
+    }
+    return lines.length ? { resolution: chartTiming(chartText).resolution, lines, independentParts: true } : null;
+  }
   const slotted = slottedVocals(record);
   if (!slotted) return null;
-  const vocals = scripted(record, slotted.vocals);
+  return retimedVocals(record, slotted.vocals, slotted.leadInMs, chartText, leadInMs);
+}
+
+function retimedVocals(record, source, sourceLeadInMs, chartText, leadInMs) {
+  const vocals = scripted(record, source);
   const from = vocalsTiming(vocals);
   const to = chartTiming(chartText);
   // Where a note sounds in the audio: its time, the take's offset and lead-in;
   // the chart's offset comes off again when it is placed on the chart.
-  const shiftMs = leadInMs - slotted.leadInMs + from.offsetMs - to.offsetMs;
+  const shiftMs = leadInMs - sourceLeadInMs + from.offsetMs - to.offsetMs;
   const at = (tick) => msToTick(to, tickToMs(from, tick) + shiftMs);
   // Anything that would land before the chart starts is left out.
   const span = ([tick, length]) => {
@@ -111,7 +129,7 @@ export function exportedVocals(record, chartText, leadInMs = 0) {
     moved.percussion = (line.percussion || []).map((tick) => span([tick, 0])).filter(Boolean).map(([tick]) => tick);
     lines.push(moved);
   }
-  return lines.length ? { resolution: to.resolution, lines } : null;
+  return lines.length ? { resolution: to.resolution, lines, ...(source.independentParts ? { independentParts: true } : {}) } : null;
 }
 
 // Whether the vocals have a sung (pitched) note: then only a notes.mid can
@@ -173,6 +191,7 @@ function importedVocalsSlotted(record) {
   const part = record?.parts?.vocals;
   if (!part) return true;
   if (Array.isArray(part.removed) && part.removed.includes(IMPORTED_ID)) return false;
+  if (part.voiceSlots) return part.voiceSlots.vocals === IMPORTED_ID;
   if (!part.slots || typeof part.slots !== "object") return true;
   return DIFFICULTIES.some((difficulty) => part.slots[difficulty] === IMPORTED_ID);
 }
@@ -241,10 +260,14 @@ export function exportNotesFile(chartText, record, leadInMs = 0, { midi = true }
   if (text && !vocals && !importedVocalsSlotted(record)) text = stripLyrics(text);
   const kept = text ? keptMidiTracks(record, text, leadInMs, Boolean(vocals)) : { tracks: [], beat: false };
   const sungVocals = Boolean(vocals && hasPitchedVocals(vocals));
-  if (midi && (sungVocals || kept.tracks.length)) {
+  const harmonies = vocals?.independentParts && vocals.lines.some((line) => line.id.startsWith("harm"));
+  if (midi && (sungVocals || harmonies || kept.tracks.length)) {
     const { bytes, ini } = chartToMidi(text, { vocals, tracks: kept.tracks, beat: kept.beat });
     return { name: "notes.mid", data: bytes, ini, sungVocals };
   }
-  const lead = vocals && (vocals.lines.find((line) => line.id === "lead") || vocals.lines[0]);
+  // A .chart holds one line of words: the solo vocals', else (only harmonies
+  // picked) the first harmony that has notes, rather than no words at all.
+  const lead = vocals && (vocals.lines.find((line) => line.id === "lead")
+    || (vocals.independentParts ? vocals.lines.find((line) => line.notes?.length) : vocals.lines[0]));
   return { name: "notes.chart", data: lead ? spliceLyrics(text, lead) : text, ini: {}, sungVocals: false };
 }

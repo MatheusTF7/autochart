@@ -5,7 +5,7 @@
 // Node APIs. The event and field list is shared/usageEvents.js.
 import { chartProvenance } from "./chartProvenance.js";
 import { FINAL_SLOT_SEED_ORDER, importedFinalSlotSeed, importedGuitarSlots, isGuitarTake, withImportedGuitarTakes } from "./finalSlots.js";
-import { EXPORTED_PARTS, exportedVocalsTake, partSlotIds, takeOrigin } from "./partTracks.js";
+import { EXPORTED_PARTS, exportedVocalsTake, exportedVocalTakes, partSlotIds, takeOrigin } from "./partTracks.js";
 
 // "fretformer.v2-onnx" from "autochart.fretformer.v2-onnx".
 export function modelName(generatorId = "") {
@@ -172,10 +172,13 @@ export function exportCounts(record, { format = "" } = {}) {
     }
   }
 
-  // Vocals aren't a .chart track: the export writes one take for every
-  // difficulty it fills, so it counts once, difficulty "all".
-  const slotted = exportedVocalsTake(record);
-  if (slotted) {
+  // Count each selected vocal take once, even when it fills several voices.
+  const selectedVocals = record?.parts?.vocals?.voiceSlots
+    ? exportedVocalTakes(record) : [exportedVocalsTake(record)].filter(Boolean);
+  const countedVocals = new Set();
+  for (const slotted of selectedVocals) {
+    if (countedVocals.has(slotted.id)) continue;
+    countedVocals.add(slotted.id);
     const vocalsTakes = Array.isArray(record?.parts?.vocals?.takes) ? record.parts.vocals.takes : [];
     let counts;
     if (!slotted.take) counts = { source: "imported", model: "none" };

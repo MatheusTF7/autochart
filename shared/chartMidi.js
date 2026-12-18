@@ -462,6 +462,22 @@ function unionPhrases(lines) {
 // holds the phrases of every line and HARM2 those of itself and HARM3.
 function vocalsTracks(vocals) {
   const lines = vocals?.lines || [];
+  if (vocals?.independentParts) {
+    const solo = lines.find((line) => line.id === "lead");
+    const harmonies = ["harm1", "harm2", "harm3"].map((id) => lines.find((line) => line.id === id));
+    const tracks = solo?.notes?.length ? [vocalsLine(solo, "PART VOCALS")] : [];
+    // HARM1 owns the scoring phrases for the whole harmony arrangement,
+    // even during passages where only another singer has notes.
+    if (harmonies.some((line) => line?.notes?.length)) {
+      const all = harmonies.filter(Boolean);
+      tracks.push(vocalsLine(harmonies[0] || { notes: [] }, "HARM1", unionPhrases(all)));
+      const lower = unionPhrases(harmonies.slice(1).filter(Boolean));
+      harmonies.slice(1).forEach((line, index) => {
+        if (line?.notes?.length) tracks.push(vocalsLine(line, `HARM${index + 2}`, lower));
+      });
+    }
+    return tracks;
+  }
   const lead = lines.find((line) => line.id === "lead") || lines[0];
   if (!lead?.notes?.length) return [];
   const tracks = [vocalsLine(lead, "PART VOCALS")];

@@ -27,40 +27,22 @@ import {
 } from "../../data/generationSettings.js";
 import { I } from "../../icons.jsx";
 import { isGuitarTake } from "../../../shared/finalSlots.js";
-import { hasVocalNotes } from "../../../shared/partTracks.js";
+import { hasVocalNotes, VOCAL_SLOT_ORDER } from "../../../shared/partTracks.js";
 import { FINAL_SLOT_ORDER, getVersionDifficulty } from "../../services/finalChart.js";
 import { LiveGenerationTakeCard } from "./LiveGeneration.jsx";
-import { PartIcon } from "./parts.jsx";
 import { modelName, takeCardName } from "./takeNames.js";
 import { MIN_COMPARE_CHARTS } from "./useGenerateProject.js";
 import { leadInText } from "./separationNames.js";
 import { stemRowsFor } from "./stemSets.js";
 import { SEPARATIONS, SEPARATION_LABELS, STEMHQ } from "../../data/separationChoice.js";
 import { stemLookLanes } from "./stemLook.js";
+import { stackTakes, detachedTakeMeta } from "./partTakes.js";
 import { t, tn } from "../../i18n/index.js";
 
 const SLOT_LETTERS = { easy: "E", medium: "M", hard: "H", expert: "X" };
-
-// Edits stack on the take they were made from: one stack per line of edits,
-// newest first, in the order of each stack's newest take.
-function stackTakes(takes) {
-  const byId = new Map(takes.map((version) => [version.id, version]));
-  const rootOf = (version) => {
-    let current = version;
-    const seen = new Set();
-    while (current.meta?.editedFromId && byId.has(current.meta.editedFromId) && !seen.has(current.id)) {
-      seen.add(current.id);
-      current = byId.get(current.meta.editedFromId);
-    }
-    return current.id;
-  };
-  const stacks = new Map();
-  for (const version of takes) {
-    const root = rootOf(version);
-    if (!stacks.has(root)) stacks.set(root, { id: root, members: [] });
-    stacks.get(root).members.push(version);
-  }
-  return [...stacks.values()];
+const VOICE_LETTERS = { vocals: "V", harm1: "H1", harm2: "H2", harm3: "H3" };
+function voiceLabel(slot) {
+  return slot === "vocals" ? t("Solo vocals") : t("Harmony {number}", { number: slot.slice(-1) });
 }
 
 // A stack's place in the row once takes have been dragged, else null.
@@ -533,8 +515,7 @@ export default function TakesDeck({ project, parts = null }) {
   const showingDemucs = deckTab === "demucs";
   const other = parts && !parts.isGuitar ? parts.other : null;
   const onPart = Boolean(other);
-  // Vocals: one take serves every difficulty, so the deck offers one choice
-  // (a Final toggle per card, one chip in the strip), not four slots.
+  // Vocals select independent export destinations rather than difficulties.
   const vocalsPart = other?.id === "vocals";
   // A run in flight shows as a card on its own part's takes.
   const runOnThisPart = generating && (project.genRun?.part || "guitar") === (other?.id || "guitar");
@@ -562,24 +543,14 @@ export default function TakesDeck({ project, parts = null }) {
   const selectedTakeId = onPart
     ? previewMode === "single" && !showingLiveStage ? other.selectedId : ""
     : !showingLiveStage && previewMode === "single" ? selectedSingleVersion?.id : "";
-  const holdsSlot = (version) => FINAL_SLOT_ORDER.some((difficulty) => partSlots[difficulty] === version.id);
-  // The strip's single vocals chip shows the take the export writes: the
-  // hardest filled slot's (shared/partTracks.js).
-  const finalChipTake = (() => {
-    if (!vocalsPart) return null;
-    for (const difficulty of [...FINAL_SLOT_ORDER].reverse()) {
-      const id = partSlots[difficulty];
-      if (id) return takesNewestFirst.find((v) => v.id === id) || null;
-    }
-    return null;
-  })();
-  const finalChipTitle = finalChipTake
-    ? t("Final vocals: {take}, click to preview", { take: finalChipTake.name })
-    : t("Final vocals: empty");
+  const holdsSlot = (version) => (vocalsPart ? Object.values(other.voiceSlots) : Object.values(partSlots)).includes(version.id);
 
   const [openStacks, setOpenStacks] = useState(() => new Set());
   const updateMeta = onPart ? other.updateMeta : project.updateTakeMeta;
   const orderedStacks = orderStacks(stackTakes(takesNewestFirst));
+  const detachTake = (take) => {
+    void updateMeta(detachedTakeMeta(orderedStacks, take.id));
+  };
 
   // Drag a card (or a stack) along the row to put it where you like. The
   // pointer's place along the row picks the spot, so letting go anywhere
@@ -746,7 +717,7 @@ export default function TakesDeck({ project, parts = null }) {
     const target = assignableTakes.find((v) => v.id === viewed?.id) || assignableTakes[0];
     if (!target) return;
     project.setStatusMsg(vocalsPart
-      ? t("Click the mic on a take to put it in the final chart.")
+      ? t("Pick V, H1, H2 or H3 on a take to put it in the final chart.")
       : t("Pick E, M, H or X on a take to put it in the final chart."));
     const run = ++nudgeRun.current;
     setNudgedId("");
@@ -793,7 +764,7 @@ export default function TakesDeck({ project, parts = null }) {
       : []
   );
 
-  const renderCard = (v, { stack = null, member = false, unit = null } = {}) => {
+  const renderCard = (v, { stack = null, group = null, member = false, unit = null } = {}) => {
     const removable = v.source !== "imported-chart";
     const assignable = isAssignable(v);
     const inCompare = compareSelection.includes(v.id);
@@ -809,19 +780,14 @@ export default function TakesDeck({ project, parts = null }) {
     const model = takeModel(v, project.generators || [], badgedGeneratorIds);
     const difficulty = getVersionDifficulty(v, project.diff);
     const reusable = v.source === "generated" && Boolean(v.settings?.generation) && !onPart;
-    // Vocals wear the purple accent, not a difficulty tone, and their one
-    // choice is a Final toggle in place of the four pips.
+    // Vocal destinations share the part's purple accent.
     const holds = holdsSlot(v);
     const finalTone = vocalsPart ? (holds ? "purple" : null) : assignedSlotTone(partSlots, v.id);
-    const finalTitle = !assignable
-      ? t("This take has no exportable chart")
-      : holds
-        ? t("Take it out of the final chart")
-        : t("Use this take in the final chart");
     const stackOpen = stack && openStacks.has(stack.id);
     return (
       <div
         key={v.id}
+        data-take-id={v.id}
         ref={(node) => {
           if (node) cardRefs.current.set(v.id, node);
           else cardRefs.current.delete(v.id);
@@ -847,6 +813,7 @@ export default function TakesDeck({ project, parts = null }) {
         // Enter picks the take; Space is left to play and pause, so
         // a card still focused after a shift-click doesn't close compare.
         onKeyDown={(e) => {
+          if (e.target !== e.currentTarget) return;
           if (e.key === "Enter") {
             e.preventDefault();
             previewTake(v.id);
@@ -886,6 +853,22 @@ export default function TakesDeck({ project, parts = null }) {
             </span>
           )}
           <div className="take-card-actions">
+            {group && (
+              <button
+                type="button"
+                className="take-detach"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  detachTake(v);
+                }}
+                disabled={busy}
+                title={t("Move this take out of the group")}
+                aria-label={t("Move this take out of the group")}
+                tabIndex={showingDemucs ? -1 : 0}
+              >
+                <I.open />
+              </button>
+            )}
             {stack && (
               <button
                 type="button"
@@ -989,7 +972,19 @@ export default function TakesDeck({ project, parts = null }) {
         )}
         <div className="take-foot">
           <div className="take-actions-row" onClick={(e) => e.stopPropagation()}>
-            <button
+            {vocalsPart && (
+              <button
+                type="button"
+                className="take-action"
+                onClick={() => other.duplicate(v)}
+                disabled={busy || !assignable}
+                title={t("Duplicate this vocal take for manual editing")}
+                tabIndex={showingDemucs ? -1 : 0}
+              >
+                {t("Duplicate")}
+              </button>
+            )}
+            {!vocalsPart && <button
               type="button"
               className={"take-action" + (reusedFrom?.id === v.id ? " is-current" : "")}
               onClick={() => reuseVersionSettings(v.id)}
@@ -998,23 +993,28 @@ export default function TakesDeck({ project, parts = null }) {
               tabIndex={showingDemucs ? -1 : 0}
             >
               <I.reuse /> {t("Use settings")}
-            </button>
+            </button>}
           </div>
           <div className={"take-pips" + (nudgedId === v.id ? " is-nudged" : "")} onClick={(e) => e.stopPropagation()}>
-            {vocalsPart ? (
-              <button
+            {vocalsPart ? VOCAL_SLOT_ORDER.map((slot) => {
+              const on = other.voiceSlots[slot] === v.id;
+              const title = !assignable ? t("This take has no exportable chart")
+                : on ? t("Clear final {part}", { part: voiceLabel(slot) })
+                  : t("Use for final {part}", { part: voiceLabel(slot) });
+              return <button
+                key={slot}
                 type="button"
-                className={"take-pip tone-purple" + (holds ? " on" : "")}
-                onClick={() => other.setFinal(holds ? "" : v.id)}
+                className={"take-pip tone-purple" + (on ? " on" : "")}
+                onClick={() => other.setVoiceSlot(slot, on ? "" : v.id)}
                 disabled={busy || !assignable}
-                title={finalTitle}
-                aria-label={finalTitle}
-                aria-pressed={holds}
+                title={title}
+                aria-label={title}
+                aria-pressed={on}
                 tabIndex={showingDemucs ? -1 : 0}
               >
-                <PartIcon part="vocals" />
-              </button>
-            ) : FINAL_SLOT_ORDER.map((slot) => {
+                {VOICE_LETTERS[slot]}
+              </button>;
+            }) : FINAL_SLOT_ORDER.map((slot) => {
               const tone = slotTone(slot);
               const on = partSlots[slot] === v.id;
               return (
@@ -1043,12 +1043,13 @@ export default function TakesDeck({ project, parts = null }) {
     );
   };
 
-  // A take with edits shows one card: the version in the final chart, else
-  // the newest. Opened, the other versions follow it in a tray.
+  // A folded group shows its assigned take, else its newest version. Open
+  // the tray to see every member, or detach a member onto the main row.
   const renderStack = (stack) => {
     if (stack.members.length === 1) return renderCard(stack.members[0], { unit: stack });
     const lead = stack.members.find(holdsSlot) || stack.members[0];
     const open = openStacks.has(stack.id);
+    const visible = [lead, ...stack.members.filter((take) => take !== lead && open)];
     return (
       <div
         key={stack.id}
@@ -1056,8 +1057,7 @@ export default function TakesDeck({ project, parts = null }) {
         data-count={Math.min(stack.members.length - 1, 2)}
         {...dragProps(stack)}
       >
-        {renderCard(lead, { stack })}
-        {open && stack.members.filter((v) => v !== lead).map((v) => renderCard(v, { member: true }))}
+        {visible.map((take) => renderCard(take, { stack: take === lead ? stack : null, group: stack, member: take !== lead }))}
       </div>
     );
   };
@@ -1088,19 +1088,24 @@ export default function TakesDeck({ project, parts = null }) {
           <>
             <div className={"final-strip" + (nudgedId ? " is-nudged" : "")} title={t("Final chart · {count} assigned", { count: finalReadyLabel })}>
               <span className="final-strip-label">{t("Final")}</span>
-              {vocalsPart ? (
-                <button
-                  className={"final-chip tone-purple" + (finalChipTake ? " filled" : "")}
-                  onMouseEnter={() => finalChipTake && setHighlightVersionId(finalChipTake.id)}
+              {vocalsPart ? VOCAL_SLOT_ORDER.map((slot) => {
+                const assigned = takesNewestFirst.find((take) => take.id === other.voiceSlots[slot]);
+                const title = assigned
+                  ? t("{difficulty}: {take} — click to preview", { difficulty: voiceLabel(slot), take: assigned.name })
+                  : t("{difficulty}: empty", { difficulty: voiceLabel(slot) });
+                return <button
+                  key={slot}
+                  className={"final-chip tone-purple" + (assigned ? " filled" : "")}
+                  onMouseEnter={() => assigned && setHighlightVersionId(assigned.id)}
                   onMouseLeave={() => setHighlightVersionId("")}
-                  onClick={() => finalChipTake && previewTake(finalChipTake.id)}
-                  disabled={!finalChipTake}
-                  title={finalChipTitle}
-                  aria-label={finalChipTitle}
+                  onClick={() => assigned && previewTake(assigned.id)}
+                  disabled={!assigned}
+                  title={title}
+                  aria-label={title}
                 >
-                  <PartIcon part="vocals" />
-                </button>
-              ) : FINAL_SLOT_ORDER.map((difficulty) => {
+                  {VOICE_LETTERS[slot]}
+                </button>;
+              }) : FINAL_SLOT_ORDER.map((difficulty) => {
                 const assigned = partSlotVersions[difficulty];
                 const tone = slotTone(difficulty);
                 return (
@@ -1125,6 +1130,7 @@ export default function TakesDeck({ project, parts = null }) {
                 );
               })}
             </div>
+            {vocalsPart && <span className="muted" title={t("Duplicate and edit takes manually, then assign V for solo vocals and H1–H3 for harmonies. The model generates one vocal line.")}>{t("Harmonies (experimental)")}</span>}
             {finalTimingIssue && (
               <span className="final-timing-warning" title={finalTimingIssue}>{t("Timing mismatch")}</span>
             )}

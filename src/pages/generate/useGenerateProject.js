@@ -140,7 +140,7 @@ import { useStemhqStatus } from "../../hooks/useStemhqStatus.js";
 import { msg, t, tn } from "../../i18n/index.js";
 import { modelLabel } from "../../data/humanLabels.js";
 import { isGuitarTake, isImportedGuitarTake } from "../../../shared/finalSlots.js";
-import { exportsWithoutGuitar, hasVocalNotes } from "../../../shared/partTracks.js";
+import { exportsWithoutGuitar, hasVocalNotes, voiceSlotsWithTake } from "../../../shared/partTracks.js";
 import { versionLeadInMs } from "../../../shared/projectFile.js";
 import { finalPhraseTracks, openingPartFor } from "./partTakes.js";
 import { separationLeadInName } from "./separationNames.js";
@@ -4262,10 +4262,12 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
     const saved = (open ? songPartsRef.current?.vocals : null) || record?.parts?.vocals || {};
     const takes = Array.isArray(saved.takes) ? saved.takes : [];
     const baseSlots = saved.slots || initialPartSlots(record, "vocals") || {};
+    const nextVoices = saved.voiceSlots ? voiceSlotsWithTake(saved.voiceSlots, take.id) : null;
     const next = {
       ...saved,
       takes: [...takes, take],
-      slots: Object.fromEntries(FINAL_SLOT_ORDER.map((difficulty) => [difficulty, baseSlots[difficulty] || take.id])),
+      slots: Object.fromEntries(FINAL_SLOT_ORDER.map((difficulty) => [difficulty, nextVoices ? nextVoices.vocals : baseSlots[difficulty] || take.id])),
+      ...(nextVoices ? { voiceSlots: nextVoices } : {}),
     };
     if (open) {
       saveSongPart("vocals", next);

@@ -383,6 +383,53 @@ export function hasVocalNotes(vocals) {
   return Boolean(vocals?.lines?.some((line) => Array.isArray(line?.notes) && line.notes.length > 0));
 }
 
+export const VOCAL_SLOT_ORDER = Object.freeze(["vocals", "harm1", "harm2", "harm3"]);
+
+// Voice destinations are independent of difficulty. Old projects still use
+// their hardest filled difficulty for the solo, including imported harmonies.
+export function vocalSlotIds(part = {}, imported = part?.imported) {
+  if (part?.voiceSlots && typeof part.voiceSlots === "object") {
+    return Object.fromEntries(VOCAL_SLOT_ORDER.map((slot) => [slot, String(part.voiceSlots[slot] || "")]));
+  }
+  const id = part?.slots
+    ? [...DIFFICULTIES].reverse().map((difficulty) => part.slots[difficulty]).find(Boolean) || ""
+    : hasVocalNotes(imported) ? IMPORTED_VOCALS_ID : "";
+  const source = id === IMPORTED_VOCALS_ID ? imported : part?.takes?.find((take) => take.id === id)?.vocals;
+  const has = (lineId) => source?.lines?.some((line) => line.id === lineId && line.notes?.length);
+  const harmonies = has("harm1") || has("harm2") || has("harm3");
+  return { vocals: id, harm1: harmonies ? id : "", harm2: has("harm2") ? id : "", harm3: has("harm3") ? id : "" };
+}
+
+// A new vocals take fills the solo vocals when they're empty (or when it
+// replaces the final chart). V is always the song's full vocals, every part
+// included; the harmonies H1–H3 are only ever picked by hand.
+export function voiceSlotsWithTake(voiceSlots, id, { replace = false } = {}) {
+  const next = Object.fromEntries(VOCAL_SLOT_ORDER.map((slot) => [slot, String(voiceSlots?.[slot] || "")]));
+  if (replace || !next.vocals) next.vocals = id;
+  return next;
+}
+
+export function vocalSlotLine(vocals, slot) {
+  const lines = vocals?.lines || [];
+  return (slot !== "vocals" && lines.find((line) => line.id === slot))
+    || lines.find((line) => line.id === "lead") || lines[0];
+}
+
+// Resolve only live takes with notes. Removed/stale destinations never export.
+export function exportedVocalTakes(record) {
+  const part = record?.parts?.vocals;
+  if (!part) return [];
+  const slots = vocalSlotIds(part);
+  const removed = new Set(part.removed || []);
+  return VOCAL_SLOT_ORDER.flatMap((slot) => {
+    const id = slots[slot];
+    if (!id || removed.has(id)) return [];
+    const take = id === IMPORTED_VOCALS_ID ? null : part.takes?.find((item) => item.id === id);
+    const line = vocalSlotLine(take?.vocals || (id === IMPORTED_VOCALS_ID ? part.imported : null), slot);
+    return line?.notes?.length ? [{ slot, id, take, difficulties: [...DIFFICULTIES] }] : [];
+  });
+}
+
 // An imported notes.chart's own lyrics (the vocals tab shows them as the
 // imported take when the song came with no notes.mid vocals).
 const CHART_LYRIC = /^[ \t]*\d+[ \t]*=[ \t]*E[ \t]+"?lyric[ \t]/im;
@@ -393,6 +440,13 @@ const CHART_LYRIC = /^[ \t]*\d+[ \t]*=[ \t]*E[ \t]+"?lyric[ \t]/im;
 // imported notes.chart's lyrics as the imported take.
 function vocalsSlotsFilled(record, chartLyrics = false) {
   const vocals = record?.parts?.vocals;
+  if (vocals?.voiceSlots) {
+    const filled = exportedVocalTakes(record).length > 0 || (chartLyrics
+      && vocals.voiceSlots.vocals === IMPORTED_VOCALS_ID
+      && !vocals.removed?.includes(IMPORTED_VOCALS_ID)
+      && CHART_LYRIC.test(importedSource(record)?.text || ""));
+    return Object.fromEntries(DIFFICULTIES.map((difficulty) => [difficulty, Boolean(filled)]));
+  }
   const takes = Array.isArray(vocals?.takes) ? vocals.takes : [];
   const removed = (Array.isArray(vocals?.removed) ? vocals.removed : []).includes(IMPORTED_VOCALS_ID);
   const imported = !removed && (vocals?.imported?.lines
@@ -416,6 +470,7 @@ function vocalsSlotsFilled(record, chartLyrics = false) {
 export function exportedVocalsTake(record) {
   const vocals = record?.parts?.vocals;
   if (!vocals) return null;
+  if (vocals.voiceSlots) return exportedVocalTakes(record)[0] || null;
   const filled = vocalsSlotsFilled(record);
   const slots = vocals.slots && typeof vocals.slots === "object" ? vocals.slots : null;
   const idAt = (difficulty) => (slots ? String(slots[difficulty] || "") : IMPORTED_VOCALS_ID);
@@ -434,6 +489,19 @@ export function exportedVocalsTake(record) {
 // drums and bass.
 function vocalsInfo(record) {
   const info = { difficulties: [], generatedDifficulties: [], generators: [], orange: false };
+  if (record?.parts?.vocals?.voiceSlots) {
+    const takes = record.parts.vocals.takes || [];
+    for (const slotted of exportedVocalTakes(record)) {
+      info.difficulties = slotted.difficulties;
+      if (!slotted.take) continue;
+      const origin = takeOrigin(slotted.take, takes);
+      if (origin.generated) {
+        info.generatedDifficulties = slotted.difficulties;
+        if (origin.generator && !info.generators.includes(origin.generator)) info.generators.push(origin.generator);
+      }
+    }
+    return info;
+  }
   const slotted = exportedVocalsTake(record);
   if (!slotted) return info;
   info.difficulties = slotted.difficulties;
@@ -575,6 +643,14 @@ function vocalsChart(vocals) {
 export function partBaseTake(record) {
   for (const part of ["drums", "bass", "vocals"]) {
     const saved = record?.parts?.[part];
+    if (part === "vocals" && saved?.voiceSlots) {
+      const selected = exportedVocalTakes(record)[0];
+      if (!selected) continue;
+      const take = selected.take;
+      const vocals = take?.vocals || saved.imported;
+      return { id: selected.id, chart: { text: vocalsChart(vocals) },
+        meta: take?.meta || { leadInSilenceMs: importedSource(record)?.leadInMs || 0 }, settings: take?.settings || {} };
+    }
     const takes = Array.isArray(saved?.takes) ? saved.takes : [];
     const slots = saved?.slots && typeof saved.slots === "object" ? saved.slots : {};
     for (const difficulty of [...DIFFICULTIES].reverse()) {

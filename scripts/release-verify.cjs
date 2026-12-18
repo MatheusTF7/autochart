@@ -599,6 +599,7 @@ async function main() {
     await runNode("Translations", "scripts/test-i18n.cjs");
     await runNode("Drums Edit data", "scripts/test-drum-edit.mjs");
     await runNode("Vocals lyrics and editing", "scripts/test-vocal-lyrics.mjs");
+    await runNode("Manual vocal parts export and persistence", "scripts/test-vocal-parts.mjs");
     await runNode("Live score song map", "scripts/test-live-score.cjs");
     // Its fixtures need a full FFmpeg with Vorbis, Opus and MP3 encoders. CI
     // runners don't have one before the bundled build, so CI runs it after.

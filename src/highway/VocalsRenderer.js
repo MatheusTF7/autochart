@@ -37,6 +37,9 @@ const OUTLINE = "rgba(6,9,18,0.9)";
 
 const LOOKS = {
   lead: { body: FRET_COLORS[3], light: "#bfe0ff" },
+  // A HARM1 of its own (an imported arrangement where it differs from the
+  // solo vocals), so the two don't share the lead's blue.
+  harm1: { body: FRET_COLORS[0], light: "#c4f5da" },
   harm2: { body: FRET_COLORS[4], light: "#ffd9b8" },
   harm3: { body: OPEN_NOTE_COLOR, light: "#e7d6ff" },
 };

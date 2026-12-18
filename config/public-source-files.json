@@ -292,6 +292,7 @@
     "scripts/test-video-preview.cjs",
     "scripts/test-windows-media-locks.cjs",
     "scripts/test-vocal-lyrics.mjs",
+    "scripts/test-vocal-parts.mjs",
     "scripts/test-wave-metadata.cjs",
     "scripts/test-web-audio.cjs",
     "scripts/test-web-engine-models.mjs",

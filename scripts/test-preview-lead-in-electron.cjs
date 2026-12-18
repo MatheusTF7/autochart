@@ -1136,6 +1136,204 @@ async function main() {
     await clickPart('vocals');
     await assertSingle('web vocals lead', { lead: 2, note: 845 / 384, seconds: 10 });
 
+    // The real take deck assigns independent vocal destinations. Duplication
+    // leaves the original slots alone; editing/removal/reopening keep them.
+    await evaluate(`window.unmount(); window.__bridgePlatform = 'linux'; window.rebuildBridge();`);
+    await evaluate('window.buildFixture()');
+    await evaluate(`
+      window.autochart.library.patchSong = async (payload) => {
+        window.__record = { ...window.__record, ...payload.record };
+        return window.__record;
+      };
+      window.deckProps = () => {
+        const node = document.querySelector('.takes-deck');
+        const key = Object.keys(node).find((k) => k.startsWith('__reactFiber$'));
+        let fiber = window.currentFiber(node[key]);
+        while (fiber && !(fiber.memoizedProps?.parts && fiber.memoizedProps?.project)) fiber = fiber.return;
+        return fiber?.memoizedProps;
+      };
+      window.mount(window.__fixture);
+    `);
+    await waitFor('document.querySelector(".part-pill[aria-label=Vocals]")', 'fresh duet fixture');
+    await clickPart('vocals');
+    await waitFor('window.deckProps()?.parts.other?.id === "vocals"', 'vocal deck');
+    assert.deepEqual(await evaluate('window.deckProps().parts.other.voiceSlots'), { vocals: 'v_lead2', harm1: '', harm2: '', harm3: '' });
+    const assignVoice = async (name, slot) => {
+      await clickTake(name);
+      await evaluate(`(() => {
+        const card = [...document.querySelectorAll('.take-card')].find((node) => node.textContent.includes(${JSON.stringify(name)}));
+        [...card.querySelectorAll('.take-pip')].find((node) => node.textContent === ${JSON.stringify(slot)}).click();
+      })()`);
+    };
+    await assignVoice('Vocals Zero', 'H1');
+    await assignVoice('Vocals Lead 3', 'H2');
+    assert.deepEqual(await evaluate('window.deckProps().parts.other.voiceSlots'), { vocals: 'v_lead2', harm1: 'v_zero', harm2: 'v_lead3', harm3: '' });
+    await evaluate(`[...document.querySelectorAll('.final-chip')].find((node) => node.textContent === 'H1').click()`);
+    await waitFor('window.deckProps().parts.other.selectedId === "v_zero"', 'H1 final chip preview');
+    assert(await evaluate(`[...document.querySelectorAll('.take-foot')].every((node) => node.scrollWidth <= node.clientWidth + 1)`), 'vocal controls fit their take cards');
+    const countBefore = await evaluate('window.deckProps().parts.other.takes.length');
+    await clickTake('Vocals Zero');
+    await evaluate(`(() => {
+      const card = [...document.querySelectorAll('.take-card')].find((node) => node.textContent.includes('Vocals Zero'));
+      card.querySelector('[title="Duplicate this vocal take for manual editing"]').click();
+    })()`);
+    await waitFor(`window.deckProps().parts.other.takes.length === ${countBefore + 1}`, 'duplicated vocal');
+    const duplicatedId = await evaluate('window.deckProps().parts.other.selectedId');
+    assert(!['v_zero', 'v_lead2', 'v_lead3'].includes(duplicatedId));
+    assert(await evaluate('Boolean(document.querySelector(".takes-row > .take-stack[data-stack-id=v_zero]"))'),
+      'a duplicate stays in its source group until explicitly detached');
+    assert.equal(await evaluate('document.querySelectorAll(".take-stack[data-stack-id=v_zero] .take-card").length'), 1,
+      'a folded vocal group shows one card, as before');
+    await click('.take-stack[data-stack-id="v_zero"] .take-stack-toggle');
+    await waitFor(`document.querySelector('.take-card[data-take-id="${duplicatedId}"] .take-detach')`, 'duplicate revealed in expanded group');
+    await click(`.take-card[data-take-id="${duplicatedId}"] .take-detach`);
+    await waitFor(`document.querySelector('.takes-row > .take-card[data-stack-id="${duplicatedId}"]')`, 'duplicate explicitly detached');
+    assert(await evaluate('Boolean(document.querySelector(".takes-row > .take-stack[data-stack-id=v_lead2]"))'),
+      'existing vocal edits retain their original group');
+    assert.equal(await evaluate('window.deckProps().parts.other.voiceSlots.harm1'), 'v_zero');
+    const voiceButton = (id, letter) => `(() => {
+      const card = document.querySelector('.take-card[data-take-id="' + ${JSON.stringify(id)} + '"]');
+      return card && [...card.querySelectorAll('.take-pip')].find((node) => node.textContent === ${JSON.stringify(letter)});
+    })()`;
+    const clickVoice = async (id, letter) => {
+      const button = voiceButton(id, letter);
+      assert(await evaluate(`Boolean(${button} && !${button}.disabled)`), `${letter} on ${id} is enabled`);
+      const point = await evaluate(`(async () => {
+        const node = ${button};
+        node.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'instant' });
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const box = node.getBoundingClientRect();
+        return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) };
+      })()`);
+      win.webContents.sendInputEvent({ type: 'mouseMove', ...point });
+      win.webContents.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...point });
+      win.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...point });
+    };
+    await clickVoice('v_zero', 'V');
+    await waitFor('window.deckProps().parts.other.voiceSlots.vocals === "v_zero"', 'solo source assigned');
+    await evaluate(`window.__vocalHarmonyButton = ${voiceButton(duplicatedId, 'H1')}`);
+    await clickVoice(duplicatedId, 'H1');
+    await waitFor(`window.deckProps().parts.other.voiceSlots.harm1 === ${JSON.stringify(duplicatedId)}`, 'assigned duplicate');
+    assert(await evaluate(`window.__vocalHarmonyButton === ${voiceButton(duplicatedId, 'H1')}`), 'assignment does not replace or hide the clicked card');
+    await clickVoice(duplicatedId, 'H1');
+    await waitFor('window.deckProps().parts.other.voiceSlots.harm1 === ""', 'clear duplicate H1');
+    await clickVoice(duplicatedId, 'H1');
+    await waitFor(`window.deckProps().parts.other.voiceSlots.harm1 === ${JSON.stringify(duplicatedId)}`, 'reassign duplicate H1');
+    // Keyboard activation belongs to the pip, rather than the enclosing card.
+    assert(await evaluate(`${voiceButton(duplicatedId, 'H3')}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))`),
+      'the enclosing card does not cancel the harmony button\'s Enter default action');
+    await clickVoice(duplicatedId, 'H3');
+    await waitFor(`window.deckProps().parts.other.voiceSlots.harm3 === ${JSON.stringify(duplicatedId)}`, 'additional harmony assignment');
+    // A first edit follows only the destinations that used its source.
+    const editedId = await evaluate(`(() => {
+      const other = window.deckProps().parts.other;
+      const take = other.takes.find((item) => item.id === 'v_lead3');
+      const vocals = structuredClone(take.vocals);
+      vocals.lines[0].notes[0][2] = 65;
+      return other.saveVocals(take, vocals);
+    })()`);
+    await waitFor(`window.deckProps().parts.other.voiceSlots.harm2 === ${JSON.stringify(editedId)}`, 'edited H2');
+    assert.equal(await evaluate('window.deckProps().parts.other.voiceSlots.vocals'), 'v_zero');
+    assert(await evaluate(`Boolean(document.querySelector('.take-stack[data-stack-id="v_lead3"] .take-card[data-take-id="${editedId}"]'))`),
+      'a vocal edit remains in its source group and the assigned harmony stays visible');
+    await click('.take-stack[data-stack-id="v_lead3"] .take-stack-toggle');
+    await waitFor('document.querySelector(".take-card[data-take-id=v_lead3] .take-detach")', 'expanded source card');
+    await click('.take-card[data-take-id="v_lead3"] .take-detach');
+    await waitFor('document.querySelector(".takes-row > .take-card[data-stack-id=v_lead3]")', 'source detached onto main row');
+    await waitFor(`document.querySelector('.takes-row > .take-card[data-stack-id="${editedId}"]')`, 'its edited harmony stays separately');
+    assert.equal(await evaluate('window.deckProps().parts.other.voiceSlots.harm2'), editedId);
+    assert.equal(await evaluate(`window.deckProps().parts.other.takes.find((take) => take.id === ${JSON.stringify(editedId)}).meta.editedFromId`), 'v_lead3');
+    // Drag the detached source to the beginning. Only that card moves; its
+    // edited harmony stays an independent unit with its own saved position.
+    await evaluate(`(() => {
+      const card = document.querySelector('.takes-row > .take-card[data-stack-id=v_lead3]');
+      card.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'instant' });
+      const box = card.getBoundingClientRect();
+      const firstX = Math.min(...[...document.querySelectorAll('.takes-row > [data-stack-id]')]
+        .map((node) => node.getBoundingClientRect().left)) - 30;
+      const y = box.top + box.height / 2;
+      card.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, clientX: box.left + box.width / 2, clientY: y }));
+      window.dispatchEvent(new PointerEvent('pointermove', { clientX: firstX, clientY: y }));
+      window.dispatchEvent(new PointerEvent('pointerup', { button: 0, clientX: firstX, clientY: y }));
+    })()`);
+    await waitFor('window.deckProps().parts.other.takes.find((take) => take.id === "v_lead3").meta.deckPosition === 0', 'detached source dragged independently');
+    assert.notEqual(await evaluate(`window.deckProps().parts.other.takes.find((take) => take.id === ${JSON.stringify(editedId)}).meta.deckPosition`), 0);
+    // Let the existing post-drag click guard expire before another action.
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    await evaluate(`document.querySelector('.takes-row > .take-card[data-stack-id="v_zero"] [title="Duplicate this vocal take for manual editing"]').click()`);
+    await waitFor(`window.deckProps().parts.other.takes.length === ${countBefore + 3}`, 'second independent vocal duplicate');
+    const secondDuplicateId = await evaluate('window.deckProps().parts.other.selectedId');
+    assert.notEqual(secondDuplicateId, duplicatedId);
+    assert(await evaluate('Boolean(document.querySelector(".take-stack[data-stack-id=v_zero]"))'),
+      'duplicating an explicitly grouped source still keeps the copy in that group');
+    await evaluate(`(() => {
+      const toggle = document.querySelector('.take-stack[data-stack-id=v_zero] .take-stack-toggle');
+      if (toggle.getAttribute('aria-expanded') !== 'true') toggle.click();
+    })()`);
+    await waitFor(`document.querySelector('.take-card[data-take-id="${secondDuplicateId}"] .take-detach')`, 'second grouped copy revealed');
+    await click(`.take-card[data-take-id="${secondDuplicateId}"] .take-detach`);
+    await waitFor(`document.querySelector('.takes-row > .take-card[data-stack-id="${secondDuplicateId}"]')`, 'second copy explicitly detached');
+    await clickVoice(secondDuplicateId, 'H2');
+    await waitFor(`window.deckProps().parts.other.voiceSlots.harm2 === ${JSON.stringify(secondDuplicateId)}`, 'second duplicate assigned H2');
+    assert.equal(await evaluate('window.deckProps().parts.other.voiceSlots.harm1'), duplicatedId);
+    assert.equal(await evaluate('window.deckProps().parts.other.voiceSlots.vocals'), 'v_zero');
+    const expectedVoices = await evaluate('window.deckProps().parts.other.voiceSlots');
+    await waitFor(`window.__record.parts.vocals.voiceSlots?.harm2 === ${JSON.stringify(secondDuplicateId)}`, 'saved voices');
+    await evaluate(`window.unmount()`);
+    await waitFor('!document.querySelector(".takes-deck")', 'unmounted duet');
+    await evaluate(`(() => {
+      window.__fixture.parts = structuredClone(window.__record.parts);
+      window.mount(window.__fixture);
+    })()`);
+    await waitFor('document.querySelector(".part-pill[aria-label=Vocals]")', 'reopened duet');
+    await clickPart('vocals');
+    await waitFor('window.deckProps()?.parts.other?.id === "vocals"', 'reopened vocals');
+    assert.deepEqual(await evaluate('window.deckProps().parts.other.voiceSlots'), expectedVoices);
+    assert(await evaluate(`Boolean(document.querySelector('.takes-row > .take-card[data-stack-id="${duplicatedId}"]')
+      && document.querySelector('.takes-row > .take-card[data-stack-id="${secondDuplicateId}"]')
+      && document.querySelector('.takes-row > .take-card[data-stack-id="${editedId}"]')
+      && document.querySelector('.takes-row > .take-card[data-stack-id=v_lead3]'))`),
+      'duplicate groups and detached takes stay separate after reopening');
+    await evaluate(`(() => {
+      const other = window.deckProps().parts.other;
+      other.remove(other.takes.find((take) => take.id === ${JSON.stringify(duplicatedId)}));
+    })()`);
+    await waitFor('window.deckProps().parts.other.voiceSlots.harm1 === ""', 'removed H1');
+    assert.equal(await evaluate('window.deckProps().parts.other.voiceSlots.harm2'), secondDuplicateId);
+    await evaluate(`window.deckProps().parts.other.setVoiceSlot('vocals', '')`);
+    await waitFor('window.deckProps().parts.other.voiceSlots.vocals === ""', 'solo cleared');
+    assert(await evaluate('document.querySelector(".part-pill[aria-label=Vocals] .part-dots i").classList.contains("on")'), 'harmony-only vocals still show in the final chart');
+
+    // Assignment does not force groups open. The legacy folded presentation
+    // shows one take, while expanding reveals both assigned voices.
+    await evaluate(`(() => {
+      const other = window.deckProps().parts.other;
+      other.setVoiceSlot('vocals', 'v_lead2');
+    })()`);
+    await waitFor('window.deckProps().parts.other.voiceSlots.vocals === "v_lead2"', 'legacy group solo assigned');
+    await evaluate(`window.deckProps().parts.other.setVoiceSlot('harm1', 'v_edited')`);
+    await waitFor('window.deckProps().parts.other.voiceSlots.harm1 === "v_edited"', 'legacy group harmony assigned');
+    assert.equal(await evaluate('document.querySelectorAll(".take-stack[data-stack-id=v_lead2] .take-card").length'), 1,
+      'several assigned voices do not change folded group behavior');
+    await click('.take-stack[data-stack-id="v_lead2"] .take-stack-toggle');
+    await waitFor('document.querySelectorAll(".take-stack[data-stack-id=v_lead2] .take-card").length === 2', 'both assigned voices shown by expanding');
+    await click('.take-stack[data-stack-id="v_lead2"] .take-stack-toggle');
+    await waitFor('document.querySelectorAll(".take-stack[data-stack-id=v_lead2] .take-card").length === 1', 'assigned voices fold back into one card');
+    assert.equal(await evaluate('window.deckProps().parts.other.voiceSlots.harm1'), 'v_edited');
+
+    // The same detach action is available on guitar edits; other instruments
+    // retain their ordinary version groups and move together until detached.
+    await clickPart('guitar');
+    await waitFor('window.deckProps()?.parts.isGuitar', 'guitar deck');
+    const guitarEditId = await evaluate(`window.deckProps().project.candidateVersions.find((take) => take.meta?.editedFromId === 'g_lead2').id`);
+    assert(await evaluate('Boolean(document.querySelector(".take-stack[data-stack-id=g_lead2]"))'), 'guitar edit grouping is preserved');
+    await click('.take-stack[data-stack-id="g_lead2"] .take-stack-toggle');
+    await waitFor(`document.querySelector('.take-card[data-take-id="${guitarEditId}"] .take-detach')`, 'guitar group expanded');
+    await click(`.take-card[data-take-id="${guitarEditId}"] .take-detach`);
+    await waitFor(`document.querySelector('.takes-row > .take-card[data-stack-id="${guitarEditId}"]')`, 'guitar edit detached');
+    assert(await evaluate('Boolean(document.querySelector(".takes-row > .take-card[data-stack-id=g_lead2]"))'), 'guitar source stays on its own');
+    console.log('Vocal part deck assignment, duplication, edit groups, detach/drag, save/reopen and removal passed');
+
     console.log('Preview/editor lead-in regressions (vocals, bass, drums, guitar, edits, compare, streams, stems, browser bridge) passed');
   } finally {
     win?.destroy();

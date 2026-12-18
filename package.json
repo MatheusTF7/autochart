@@ -77,6 +77,7 @@
     "test:live-score": "node scripts/test-live-score.cjs",
     "test:vocal-lyrics": "node scripts/test-vocal-lyrics.mjs",
     "test:midi-export": "node scripts/test-midi-export.mjs",
+    "test:vocal-parts": "node scripts/test-vocal-parts.mjs",
     "test:midi-import": "node scripts/test-midi-import.mjs",
     "test:drum-edit": "node scripts/test-drum-edit.mjs",
     "test:star-power-rules": "node scripts/test-star-power-rules.mjs",

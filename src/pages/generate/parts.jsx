@@ -3,7 +3,7 @@ import { parseChart } from "../../lib/chart/parseChart.js";
 import { buildPlayablePartTrack } from "../../lib/chart/tempoMap.js";
 import { buildVocalTrack, vocalNoteCount } from "../../lib/chart/vocals.js";
 import { applyLyricScript } from "../../../shared/jaLyrics.js";
-import { songSectionList } from "../../../shared/partTracks.js";
+import { songSectionList, vocalSlotIds, vocalSlotLine, voiceSlotsWithTake, VOCAL_SLOT_ORDER } from "../../../shared/partTracks.js";
 import { versionLeadInMs } from "../../../shared/projectFile.js";
 import { DIFF } from "../../data/difficultyMetadata.js";
 import { GENERATION_DIFFICULTIES } from "../../data/generationSettings.js";
@@ -42,7 +42,7 @@ export function PartSlotDots({ filled, single }) {
   if (single) {
     return (
       <span className="part-dots single" aria-hidden="true">
-        <i className={FINAL_SLOT_ORDER.some((difficulty) => filled[difficulty]) ? "on tone-purple" : ""} />
+        <i className={Object.values(filled).some(Boolean) ? "on tone-purple" : ""} />
       </span>
     );
   }
@@ -64,7 +64,7 @@ export function partSlotTitle(partName, filled, single) {
   if (single) {
     return t("{part}: {summary}", {
       part: partName,
-      summary: FINAL_SLOT_ORDER.some((difficulty) => filled[difficulty])
+      summary: Object.values(filled).some(Boolean)
         ? t("in the final chart")
         : t("nothing in the final chart yet"),
     });
@@ -119,6 +119,11 @@ function usePartTakes(project, part, imported, importedLeadInMs = 0) {
     const next = { ...emptyFinalSlots(), ...(saved?.slots || importedSlots) };
     return Object.fromEntries(Object.entries(next).map(([key, id]) => [key, ids.has(id) ? id : ""]));
   }, [saved?.slots, importedSlots, takes]);
+  const voiceSlots = useMemo(() => {
+    const ids = new Set(takes.map((take) => take.id));
+    const resolved = vocalSlotIds({ ...saved, takes: generated, slots }, imported[0]?.vocals);
+    return Object.fromEntries(VOCAL_SLOT_ORDER.map((slot) => [slot, ids.has(resolved[slot]) ? resolved[slot] : ""]));
+  }, [saved, generated, slots, imported, takes]);
   // What the stage and compare show: a take in the final chart with the
   // final chart's star power, solos and fills.
   const shownTakes = useMemo(
@@ -143,6 +148,7 @@ function usePartTakes(project, part, imported, importedLeadInMs = 0) {
   const save = (patch) => project.saveSongPart?.(part, {
     // What else the part keeps (the vocals an import brought) stays.
     ...(saved || {}),
+    ...(part === "vocals" && imported[0]?.vocals ? { imported: saved?.imported || imported[0].vocals } : {}),
     takes: generated,
     slots,
     removed: removedKey ? removedKey.split(",") : [],
@@ -177,9 +183,11 @@ function usePartTakes(project, part, imported, importedLeadInMs = 0) {
       ...patch(null),
     };
     delete copy.meta.customName;
+    if (take.meta?.deckGroupId) copy.meta.deckGroupId = take.meta.deckGroupId;
     save({
       takes: [...generated, copy],
       slots: Object.fromEntries(Object.entries(slots).map(([key, value]) => [key, value === take.id ? id : value])),
+      ...(saved?.voiceSlots ? { voiceSlots: Object.fromEntries(Object.entries(voiceSlots).map(([key, value]) => [key, value === take.id ? id : value])) } : {}),
       ...(extra || {}),
     });
     setSelectedId(id);
@@ -190,14 +198,17 @@ function usePartTakes(project, part, imported, importedLeadInMs = 0) {
     id: part,
     takes: shownTakes,
     slots,
+    voiceSlots,
     selectedId,
     select: setSelectedId,
     // A take made here rather than by a run (the vocals Lyrics tab): kept,
     // put in the slots nothing fills yet, and shown.
     addTake: (take) => {
+      const nextVoices = saved?.voiceSlots ? voiceSlotsWithTake(voiceSlots, take.id) : null;
       save({
         takes: [...generated, take],
-        slots: Object.fromEntries(Object.entries(slots).map(([key, value]) => [key, value || take.id])),
+        slots: Object.fromEntries(Object.entries(slots).map(([key, value]) => [key, nextVoices ? nextVoices.vocals : value || take.id])),
+        ...(nextVoices ? { voiceSlots: nextVoices } : {}),
       });
       setSelectedId(take.id);
     },
@@ -210,6 +221,32 @@ function usePartTakes(project, part, imported, importedLeadInMs = 0) {
     // — or empties — all four slots at once, in one save.
     setFinal: (id) => {
       save({ slots: Object.fromEntries(FINAL_SLOT_ORDER.map((difficulty) => [difficulty, id])) });
+    },
+    setVoiceSlot: (slot, id) => {
+      if (!VOCAL_SLOT_ORDER.includes(slot)) return;
+      const next = { ...voiceSlots, [slot]: id };
+      save({ voiceSlots: next, slots: Object.fromEntries(FINAL_SLOT_ORDER.map((difficulty) => [difficulty, next.vocals])) });
+    },
+    duplicate: (take) => {
+      if (part !== "vocals" || !take.vocals) return;
+      const id = newVersionId("edit");
+      const now = Date.now();
+      // The copy is one voice: the lead line, the one the editor edits. Kept
+      // harmony lines would be what an H1–H3 pick exports, not the edits.
+      const vocals = structuredClone(take.vocals);
+      const lead = vocals.lines?.find((line) => line.id === "lead") || vocals.lines?.[0];
+      if (lead) vocals.lines = [{ ...lead, id: "lead" }];
+      delete vocals.independentParts;
+      const copy = {
+        id, part, source: "generated", status: "charted", parentId: take.id,
+        name: nextEditName({ name: take.meta?.customName || take.name }, takes.map((item) => item.name)),
+        createdAt: now, updatedAt: now,
+        settings: { ...take.settings, model: "Edited" },
+        meta: { ...take.meta, customName: undefined, deckPosition: undefined, edited: true, editedFromId: take.id },
+        vocals,
+      };
+      save({ takes: [...generated, copy] });
+      setSelectedId(id);
     },
     updateMeta: (patchById) => {
       const meta = { ...(importedMeta || {}) };
@@ -259,6 +296,7 @@ function usePartTakes(project, part, imported, importedLeadInMs = 0) {
         takes: generated.filter((take) => !ids.has(take.id)),
         removed: [...removed],
         slots: Object.fromEntries(Object.entries(slots).map(([key, id]) => [key, ids.has(id) ? "" : id])),
+        ...(saved?.voiceSlots ? { voiceSlots: Object.fromEntries(Object.entries(voiceSlots).map(([key, id]) => [key, ids.has(id) ? "" : id])) } : {}),
       });
     },
   };
@@ -315,14 +353,17 @@ export default function useParts(project) {
   const drumSlots = drums.slots;
   const bassSlots = bass.slots;
   const vocalSlots = vocals.slots;
-  // The vocals picked for the final chart (the hardest slot that has a
-  // take): their words show over every part's highway.
+  const voiceSlots = vocals.voiceSlots;
+  // The vocals picked for the final chart (the solo vocals, else the first
+  // harmony with a take): their words show over every part's highway.
   const lyricScript = lyrics.japanese ? lyrics.script : "romaji";
   const lyricReadings = lyrics.japanese ? lyrics.picked?.readings || null : null;
   const lyricTrack = useMemo(() => {
-    for (const difficulty of [...FINAL_SLOT_ORDER].reverse()) {
-      const take = vocalSlots[difficulty] && vocalTakes.find((item) => item.id === vocalSlots[difficulty]);
-      const raw = take?.vocals;
+    for (const slot of VOCAL_SLOT_ORDER) {
+      const take = voiceSlots[slot] && vocalTakes.find((item) => item.id === voiceSlots[slot]);
+      const line = take?.vocals && vocalSlotLine(take.vocals, slot);
+      // The voice's own line, as the lead, so its words are the ones shown.
+      const raw = line && { ...take.vocals, lines: [{ ...line, id: "lead" }] };
       if (raw) {
         try {
           return buildVocalTrack(applyLyricScript(raw, lyricScript, lyricReadings));
@@ -333,7 +374,7 @@ export default function useParts(project) {
       if (take?.track) return take.track;
     }
     return null;
-  }, [vocalSlots, vocalTakes, lyricScript, lyricReadings]);
+  }, [voiceSlots, vocalTakes, lyricScript, lyricReadings]);
 
   const slotsByPart = useMemo(
     () => ({ guitar: project.cleanedFinalSlots || emptyFinalSlots(), drums: drumSlots, bass: bassSlots, vocals: vocalSlots }),

@@ -10,6 +10,46 @@ import { buildPlayablePartTrack } from "../../lib/chart/tempoMap.js";
 import { buildVocalTrack, readChartVocals, vocalNoteCount, VOCALS_FORMAT } from "../../lib/chart/vocals.js";
 import { FINAL_SLOT_ORDER, getVersionDifficulty } from "../../services/finalChart.js";
 
+// Display groups are independent of edit provenance. An explicit group also
+// stays together when its original take is removed from the project.
+export function stackTakes(takes) {
+  const byId = new Map(takes.map((take) => [take.id, take]));
+  const rootOf = (take) => {
+    const seen = new Set();
+    let current = take;
+    while (!current.meta?.deckGroupId && current.meta?.editedFromId
+      && byId.has(current.meta.editedFromId) && !seen.has(current.id)) {
+      seen.add(current.id);
+      current = byId.get(current.meta.editedFromId);
+    }
+    return current.meta?.deckGroupId || current.id;
+  };
+  const stacks = new Map();
+  for (const take of takes) {
+    const root = rootOf(take);
+    if (!stacks.has(root)) stacks.set(root, { id: root, members: [] });
+    stacks.get(root).members.push(take);
+  }
+  return [...stacks.values()];
+}
+
+// Detach exactly one member beside its old group. Pin every remaining member
+// to that group so detaching an ancestor never pulls its descendants along.
+export function detachedTakeMeta(stacks, takeId) {
+  const source = stacks.find((stack) => stack.members.some((take) => take.id === takeId));
+  if (!source || source.members.length < 2) return {};
+  const remaining = source.members.filter((take) => take.id !== takeId);
+  const remainingId = source.id === takeId ? remaining[0].id : source.id;
+  const units = stacks.flatMap((stack) => stack !== source ? [stack] : [
+    { id: remainingId, members: remaining },
+    { id: takeId, members: source.members.filter((take) => take.id === takeId) },
+  ]);
+  return Object.fromEntries(units.flatMap((unit, position) => unit.members.map((take) => [take.id, {
+    deckPosition: position,
+    ...(source.members.includes(take) ? { deckGroupId: unit.id } : {}),
+  }])));
+}
+
 // A part's takes: each difficulty an imported chart has for it (Easy first,
 // so the deck, newest first, leads with Expert), already in its final slot,
 // so a song from Clone Hero opens with its drums and bass ready to look at;

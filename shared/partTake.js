@@ -2,7 +2,7 @@
 // (electron/generatedTake.cjs) and the browser version (src/services/generation.js),
 // which keeps its songs in the browser.
 import { buildGeneratedVersion } from "./generatedVersion.js";
-import { PART_INFO, hasChartSections, hasVocalNotes, importedSource, partSlotIds } from "./partTracks.js";
+import { PART_INFO, hasChartSections, hasVocalNotes, importedSource, partSlotIds, voiceSlotsWithTake } from "./partTracks.js";
 
 // The run's stems join the song's separations, so the next run reuses them.
 export function withSeparation(sourceArtifacts = {}, result, now) {
@@ -85,8 +85,14 @@ export function partTakeUpdate(record, result, input = {}) {
   // final chart stays as it was reviewed.
   const fills = !(input.keepReviewedSlots && record.meta?.reviewedAt)
     && (partName !== "vocals" || hasVocalNotes(savedVersion.vocals));
+  // Vocals with voice destinations: a run fills the solo vocals when they're
+  // empty (or replaces them); the harmonies keep what was picked by hand.
+  // The difficulty slots mirror the solo vocals.
+  const voiceSlots = partName === "vocals" && part.voiceSlots
+    ? fills ? voiceSlotsWithTake(part.voiceSlots, savedVersion.id, { replace: input.replaceFinal }) : part.voiceSlots
+    : null;
   for (const slot of !fills ? [] : PART_INFO[partName].allSlots ? Object.keys(slots) : [difficulty]) {
-    slots[slot] = (input.replaceFinal ? "" : slots[slot]) || savedVersion.id;
+    slots[slot] = voiceSlots ? voiceSlots.vocals || "" : (input.replaceFinal ? "" : slots[slot]) || savedVersion.id;
   }
   const now = Date.now();
   return {
@@ -95,7 +101,10 @@ export function partTakeUpdate(record, result, input = {}) {
       updatedAt: now,
       status: record.status === "generating" ? "charted" : record.status,
       sourceArtifacts: withSeparation(record.sourceArtifacts, result, now),
-      parts: { ...(record.parts || {}), [partName]: { ...part, takes: [...takes, savedVersion], slots } },
+      parts: { ...(record.parts || {}), [partName]: {
+        ...part, takes: [...takes, savedVersion], slots,
+        ...(voiceSlots ? { voiceSlots } : {}),
+      } },
       ...(!record.meta?.durationSec && songLengthOf(savedVersion) ? { meta: { ...record.meta, durationSec: songLengthOf(savedVersion) } } : {}),
       // The song's own sections, from the run's sections pass.
       ...(!record.sections && Array.isArray(result.songSections?.list) ? { sections: songSectionsOf(result.songSections) } : {}),

@@ -39,6 +39,7 @@ what it's missing.
 - **Full-band Library queue:** queue any mix of parts across songs, or queue the remaining parts from a song page while one runs
 - **Find lyrics** via LRCLIB, fit words automatically, and switch Japanese vocals between romaji, kana, and kanji
 - **Export for Clone Hero and YARG**, including multi-track stems and `notes.mid` for sung vocals
+- **Manual vocal harmonies/duets (experimental):** assign vocal takes to **V** (`PART VOCALS`, solo) and **H1/H2/H3** (`HARM1/2/3`) using the take cards, like difficulty slots. Manually prepared duet exports have been playtested successfully in YARG: both harmony parts appeared with their assigned notes and lyrics. Manual adjustments are required, but generation and editing stay together in the same project, without an external chart editor. The model still generates a single vocal line; it does **not** automatically separate singers or generate harmony parts. See the [manual duet workflow](#manual-vocal-duets) and [testing status](docs/testing-status.md).
 - **Keep a library** with album art and image or video backgrounds
 - **In English, Spanish, and Brazilian Portuguese**
 - **Local generation.** No account, no song uploads, works offline after model download
@@ -183,6 +184,39 @@ Each release includes `SHA256SUMS.txt`. Compare it against `sha256sum` (Linux),
 3. **Preview and edit.** Test the take on the playable highway, slow down tricky spots, compare takes side by side, and clean up notes, drums, or vocals syllables in the Edit tab.
 4. **Export** the song folder (or save straight to your YARG / Clone Hero songs folder) and play it in-game.
 
+### Manual vocal duets
+
+This experimental workflow requires manual editing; generating vocals still
+produces one vocal line for the song. You can generate, edit, assign and export
+all voices within the same Autochart project, without using an external chart
+editor.
+
+1. Generate a complete vocal take. Assign it to **V** if you want to keep a
+   solo arrangement that includes both singers.
+2. **Duplicate** the take for each singer. Copies stay in the source group;
+   use **Move this take out of the group** to give each singer a separate card.
+   In the Edit tab, remove the other singer's passages and adjust notes and
+   words as needed, including any overlapping voices.
+3. Assign one singer's take to **H1** and the other's to **H2**. **H3** is also
+   available for a third voice. Each destination uses one take; a take can
+   serve several destinations. Unassigned takes stay saved in the project
+   but do not contribute notes to the exported chart.
+4. Export and select the harmony parts in YARG. The exported `notes.mid`
+   contains the assigned `PART VOCALS` and `HARM1/2/3` tracks.
+
+Copies and edits stay grouped with their source take. A folded group shows one
+card; open it to see all versions, including assigned harmonies. To separate
+any take from a group, use **Move this take out of the group** in that card's
+top controls (open the group first if
+the take is hidden). It moves to the main row beside its old group and can
+then be dragged independently. Its notes, assignments and edit history stay
+with it. Dragging a group continues to move its members together.
+
+Hands-on testing reported successful duet playback in YARG, with each harmony
+following the notes and lyrics selected in the editor. This confirms the manual
+duet workflow; automatic singer separation and automatic harmony generation
+are not implemented.
+
 ## Tips
 
 - **Song starts right away?** If an instrument comes in at 0:00, try adding a
@@ -244,7 +278,7 @@ length. See [privacy](docs/privacy.md).
 
 - Pitched vocals with lyrics are in beta, and Vocals Large is desktop-only.
 - Inpaint (regenerating picked bars) is available for guitar, bass, and Pro Drums (not vocals).
-- Five-fret keys, rhythm/coop guitar, and vocal harmonies aren't generated yet.
+- Five-fret keys, rhythm/coop guitar, and automatic vocal harmonies aren't generated yet. Vocal duets/harmonies can be prepared manually as described above.
 - Fretformer 1 stops after about 1,280 beats, so a long song's ending can be left empty.
 - Generated charts are drafts and still benefit from human review and cleanup.
 </details>

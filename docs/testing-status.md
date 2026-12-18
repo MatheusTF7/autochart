@@ -1,6 +1,6 @@
 # Beta testing status
 
-Updated 2026-12-06. This summarizes automated release verification and maintainer
+Updated 2026-12-18. This summarizes automated release verification and maintainer
 playtesting. Automated results and hands-on checks are recorded separately below.
 
 ## v0.3.0 preparation status
@@ -28,6 +28,18 @@ Pending before shipping `0.3.0`:
   `test:yarg-export`, `test:midi-export`, and `test:midi-import` runs.
 - Hands-on desktop, web, Clone Hero, and YARG verification on the final `0.3.0`
   packages.
+
+## Manual vocal duets (2026-12-18)
+
+Hands-on feedback from the fork's maintainer confirms a manually edited duet
+export working in YARG. Both harmony parts appeared and were read with their
+own notes and lyrics, matching the H1/H2 assignments in Autochart. This is
+reported in-game testing, not an automated or versioned game compatibility
+matrix; the YARG version and platform were not recorded for this check.
+
+The workflow remains experimental and requires manual preparation of each
+singer's take. The vocal model continues to generate one vocal line; it does
+not automatically separate singers or generate harmony parts.
 
 ## Game compatibility
 
