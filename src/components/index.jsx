@@ -136,17 +136,17 @@ export function Rail({
         ))}
       </nav>
 
-      {page === "library" && (
+      {!web && (
         <div className="rail-section">
           <div className="rail-label">{t("Collection")}</div>
           {LIB_FILTERS.map((f) => (
             <button
               key={f.id}
               type="button"
-              className={"rail-item sub" + (libFilter === f.id ? " active" : "")}
+              className={"rail-item sub" + (page === "library" && libFilter === f.id ? " active" : "")}
               onClick={() => onLibFilter(f.id)}
               title={f.name}
-              aria-pressed={libFilter === f.id}
+              aria-pressed={page === "library" && libFilter === f.id}
             >
               <span className="rail-item-label">{f.name}</span>
               <span className="rail-count">{libCounts?.[f.id] ?? 0}</span>
