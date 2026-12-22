@@ -249,6 +249,7 @@ export function DrumEditRail({ project, ed }) {
           fillModelId={ed.inpaintGeneratorId}
           onFillModel={ed.setInpaintGeneratorId}
           stemPick={project.inpaintStemPick?.("drums", ed.inpaintGeneratorId)}
+          separationPick={project.inpaintSeparationPick?.("drums", ed.inpaintGeneratorId)}
           styleKnobs={[]}
           knobs={{}}
           tries={ed.tries}

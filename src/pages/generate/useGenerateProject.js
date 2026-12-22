@@ -4227,10 +4227,26 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
   // place where the part's own stem has little to chart. The pick lasts until
   // the song is closed. Models that read only the mix (Lite) offer none.
   const [inpaintStems, setInpaintStems] = useState({});
+  // Inpaint's separation, per part: the model's own (Melsplit) or the
+  // BS-RoFormer SW tool's, offered where Generate offers it. It starts on the
+  // part's Generate pick and can differ from it.
+  const [inpaintSeparations, setInpaintSeparations] = useState({});
+  const inpaintSeparationFor = (part, generatorId) => {
+    const generator = generators.find((g) => g.id === generatorId);
+    if (!part || !stemhqReady(stemhqStatus) || !takesSeparationChoice(generator)) return { offered: false, value: MELSPLIT };
+    const picked = inpaintSeparations[part];
+    return { offered: true, value: SEPARATIONS.includes(picked) ? picked : shownSeparation(part, separationPicks[part]) };
+  };
+  const inpaintSeparationPick = (part, generatorId) => ({
+    ...inpaintSeparationFor(part, generatorId),
+    onChange: (value) => {
+      if (SEPARATIONS.includes(value)) setInpaintSeparations((current) => ({ ...current, [part]: value }));
+    },
+  });
   const inpaintStemChoices = (part, generatorId) => {
     const generator = generators.find((g) => g.id === generatorId);
     if (!generator || !readsStems(generator)) return [];
-    const rows = stemRowsFor(generatorStemSetId(generator));
+    const rows = stemRowsFor(runStemSetId(generator, { separation: inpaintSeparationFor(part, generatorId).value }));
     const own = rows.some((row) => row.id === part) ? part : part === "guitar" ? "other" : "";
     if (!own) return [];
     return rows.map((row) => ({ id: row.id === own ? "" : row.id, label: row.label, own: row.id === own }));
@@ -4254,6 +4270,7 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
   const startPartInpaint = ({ generatorId, part = "", chartText, difficulty, source, regions, knobs = {}, tries = 1, seed, blockedReason = "", onProgress }) => {
     const jobId = crypto.randomUUID();
     const partStem = part ? inpaintStemFor(part, generatorId) : "";
+    const separation = inpaintSeparationFor(part, generatorId).value;
     let unsubscribe = () => {};
     let canceled = false;
     const promise = (async () => {
@@ -4280,6 +4297,7 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
         audioFile: importedSong.audioFile,
         sourceTransform: source?.provenance?.sourceTransform || null,
         demucsSeparation: source?.provenance?.sourceSeparation || null,
+        separation,
         metadata: { title: details.title, artist: details.artist },
         inpaint: {
           chartText,
@@ -4667,6 +4685,7 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
     editor,
     startPartInpaint,
     inpaintStemPick,
+    inpaintSeparationPick,
     applyEditorChange,
     saveEditorDraft,
     workTab: activeWorkTab,

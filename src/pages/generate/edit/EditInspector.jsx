@@ -7,6 +7,7 @@ import EditHelp from "./EditHelp.jsx";
 import { TRIES_OPTIONS } from "./useEditWorkspace.js";
 import { formatDate, msg, t, tn } from "../../../i18n/index.js";
 import { HelpButton, RailSegments } from "./editFrame.jsx";
+import { SEPARATIONS, SEPARATION_LABELS, STEMHQ } from "../../../data/separationChoice.js";
 import { fmtTime } from "../useGenerateProject.js";
 
 // The right rail on the Inpaint (pick bars, make new takes of them) and
@@ -84,6 +85,7 @@ export default function EditInspector({ project, ws, part = "guitar" }) {
           fillModelId={ws.fillModelId}
           onFillModel={ws.setFillModelId}
           stemPick={project.inpaintStemPick?.(part || "guitar", ws.fillModelId)}
+          separationPick={project.inpaintSeparationPick?.(part || "guitar", ws.fillModelId)}
           styleKnobs={ws.styleKnobs}
           knobs={ws.knobs}
           tries={ws.tries}
@@ -163,6 +165,34 @@ function FillModelPlate({ models, value, onChange, disabled, loading }) {
   );
 }
 
+// Where Inpaint's stems come from, as on the Generate tab: the model's own
+// separation or the BS-RoFormer SW tool's.
+function SeparationPicker({ pick, disabled }) {
+  return (
+    <div className="variant-field generation-field separation-field">
+      <div className="field-line">
+        <label id="inpaint-separation-label">{t("Separation")}</label>
+        <small>{pick.value === STEMHQ ? t("Cleaner stems, separated once per song") : t("The model's own stems")}</small>
+      </div>
+      <div className="seed-mode" role="radiogroup" aria-labelledby="inpaint-separation-label">
+        {SEPARATIONS.map((id) => (
+          <button
+            key={id}
+            type="button"
+            role="radio"
+            aria-checked={pick.value === id}
+            className={pick.value === id ? "active" : ""}
+            onClick={() => pick.onChange(id)}
+            disabled={disabled}
+          >
+            {SEPARATION_LABELS[id]}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 // The stem Inpaint charts as the part: its own, or another of the separation's.
 function StemPicker({ pick, disabled }) {
   return (
@@ -221,6 +251,7 @@ export function RegenTab({
   fillModelId,
   onFillModel,
   stemPick = null,
+  separationPick = null,
   styleKnobs,
   knobs,
   tries,
@@ -296,6 +327,7 @@ export function RegenTab({
       <section className="insp-card insp-settings insp-regen-card">
         {confirm && <OverwriteConfirm confirm={confirm} bars={bars} onConfirm={onConfirm} onCancel={onCancelConfirm} />}
         {fillModels.length > 0 && <FillModelPlate models={fillModels} value={fillModelId} onChange={onFillModel} disabled={busy || modelsLoading} loading={modelsLoading} />}
+        {separationPick?.offered && <SeparationPicker pick={separationPick} disabled={busy || modelsLoading} />}
         {stemPick?.choices?.length > 1 && <StemPicker pick={stemPick} disabled={busy || modelsLoading} />}
         <div className="variant-field generation-field">
           <div className="field-line">

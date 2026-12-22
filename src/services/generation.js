@@ -260,6 +260,8 @@ export async function inpaintChart(input) {
       ...(input.part ? { part: input.part } : {}),
       generation: input.generation,
       demucsSeparation: input.demucsSeparation,
+      // BS-RoFormer SW in place of the model's own separation (desktop only).
+      ...(input.separation === "stemhq" ? { separation: { backend: "stemhq" } } : {}),
       sourceTransform: input.sourceTransform,
       metadata: input.metadata,
       title: input.metadata?.title,

@@ -18,6 +18,7 @@
 //        [--seed <int>] [--holes bar:40-44,bar:90-91 | beat:100-120,...]
 //        [--device cpu|webgpu] [--out <dir>] [--difficulty <hard>]
 //        [--part-stem piano]   (job C charts another stem as the part)
+//        [--separation stemhq] (job C separates with BS-RoFormer SW)
 //
 // Default holes: 4 bars starting about a third into the song and 1 bar about
 // two thirds in, taken from the run's own bar starts.
@@ -82,6 +83,7 @@ function parseArgs(argv) {
     else if (arg === "--generator") { args.generator = String(next()); args.generatorGiven = true; }
     else if (arg === "--part") args.part = String(next());
     else if (arg === "--part-stem") args.partStem = String(next());
+    else if (arg === "--separation") args.separation = String(next());
     else if (arg === "--help" || arg === "-h") args.help = true;
     else throw new Error(`Unknown option: ${arg}`);
   }
@@ -133,7 +135,7 @@ async function loadGenerator(id) {
 // chartText, regions in ticks, knobs, tries, seed).
 function buildJob({
   jobId, audioPath, audioSha256, outputDir, cacheDir, demucsWorkspacePath, timingWorkspacePath,
-  difficulty, seed, generator, modelsFolder, device, writeTokens, inpaint,
+  difficulty, seed, generator, modelsFolder, device, writeTokens, inpaint, separation,
 }) {
   const knobNames = Array.isArray(generator.capabilities?.descriptorKnobs)
     ? generator.capabilities.descriptorKnobs
@@ -161,6 +163,7 @@ function buildJob({
     keepStems: false,
     writeTokens,
     ...(inpaint ? { inpaint } : {}),
+    ...(separation ? { separation: { backend: separation } } : {}),
     generation: {
       generatorId: generator.id,
       presetId: "tight",
@@ -565,6 +568,7 @@ async function main() {
     generator,
     modelsFolder: args.modelsFolder,
     device: args.device,
+    separation: args.separation,
     inpaint: {
       chartText: chartTextA,
       difficulty: args.difficulty,
