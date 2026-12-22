@@ -8,6 +8,7 @@ import { queueSongRunning, subscribeGenerationEvents } from "./services/generati
 import { startBulkImport } from "./services/bulkImport.js";
 import { getQueue, subscribeQueue } from "./services/generationQueue.js";
 import { importSongFolder, saveImportedSong } from "./services/songImport.js";
+import { importRbSongEntry } from "./services/rbImport.js";
 import Generate from "./pages/generate/GeneratePage.jsx";
 import Library from "./pages/Library.jsx";
 import Start from "./pages/Start.jsx";
@@ -57,6 +58,7 @@ export default function App() {
   // Desktop only: the update notice in the rail, and the sheets it opens.
   const [updateState, setUpdateState] = useState(null);
   const [sheet, setSheet] = useState(null);
+  const [videoRequest, setVideoRequest] = useState(null);
   const queueRunning = useSyncExternalStore(subscribeQueue, getQueue).running;
   const autoOpened = useRef(false);
 
@@ -344,7 +346,10 @@ export default function App() {
       startBulkImport(folders).catch((error) => console.warn("[import] Folder import failed:", error));
       return;
     }
-    const saved = await saveImportedSong(await importSongFolder(folders[0].files));
+    const folder = folders[0];
+    const saved = await saveImportedSong(
+      folder?.rbSource ? await importRbSongEntry(folder.rbSource) : await importSongFolder(folder.files)
+    );
     const data = await recordToImported((await getSongRecord(saved.id)) || saved);
     // The web holds one song at a time: it opens the way Start opens one.
     if (isWebApp()) {
@@ -420,6 +425,20 @@ export default function App() {
     setLibraryRefresh((n) => n + 1);
   };
 
+  // Library's Export > Video opens the song on the project page and asks the
+  // project to open its video sheet.
+  const handleLibraryVideoExport = async (songId) => {
+    try {
+      const rec = await getSongRecord(songId);
+      if (!rec) return;
+      const data = await recordToImported(rec);
+      handleImport(data);
+      setVideoRequest({ songId, seq: Date.now() });
+    } catch (error) {
+      console.warn("[video] Could not open the project:", error);
+    }
+  };
+
   const handleSetupDone = () => {
     setPage("generate");
   };
@@ -464,6 +483,7 @@ export default function App() {
               theme={theme}
               filter={libFilter}
               onCounts={setLibCounts}
+              onVideoExport={handleLibraryVideoExport}
             />
           )}
           {projects.map((project) => (
@@ -482,6 +502,8 @@ export default function App() {
               onProjectIdentified={(songId) => handleProjectIdentified(project.key, songId)}
               onSetup={() => setPage("setup")}
               onOpenSettings={() => setPage("settings")}
+              videoRequest={videoRequest && videoRequest.songId === project.songId ? videoRequest : null}
+              onVideoRequestHandled={() => setVideoRequest(null)}
             />
           ))}
           {page === "settings" && <Settings setPage={setPage} />}

@@ -7,6 +7,8 @@ function invoke(channel, ...args) {
   return ipcRenderer.invoke(channel, ...args).catch((error) => {
     const clean = new Error(String(error?.message || error || "").replace(IPC_ERROR_PREFIX, ""));
     if (error?.code !== undefined) clean.code = error.code;
+    else if (/audio is locked/i.test(clean.message)) clean.code = "RB_AUDIO_LOCKED";
+    else if (clean.message.startsWith("FOLDER_ACCESS_BLOCKED")) clean.code = "FOLDER_ACCESS_BLOCKED";
     if (error?.logPath !== undefined) clean.logPath = error.logPath;
     throw clean;
   });
@@ -61,6 +63,12 @@ contextBridge.exposeInMainWorld("autochart", {
         ? invoke("files:registerLibraryAsset", source)
         : null;
     },
+    registerRbContainer: async (file) => {
+      const source = selectedFileMetadata(file);
+      return source
+        ? invoke("files:registerRbContainer", source)
+        : null;
+    },
   },
   window: {
     setFullscreen: (next) => invoke("window:setFullscreen", next),
@@ -83,11 +91,22 @@ contextBridge.exposeInMainWorld("autochart", {
       return () => ipcRenderer.removeListener("window:closeRequest", listener);
     },
   },
+  video: {
+    chooseSavePath: (payload) => invoke("video:chooseSavePath", payload),
+    beginEncode: (payload) => invoke("video:beginEncode", payload),
+    writeVideoChunk: (payload) => invoke("video:writeVideoChunk", payload),
+    getProgress: (payload) => invoke("video:getProgress", payload),
+    finalizeMux: (payload) => invoke("video:finalizeMux", payload),
+    cancelExport: (payload) => invoke("video:cancelExport", payload),
+    showInFolder: (payload) => invoke("video:showInFolder", payload),
+  },
   library: {
     isAvailable: () => true,
     saveSong: (payload) => invoke("library:saveSong", payload),
     patchSong: (payload) => invoke("library:patchSong", payload),
     mixSongStems: (payload) => invoke("library:mixSongStems", payload),
+    inspectRbContainer: (payload) => invoke("library:inspectRbContainer", payload),
+    extractRbSong: (payload) => invoke("library:extractRbSong", payload),
     listSongs: () => invoke("library:listSongs"),
     getSong: (id) => invoke("library:getSong", id),
     getProjectDeletionDetails: (id) =>
@@ -99,21 +118,33 @@ contextBridge.exposeInMainWorld("autochart", {
     getAssetSource: (songId, fileName) =>
       invoke("library:getAssetSource", { songId, fileName }),
     exportSong: (payload) => invoke("library:exportSong", payload),
+    exportSongRb3: (payload) => invoke("library:exportSongRb3", payload),
+    exportSongsRb3Pack: (payload) => invoke("library:exportSongsRb3Pack", payload),
+    cancelRb3Pack: () => invoke("library:cancelRb3Pack"),
+    onRb3PackProgress: (callback) => {
+      const listener = (_event, payload) => callback(payload);
+      ipcRenderer.on("library:rb3PackProgress", listener);
+      return () => ipcRenderer.removeListener("library:rb3PackProgress", listener);
+    },
     chooseExportFolder: (labels) => invoke("library:chooseExportFolder", labels),
     exportSongToChosenFolder: (payload) => invoke("library:exportSongToChosenFolder", payload),
     saveSongToCloneHeroLibrary: (payload) =>
       invoke("library:saveSongToCloneHeroLibrary", payload),
+    saveSongToRb3Library: (payload) => invoke("library:saveSongToRb3Library", payload),
   },
   settings: {
     isAvailable: () => true,
     get: () => invoke("settings:get"),
     dismissRecovery: () => invoke("settings:dismissRecovery"),
+    dismissFolderAccessNotice: () => invoke("settings:dismissFolderAccessNotice"),
     update: (patch) => invoke("settings:update", patch),
     chooseProjectsFolder: (labels) => invoke("settings:chooseProjectsFolder", labels),
     chooseModelsFolder: (labels) => invoke("settings:chooseModelsFolder", labels),
     chooseCacheFolder: (labels) => invoke("settings:chooseCacheFolder", labels),
     chooseCloneHeroLibraryFolder: (labels) =>
       invoke("settings:chooseCloneHeroLibraryFolder", labels),
+    chooseRb3LibraryFolder: (format, labels) =>
+      invoke("settings:chooseRb3LibraryFolder", format, labels),
     clearCloneHeroLibraryFolder: () =>
       invoke("settings:clearCloneHeroLibraryFolder"),
     resetPath: (key) => invoke("settings:resetPath", key),
@@ -126,6 +157,11 @@ contextBridge.exposeInMainWorld("autochart", {
   },
   notices: {
     open: (key) => invoke("notices:open", key),
+  },
+  folderAccess: {
+    // Opens Windows Security's Controlled folder access page (fixed URL in
+    // the main process; the page never sends one).
+    openProtectionSettings: () => invoke("folderAccess:openProtectionSettings"),
   },
   updates: {
     isAvailable: () => true,

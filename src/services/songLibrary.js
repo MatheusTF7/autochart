@@ -19,6 +19,7 @@ import {
   isWebApp,
 } from "./runtimeBridge.js";
 import { probeAudioUrlDuration, shouldStreamAudio } from "./audioStreamPolicy.js";
+import { routeFolderAccessError } from "./folderAccessHelp.js";
 
 const DB_NAME = "autochart";
 const DB_VERSION = 2;
@@ -85,9 +86,51 @@ export function mimeFromFile(fileName, fallback = "application/octet-stream") {
 
 async function prepareElectronPayload(record) {
   const blobs = record._blobs || {};
-  const manifest = stripBlobs(migrateRecord(record));
+  let manifest = stripBlobs(migrateRecord(record));
   const bgBlob = blobs.background?.blob || blobs.background;
   const bgType = blobs.background?.type || record.assets?.background?.type || "image";
+  // Replacing the song audio without saying anything about stems drops the
+  // old ones instead of leaving them attached to different audio.
+  if (blobs.audio && manifest.assets && !Object.hasOwn(manifest.assets, "stems")) {
+    manifest = { ...manifest, assets: { ...manifest.assets, stems: null } };
+  }
+  const stemSources = [];
+  const stemsDeclaration = manifest.assets?.stems;
+  const stemBlobs = blobs.stems;
+  if (stemsDeclaration && stemBlobs && typeof stemBlobs === "object") {
+    if (stemsDeclaration.origin === "rb-mogg" && stemBlobs.source) {
+      const source = stemBlobs.source;
+      const payload = await blobToPayload(source, stemsDeclaration.source || "source.ogg", "audio/ogg", "audio");
+      if (payload) {
+        stemSources.push({
+          key: "source",
+          index: 0,
+          name: source.name || stemsDeclaration.source || "source.ogg",
+          asset: payload,
+        });
+      }
+    } else if (stemsDeclaration.origin === "folder-import" && stemsDeclaration.stems && typeof stemsDeclaration.stems === "object") {
+      for (const [key, entries] of Object.entries(stemsDeclaration.stems)) {
+        if (!Array.isArray(entries)) continue;
+        const files = Array.isArray(stemBlobs[key]) ? stemBlobs[key] : [];
+        for (let index = 0; index < entries.length && index < files.length; index += 1) {
+          const blob = files[index];
+          if (!blob) continue;
+          const entry = entries[index] || {};
+          const fallbackName = entry.name || blob.name || `${key}.ogg`;
+          const payload = await blobToPayload(
+            blob,
+            fallbackName,
+            blob.type || mimeFromFile(fallbackName, "audio/ogg"),
+            "audio"
+          );
+          if (payload) {
+            stemSources.push({ key, index, name: blob.name || fallbackName, asset: payload });
+          }
+        }
+      }
+    }
+  }
 
   return {
     record: manifest,
@@ -110,6 +153,7 @@ async function prepareElectronPayload(record) {
             type: bgType,
           }
         : null,
+      ...(stemSources.length ? { stemSources } : {}),
     },
   };
 }
@@ -223,7 +267,12 @@ export async function saveSongRecord(record) {
       }
     }
     const payload = await prepareElectronPayload(toSave);
-    const saved = await electronLibrary().saveSong(payload);
+    let saved;
+    try {
+      saved = await electronLibrary().saveSong(payload);
+    } catch (error) {
+      throw routeFolderAccessError(error);
+    }
     return migrateRecord(saved);
   }
   await idbPut(migrated);
@@ -354,7 +403,11 @@ async function patchSongRecord(id, patch) {
     // Send only the requested fields. Sending a stale whole record for a
     // favorite toggle can overwrite a take committed by background generation.
     payload.record = { ...stripBlobs(rest), id, ...(removedVersions.length ? { removedVersions } : {}) };
-    return migrateRecord(await electronLibrary().patchSong(payload));
+    try {
+      return migrateRecord(await electronLibrary().patchSong(payload));
+    } catch (error) {
+      throw routeFolderAccessError(error);
+    }
   }
   return queuePatch(id, async () => {
     const existing = await getSongRecord(id);
@@ -436,6 +489,11 @@ export async function recordToCard(r) {
     charter: m.charter || "Imported",
     // Guitar takes (an imported chart's difficulties too) and the parts' takes.
     takes: withImportedGuitarTakes(r.versions || []).filter(isGuitarTake).length + partTakeCount(r),
+    // A Library listing drops chart text (shared/librarySummary.js) and keeps
+    // `hasText` and each part's filled difficulties instead.
+    hasChart: Boolean(r.chart?.text
+      || (r.versions || []).some((version) => version.chart?.text || version.chart?.hasText)
+      || Object.values(r.partSummary?.finalSlots || {}).some((slots) => slots.length > 0)),
     added: ADDED_DATE.format(new Date(r.createdAt)),
     status: r.status || "charted",
     fav: Boolean(r.meta?.favorite),
@@ -579,7 +637,9 @@ export function versionsForSave(list, unplayable = []) {
 // A take with its chart read into a playable track. `songDifficulty`: the
 // song's own, for a take that names none. Throws on a chart that can't be read.
 export function playableVersion(version, songDifficulty) {
-  const chart = parseChart(version.chart.text);
+  const chart = parseChart(version.chart.text, {
+    fiveLaneDrums: version.meta?.fiveLaneDrums === true ? true : null,
+  });
   let chosen = version.settings?.difficulty || songDifficulty || "expert";
   if (!chart.tracks[chosen]?.notes.length) {
     const order = ["expert", "hard", "medium", "easy"];
@@ -614,7 +674,7 @@ export async function recordToImported(rec, { audioBuffer: providedAudioBuffer =
   let chosen = activeVersion?.difficulty || settings.difficulty || "expert";
   let track = activeVersion?.track;
   if (!track && chartText) {
-    const chart = parseChart(chartText);
+    const chart = parseChart(chartText, { fiveLaneDrums: m.fiveLaneDrums === true ? true : null });
     if (!chart.tracks[chosen]?.notes.length) {
       const order = ["expert", "hard", "medium", "easy"];
       chosen = order.find((d) => chart.tracks[d]?.notes.length) || order.find((d) => chart.tracks[d]) || chosen;

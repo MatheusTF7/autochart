@@ -59,11 +59,11 @@ function partTakeName(chart, part, difficulty) {
   return String(chart.song?.raw?.[key] || "").trim();
 }
 
-export function importedPartTakes(text, part, durationSec) {
+export function importedPartTakes(text, part, durationSec, importedName = "Imported Clone Hero", options = {}) {
   if (!text.includes(`${PART_INFO[part].suffix}]`)) return [];
   let chart;
   try {
-    chart = parseChart(text);
+    chart = parseChart(text, options);
   } catch {
     return [];
   }
@@ -80,14 +80,18 @@ export function importedPartTakes(text, part, durationSec) {
         badge: String.fromCharCode(65 + charted.length - 1 - index),
         // A chart can name each part in [Song] (e.g. ExpertDrumsName = "..."),
         // so two charts packed in one file read apart in the deck.
-        name: partTakeName(chart, part, difficulty) || "Imported Clone Hero",
+        name: partTakeName(chart, part, difficulty) || importedName,
         source: "imported-chart",
         status: "charted",
         difficulty,
         createdAt: index,
         noteCount: track.notes.length,
         settings: { difficulty },
-        meta: { durationSec: Math.max(durationSec || 0, last?.time || 0), noteCount: track.notes.length },
+        meta: {
+          durationSec: Math.max(durationSec || 0, last?.time || 0),
+          noteCount: track.notes.length,
+          ...(options.fiveLaneDrums === true ? { fiveLaneDrums: true } : {}),
+        },
         track,
         // The chart the part came from (the export reads its track from it:
         // shared/partTracks.js).
@@ -99,7 +103,7 @@ export function importedPartTakes(text, part, durationSec) {
 // The song's vocals as a take: the ones its notes.mid brought (saved with the
 // song at import), else the lyrics in its notes.chart. One vocals chart
 // serves every difficulty, so it fills all four slots.
-export function importedVocalTakes(saved, chartText) {
+export function importedVocalTakes(saved, chartText, importedName = "Imported Clone Hero") {
   const source = saved?.format === VOCALS_FORMAT ? saved : readChartVocals(chartText);
   if (!source) return [];
   let track = null;
@@ -114,7 +118,7 @@ export function importedVocalTakes(saved, chartText) {
     id: "vocals_imported",
     part: "vocals",
     badge: "A",
-    name: "Imported Clone Hero",
+    name: importedName,
     source: "imported-chart",
     status: "charted",
     difficulty: "expert",
@@ -153,7 +157,9 @@ export function generatedPartTake(version, part, badge) {
   }
   let track = null;
   try {
-    track = buildPlayablePartTrack(parseChart(version.chart?.text || ""), part, difficulty);
+    track = buildPlayablePartTrack(parseChart(version.chart?.text || "", {
+      fiveLaneDrums: version.meta?.fiveLaneDrums === true ? true : null,
+    }), part, difficulty);
   } catch {
     track = null;
   }
@@ -216,7 +222,8 @@ export function finalPhraseTracks(takes, slots, part, leadInOf = versionLeadInMs
     const text = chartWithPhrasesOf({ text: take.chart.text, difficulty, leadInMs: leadInOf(take) }, from, part);
     if (text === take.chart.text) continue;
     try {
-      tracks.set(take.id, buildPlayablePartTrack(parseChart(text), part, difficulty));
+      const fiveLaneDrums = take.meta?.fiveLaneDrums === true || source.meta?.fiveLaneDrums === true ? true : null;
+      tracks.set(take.id, buildPlayablePartTrack(parseChart(text, { fiveLaneDrums }), part, difficulty));
     } catch {
       // The take keeps its own track.
     }
@@ -232,10 +239,10 @@ export function withFinalPhrases(takes, slots, part, importedLeadInMs = 0) {
 }
 
 // One part's visible takes, imported and generated, the list the deck shows.
-export function partTakesFor(part, chartText, saved, durationSec = 0) {
+export function partTakesFor(part, chartText, saved, durationSec = 0, options = {}) {
   const imported = part === "vocals"
     ? importedVocalTakes(saved?.imported, chartText)
-    : importedPartTakes(chartText || "", part, durationSec);
+    : importedPartTakes(chartText || "", part, durationSec, undefined, options);
   return listedPartTakes(imported, saved, part);
 }
 
@@ -247,8 +254,9 @@ export function openingPartFor(versions = [], parts = null) {
   const imported = list.find((version) => version?.source === "imported-chart" && version.chart?.text);
   const chartText = imported?.chart?.text || "";
   const durationSec = Number(imported?.meta?.durationSec) || 0;
+  const options = { fiveLaneDrums: imported?.meta?.fiveLaneDrums === true ? true : null };
   for (const part of ["drums", "bass", "vocals"]) {
-    if (partTakesFor(part, chartText, parts?.[part], durationSec).length) return part;
+    if (partTakesFor(part, chartText, parts?.[part], durationSec, options).length) return part;
   }
   return "guitar";
 }

@@ -32,20 +32,20 @@ function assert(condition, message) {
 (async () => {
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), "autochart-frontend-contract-"));
   try {
-    const gameLibrary = await bundle("src/data/gameLibrary.js", temp);
-    assert(gameLibrary.GAME_LIBRARY_NAME === "Clone Hero / YARG", "game-library destination is ambiguous");
-    assert(
-      gameLibrary.GAME_LIBRARY_SAVE_LABEL === "Save to Clone Hero / YARG",
-      "game-library save action does not name Clone Hero / YARG"
-    );
-    assert(
-      gameLibrary.GAME_LIBRARY_SAVING_LABEL === "Saving to Clone Hero / YARG…",
-      "game-library busy action does not name Clone Hero / YARG"
-    );
-    assert(
-      gameLibrary.GAME_LIBRARY_SAVED_LABEL === "Saved to Clone Hero / YARG",
-      "game-library success action does not name Clone Hero / YARG"
-    );
+    const saveFormats = await bundle("src/data/exportFormats.js", temp);
+    const chSave = saveFormats.libraryFormat("folder", "desktop");
+    assert(chSave.libraryName === "Clone Hero / YARG", "game-library destination is ambiguous");
+    assert(chSave.saveLabel === "Save to Clone Hero / YARG", "game-library save action does not name Clone Hero / YARG");
+    assert(chSave.savingLabel === "Saving to Clone Hero / YARG…", "game-library busy action does not name Clone Hero / YARG");
+    assert(chSave.savedLabel === "Saved to Clone Hero / YARG", "game-library success action does not name Clone Hero / YARG");
+    for (const id of ["rb3-xbox360", "rb3-ps3"]) {
+      const rbSave = saveFormats.libraryFormat(id, "desktop");
+      assert(rbSave.id === id && rbSave.saveLabel === "Save to Rock Band 3", `${id} is not a desktop Save format`);
+      assert(rbSave.folderKey && rbSave.folderKey !== chSave.folderKey, `${id} saves into the Clone Hero folder`);
+      assert(saveFormats.libraryFormat(id, "web").id !== id, `${id} offered as a browser Save format`);
+    }
+    assert(saveFormats.formatById("rb3-xbox360").ext === "CON", "Xbox 360 export doesn't show its CON type");
+    assert(saveFormats.formatById("rb3-ps3").ext === "folder", "PS3 export doesn't show its folder type");
     const chartVersions = await bundle("src/services/chartVersions.js", temp);
     assert(!Object.prototype.hasOwnProperty.call(chartVersions, "createMergedVersion"), "range merge API is still public");
     const runtimeBridge = await bundle("src/services/runtimeBridge.js", temp);
@@ -75,6 +75,11 @@ function assert(condition, message) {
     assert(typeof runtimeBridge.electronWindow()?.setFullscreen === "function", "Electron-shaped window bridge missing");
     if (browserWindow === undefined) delete global.window;
     else global.window = browserWindow;
+    const exportFormats = await bundle("src/data/exportFormats.js", temp);
+    assert(JSON.stringify(exportFormats.batchFormatsFor("desktop").map((format) => format.id)) === JSON.stringify(["folder", "rb3-pack", "rb3-con-each", "rb3-ps3-pack"]), "desktop batch formats missing");
+    assert(JSON.stringify(exportFormats.batchFormatsFor("web").map((format) => format.id)) === JSON.stringify(["folder"]), "Rock Band batch formats must stay hidden on web");
+    assert(exportFormats.defaultFormatId("batch", "desktop") === "folder", "desktop batch default");
+    assert(exportFormats.defaultFormatId("batch", "web") === "folder", "web batch default");
     const generationCatalog = await bundle("src/data/generationCatalog.js", temp);
     const shippedCatalog = require("../engine/catalog.json");
     const standardPack = shippedCatalog.packs.find((pack) => pack.id === shippedCatalog.defaults.packId);
@@ -721,6 +726,43 @@ function assert(condition, message) {
     assert(queueSource.includes("lyricSetPatch") && queueSource.includes("parts: { vocals:"), "queue does not save picked lyrics as a song lyric set");
     assert(/while\s*\(!stopRequested\)\s*\{\s*const nextRun = item\.runs\.find[\s\S]*?await runPartJob\(item, nextRun\);\s*\}\s*await autoSave\(item\);/.test(queueSource), "queue does not save a song after its last part ends");
     assert(queuePanelSource.includes("Pause after this song") && queuePanelSource.includes("What to make") && queuePanelSource.includes("Clear finished") && queuePanelSource.includes("Add all"), "the queue panel is missing required sections or controls");
+    // Rock Band 3 batch export menu, grouped missing sheet and copy-fill option.
+    const [missingSheetSource, exportFormatsSource, generationBatchSource] = await Promise.all([
+      fs.readFile(path.join(ROOT, "src/components/RbMissingSheet.jsx"), "utf8"),
+      fs.readFile(path.join(ROOT, "src/data/exportFormats.js"), "utf8"),
+      fs.readFile(path.join(ROOT, "src/services/generation.js"), "utf8"),
+    ]);
+    assert(queuePanelSource.includes('kind="batch"') && queuePanelSource.includes("ExportMenu") && queuePanelSource.includes("onRbMissing"), "queue panel has no batch export menu/missing sheet hook");
+    assert(queuePanelSource.includes("Packing…") && queuePanelSource.includes("Preparing {number} of {total}…"), "queue pack progress copy missing");
+    assert(exportFormatsSource.includes("BATCH_FORMATS") && exportFormatsSource.includes("Rock Band 3 · one pack") && exportFormatsSource.includes("Rock Band 3 · one per song") && exportFormatsSource.includes("One folder per song"), "batch format options missing");
+    assert(/batchFormatsFor\(platform\)/.test(exportFormatsSource) || /web: false/.test(exportFormatsSource), "RB3 batch formats must not show on web");
+    assert(missingSheetSource.includes("rbMissingSongGroups") && missingSheetSource.includes("rbFillPlan") && missingSheetSource.includes("Export with copies") && missingSheetSource.includes("queueMissingDifficultiesBatch"), "missing sheet misses grouped/copy/generate paths");
+    assert(missingSheetSource.includes("will be copies of") && missingSheetSource.includes("play just as hard"), "copy explanation missing");
+    assert(missingSheetSource.includes('className="btn-primary"') && (missingSheetSource.match(/btn-primary/g) || []).length === 1, "missing sheet must keep one orange action");
+    assert(generationBatchSource.includes("fillMissing") && generationBatchSource.includes("Filled {count} difficulty by copying"), "single export lacks fill-missing path or message");
+    assert(queueSource.includes("queueMissingDifficultiesBatch") && queueSource.includes("exportRb3Pack") && queueSource.includes("needsDifficulties"), "queue batch export/missing methods missing");
+    assert(
+      queueSource.includes("let exportQueueLock = false;")
+        && queueSource.includes("if (state.saving || exportQueueLock) return { skipped: true };")
+        && /try \{\s*return await runExportQueue\(formatId, options\);\s*\} finally \{\s*exportQueueLock = false;/.test(queueSource),
+      "exportQueue lacks an in-flight lock covering early returns"
+    );
+    const [drumHookSource, partsSource] = await Promise.all([
+      fs.readFile(path.join(ROOT, "src/pages/generate/drums/useDrumEditor.js"), "utf8"),
+      fs.readFile(path.join(ROOT, "src/pages/generate/parts.jsx"), "utf8"),
+    ]);
+    assert(
+      drumHookSource.includes("project.importedSong?.meta?.fiveLaneDrums === true")
+        && drumHookSource.includes("readDrumDoc(text, difficulty, { fiveLaneDrums: fiveLaneHint })")
+        && drumHookSource.includes("writeDrumDoc(state.text, difficulty, next, { fiveLaneDrums: fiveLaneHint })")
+        && drumHookSource.includes("isFiveLaneDrumChart(current.text, { fiveLaneDrums: fiveLaneHint })"),
+      "drum editor does not thread five_lane_drums metadata"
+    );
+    assert(
+      partsSource.includes("fiveLaneDrums: importedFiveLaneDrums ? true : null")
+        && partsSource.includes('importedPartTakes(importedChartText, "drums"'),
+      "imported drums preview does not thread five_lane_drums metadata"
+    );
     assert(runInputSource.includes("buildPartJobInput") && runInputSource.includes("withLyrics") && runInputSource.includes("buildTimedLyricsTake"), "shared runInput module is incomplete");
 
     const runInput = await bundle("src/services/runInput.js", temp);

@@ -2,7 +2,6 @@ import { takeNumber } from "./takeNames.js";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import * as chartWriter from "@autochart/chart-writer";
 import { DIFF } from "../../data/difficultyMetadata.js";
-import { GAME_LIBRARY_NAME } from "../../data/gameLibrary.js";
 import { parseChart } from "../../lib/chart/parseChart.js";
 import { buildPlayablePartTrack } from "../../lib/chart/tempoMap.js";
 import {
@@ -38,6 +37,7 @@ import {
 import { updateAppSettings } from "../../services/appSettings.js";
 import { count, editFlush, editOp } from "../../services/usageCounts.js";
 import { hasElectronEngine, isWebApp } from "../../services/runtimeBridge.js";
+import { defaultFormatId, isFormatReady, libraryFormat, resolveFormat, stubExportMessage } from "../../data/exportFormats.js";
 import { difficultyName as difficultyKey, guitarTakeCounts } from "../../../shared/usageFields.js";
 import { withStoredParts } from "../../../shared/takeMerge.js";
 import { activeModelInstalls, installAssets, subscribeModelInstallEvents, subscribeModelInstalls } from "../../services/modelSetup.js";
@@ -89,7 +89,7 @@ import {
   requiresPathBackedAudio,
   readEngineCacheFile,
   readEngineCacheUrl,
-  saveChartToCloneHeroLibrary,
+  saveChartToGameLibrary,
   subscribeGenerationEvents,
 } from "../../services/generation.js";
 import { isVideoMedia, makeVideoThumbnail, readMediaFileMetadata } from "../../services/mediaMetadata.js";
@@ -108,7 +108,7 @@ import {
   saveSongRecord,
   updateSongRecord,
 } from "../../services/songLibrary.js";
-import { DEFAULT_DEMUCS_ID, newSongId } from "../../services/songSchema.js";
+import { DEFAULT_DEMUCS_ID, importedTakeName, newSongId } from "../../services/songSchema.js";
 import { flushPendingSaves, registerPendingSave } from "../../services/pendingSaves.js";
 import { initialPartSlots, matchedLyricsTake, withLyrics } from "../../services/runInput.js";
 import { CONTROL_PARTS, controlsOfPart, partGenerationFromSaved, partGenerationToSave, projectRunGeneration, recipePart, validDifficultyPicks, withPartControls } from "../../services/projectRecipe.js";
@@ -1067,6 +1067,7 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
   const [cpuRetries, setCpuRetries] = useState([]);
   const takenRetriesRef = useRef(new WeakSet());
   const [statusMsg, setStatusMsg] = useState("");
+  const [rbMissingSheet, setRbMissingSheet] = useState(null);
   // Bumped on each successful library save so the deck button can flash a
   // confirmation. A timestamp (not a bool) lets repeat saves re-trigger it.
   const [librarySavedAt, setLibrarySavedAt] = useState(0);
@@ -1142,6 +1143,9 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
   // song again. Keyed by file identity, so a fresh separation counts again.
   const [goneTables, setGoneTables] = useState(() => new Set());
   const [background, setBackground] = useState(null);
+  const [videoSheetOpen, setVideoSheetOpen] = useState(false);
+  const openVideoSheet = useCallback(() => setVideoSheetOpen(true), []);
+  const closeVideoSheet = useCallback(() => setVideoSheetOpen(false), []);
   const [pendingBgFile, setPendingBgFile] = useState(null);
   const [pendingBgFromAudio, setPendingBgFromAudio] = useState(false);
   const [previewMode, setPreviewMode] = useState("single");
@@ -2252,7 +2256,7 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
       ? [
           {
             id: "imported",
-            name: "Imported Clone Hero",
+            name: importedTakeName(importedSong?.meta),
             source: "imported-chart",
             status: "charted",
             settings: buildRunSettings(),
@@ -3114,20 +3118,32 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
     return finalVersion;
   };
 
-  const handleExportFinal = async () => {
+  const handleExportFinal = async (formatId = null) => {
     if (!songId) {
       setStatusMsg(t("Open or generate a saved song before exporting."));
+      return;
+    }
+    const platform = isWebApp() ? "web" : "desktop";
+    const format = resolveFormat(formatId || defaultFormatId("export", platform), "export", platform);
+    if (format.id === "video") {
+      setStatusMsg("");
+      setVideoSheetOpen(true);
       return;
     }
     if (finalTimingIssue) {
       setStatusMsg(finalTimingIssue);
       return;
     }
+    if (!isFormatReady(format, platform, "export")) {
+      setStatusMsg(stubExportMessage(format));
+      return;
+    }
     setBusyAction("exporting");
     setStatusMsg("");
+    let finalVersion = null;
     try {
-      const finalVersion = await ensureFinalVersionSaved();
-      const result = await exportChart(songId, finalVersion.id);
+      finalVersion = await ensureFinalVersionSaved();
+      const result = await exportChart(songId, finalVersion.id, format.id);
       if (result.canceled) {
         setStatusMsg(result.message || t("Export canceled."));
         return;
@@ -3135,39 +3151,59 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
       markProjectExported(songId);
       setStatusMsg(result.message || t("Exported final chart to {path}", { path: result.path }));
     } catch (err) {
-      setStatusMsg(err.message || t("Final chart export failed"));
+      if (err?.code === "RB_MISSING_DIFFICULTIES") {
+        setRbMissingSheet({
+          songId,
+          versionId: finalVersion?.id || null,
+          missing: err.details?.missing || {},
+          parts: err.details?.parts || null,
+          format: format.id,
+          onExported: (result) => {
+            if (result?.message) setStatusMsg(result.message);
+            markProjectExported(songId);
+          },
+        });
+      } else {
+        setStatusMsg(err.message || t("Final chart export failed"));
+      }
     } finally {
       setBusyAction("");
     }
   };
 
-  const saveFinalToLibrary = async () => {
+  const saveFinalToLibrary = async (format) => {
     setBusyAction("saving-library");
     setStatusMsg("");
     try {
       const finalVersion = await ensureFinalVersionSaved();
-      const result = await saveChartToCloneHeroLibrary(songId, finalVersion.id);
+      const result = await saveChartToGameLibrary(songId, finalVersion.id, format.id);
       if (!result?.canceled) markProjectExported(songId);
-      setStatusMsg(result.message || t("Saved final chart to {library}: {path}", { library: GAME_LIBRARY_NAME, path: result.path }));
+      setStatusMsg(result.message || t("Saved final chart to {library}: {path}", { library: format.libraryName, path: result.path }));
       setLibrarySavedAt(Date.now());
     } catch (err) {
-      if (isMissingLibraryFolderError(err)) libraryFolderGate.request(saveFinalToLibrary);
-      else setStatusMsg(err.message || t("Could not save final chart to {library}.", { library: GAME_LIBRARY_NAME }));
+      if (isMissingLibraryFolderError(err)) libraryFolderGate.request(() => saveFinalToLibrary(format), format.id);
+      else setStatusMsg(err.message || t("Could not save final chart to {library}.", { library: format.libraryName }));
     } finally {
       setBusyAction("");
     }
   };
 
-  const handleSaveFinalToLibrary = async (event) => {
+  const handleSaveFinalToLibrary = async (formatId = null, event = null) => {
+    const platform = isWebApp() ? "web" : "desktop";
+    const format = libraryFormat(formatId, platform);
     if (!songId) {
-      setStatusMsg(t("Open or generate a saved song before saving to {library}.", { library: GAME_LIBRARY_NAME }));
+      setStatusMsg(t("Open or generate a saved song before saving to {library}.", { library: format.libraryName }));
       return;
     }
     if (finalTimingIssue) {
       setStatusMsg(finalTimingIssue);
       return;
     }
-    await libraryFolderGate.run(saveFinalToLibrary, event?.currentTarget);
+    if (!isFormatReady(format, platform, "library")) {
+      setStatusMsg(stubExportMessage(format));
+      return;
+    }
+    await libraryFolderGate.run(() => saveFinalToLibrary(format), event?.currentTarget, format.id);
   };
 
 
@@ -4591,7 +4627,12 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
     keepSeparating,
     handleSave,
     handleExportFinal,
+    rbMissingSheet,
+    closeRbMissingSheet: () => setRbMissingSheet(null),
     handleSaveFinalToLibrary,
+    videoSheetOpen,
+    openVideoSheet,
+    closeVideoSheet,
     librarySavedAt,
     libraryFolderGate,
     deckTab,

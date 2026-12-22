@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import LanguagePicker from "../components/LanguagePicker.jsx";
-import { msg, rich, t, tn } from "../i18n/index.js";
+import ExportMenu from "../components/ExportMenu.jsx";
+import { msg, rich, t, tn, useLanguage } from "../i18n/index.js";
 import { modelLabel } from "../data/humanLabels.js";
 import { I } from "../icons.jsx";
 import { formatSize } from "../data/generationCatalog.js";
+import { formatById, formatsFor, hasFormatChoice, normalizeFormatId } from "../data/exportFormats.js";
 import { DeviceReadout, UNCHECKED_DEVICE, browserLabel, deviceFromProbe, memoryText } from "../components/DeviceFacts.jsx";
 import { askConfirm } from "../components/ConfirmDialog.jsx";
 import InstallProgress from "../components/InstallProgress.jsx";
@@ -21,9 +23,11 @@ import { CATALOG_DEFAULT_GENERATOR_ID, MODEL_FAMILIES, MODEL_GENERATIONS, defaul
 import {
   chooseCacheFolder,
   chooseCloneHeroLibraryFolder,
+  chooseLibraryFolder,
   chooseModelsFolder,
   chooseProjectsFolder,
   clearCacheFolder,
+  dismissFolderAccessNotice,
   dismissSettingsRecoveryNotice,
   getAppSettings,
   openSettingsPath,
@@ -46,6 +50,8 @@ import { playCountInPreview, stopCountInPreview } from "../services/countInPrevi
 const EMPTY_SETTINGS = {
   setupComplete: false,
   cloneHeroLibraryFolder: "",
+  rb3XboxLibraryFolder: "",
+  rb3Ps3LibraryFolder: "",
   projectsFolder: "",
   modelsFolder: "",
   cacheParentFolder: "",
@@ -57,13 +63,18 @@ const EMPTY_SETTINGS = {
   exportStems: false,
   stemhqExport: true,
   exportCountIn: false,
+  exportFormat: "",
+  librarySaveFormat: "folder",
   pathDefaults: null,
   homeFolder: "",
   settingsRecovery: null,
+  folderAccessNotice: null,
 };
 
 const FOLDER_ROWS = [
   { key: "cloneHeroLibraryFolder", title: msg("Clone Hero / YARG songs"), choose: chooseCloneHeroLibraryFolder },
+  { key: "rb3XboxLibraryFolder", title: msg("Rock Band 3 · Xbox 360 songs"), choose: () => chooseLibraryFolder(formatById("rb3-xbox360")) },
+  { key: "rb3Ps3LibraryFolder", title: msg("Rock Band 3 · PS3 songs"), choose: () => chooseLibraryFolder(formatById("rb3-ps3")) },
   { key: "projectsFolder", title: msg("Projects"), choose: chooseProjectsFolder },
   { key: "cacheFolder", title: msg("Cache"), choose: chooseCacheFolder },
   { key: "modelsFolder", title: msg("Model files"), choose: chooseModelsFolder },
@@ -120,10 +131,6 @@ function performanceSummary(hardware, unsupported) {
   return device ? t("Using {mode} · {device}", { mode, device }) : t("Using {mode}", { mode });
 }
 
-const EXPORT_FORMATS = [
-  { value: "sng", label: msg("One file (.sng)"), help: msg("Goes straight into your Clone Hero or YARG songs folder.") },
-  { value: "zip", label: msg("Folder (.zip)"), help: msg("Unzips into a song folder you can edit by hand.") },
-];
 const USAGE_COUNTS_HELP = msg("Anonymous usage stats");
 
 const UPDATE_CHECK_HELP = msg("Once a day, Autochart checks GitHub for a newer version. Nothing about you or your songs is sent.");
@@ -154,6 +161,48 @@ function webFamilyStatus(family, generatorsById, manifestLoaded) {
 function StatusPill({ status, label = "" }) {
   const value = status || "missing";
   return <span className={`setup-status ${value}`}>{label ? t(label) : humanizeStatus(value)}</span>;
+}
+
+// A settings row's default-format dropdown: the same format menu as the
+// split buttons, in default-picking mode (Video isn't a default).
+function FormatSelect({ kind, platform, value, onChange, disabled }) {
+  useLanguage();
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef(null);
+  const formats = formatsFor(kind, platform);
+  const current = formats.find((format) => format.id === value) || formats[0];
+  if (!current) return null;
+  return (
+    <>
+      <button
+        type="button"
+        ref={triggerRef}
+        className="export-select"
+        onClick={() => setOpen((next) => !next)}
+        disabled={disabled}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        title={kind === "library" ? t("Choose save format") : t("Choose export format")}
+      >
+        <span>{t(current.label)}</span>
+        {current.ext && !current.film && <span className="export-select-ext">{current.ext}</span>}
+        <I.chev aria-hidden="true" />
+      </button>
+      {open && (
+        <ExportMenu
+          kind={kind}
+          platform={platform}
+          mode="default"
+          defaultId={current.id}
+          includeVideo={false}
+          anchorRef={triggerRef}
+          triggerRef={triggerRef}
+          onDefault={onChange}
+          onClose={() => setOpen(false)}
+        />
+      )}
+    </>
+  );
 }
 
 // The browser's models count as usable before they're downloaded (they
@@ -337,6 +386,7 @@ export default function Settings() {
   const [installProgress, setInstallProgress] = useState(null);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const [openGroups, setOpenGroups] = useState({});
+  const platform = isWebApp() ? "web" : "desktop";
 
   // Each source fills in as soon as it answers; settings are instant, the
   // model scan is the slow one. Only an explicit rescan blocks the controls.
@@ -912,6 +962,32 @@ export default function Settings() {
           </section>
         )}
 
+        {settings.folderAccessNotice && (
+          <section className="settings-card settings-recovery" role="status">
+            <div>
+              <h2 className="settings-card-title">{t("Your projects moved")}</h2>
+              <p className="settings-card-sub">
+                {t("Windows blocked Autochart from saving in {place}, so your projects now live in {folder}.", {
+                  place: settings.folderAccessNotice.place || settings.folderAccessNotice.fromFolder,
+                  folder: settings.folderAccessNotice.folder,
+                })}
+              </p>
+              {settings.folderAccessNotice.failed?.length > 0 && (
+                <p className="settings-card-sub">
+                  {t("Some projects couldn't be copied. Their originals are still in {folder}.", { folder: settings.folderAccessNotice.fromFolder })}
+                </p>
+              )}
+            </div>
+            <button
+              className="settings-secondary"
+              disabled={Boolean(busy)}
+              onClick={() => runAction("dismiss-folder-access", dismissFolderAccessNotice)}
+            >
+              {t("Dismiss")}
+            </button>
+          </section>
+        )}
+
         <div className={"settings-grid" + (isWebApp() ? " is-web" : "")}>
           <div className="settings-col">
           <section className="settings-card settings-models" aria-labelledby="settings-models-title">
@@ -1014,47 +1090,6 @@ export default function Settings() {
                   <span className="model-switch-knob" aria-hidden="true" />
                 </button>
               </div>
-              <div className="folder-option">
-                <span id="settings-export-stems">{t("Mute a part on a miss")}</span>
-                <i className="ms-info" role="img" aria-label={t(EXPORT_STEMS_HELP)} title={t(EXPORT_STEMS_HELP)}>
-                  <I.info />
-                </i>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={settings.exportStems}
-                  aria-labelledby="settings-export-stems"
-                  className={"model-switch" + (settings.exportStems ? " on" : "")}
-                  onClick={() => void updateModelPreference({ exportStems: !settings.exportStems })}
-                >
-                  <span className="model-switch-knob" aria-hidden="true" />
-                </button>
-              </div>
-              <div className="folder-option">
-                <span id="settings-export-count-in">{t("Drum count-in")}</span>
-                <i className="ms-info" role="img" aria-label={t(EXPORT_COUNT_IN_HELP)} title={t(EXPORT_COUNT_IN_HELP)}>
-                  <I.info />
-                </i>
-                <button
-                  type="button"
-                  className={"count-in-preview" + (countInPlaying ? " is-playing" : "")}
-                  onClick={toggleCountInPreview}
-                  aria-label={countInPlaying ? t("Stop the count-in") : t("Hear the count-in")}
-                  title={countInPlaying ? t("Stop the count-in") : t("Hear the count-in")}
-                >
-                  {countInPlaying ? <I.stop /> : <I.play />}
-                </button>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={settings.exportCountIn}
-                  aria-labelledby="settings-export-count-in"
-                  className={"model-switch" + (settings.exportCountIn ? " on" : "")}
-                  onClick={() => void updateModelPreference({ exportCountIn: !settings.exportCountIn })}
-                >
-                  <span className="model-switch-knob" aria-hidden="true" />
-                </button>
-              </div>
             </div>
           </section>}
 
@@ -1091,36 +1126,33 @@ export default function Settings() {
               : hardware?.fallbackReason && <p className="settings-card-sub warn">{hardware.fallbackReason}</p>}
           </section>
 
-          {/* The browser version downloads songs, so it says in what form. */}
-          {isWebApp() && (
-            <section className="settings-card settings-export" aria-labelledby="settings-export-title">
-              <div className="settings-card-head">
-                <h2 className="settings-card-title" id="settings-export-title">{t("Export")}</h2>
-                <span className="settings-card-hint">{t("What Export downloads")}</span>
-              </div>
-              <div
-                className="perf-modes"
-                role="radiogroup"
-                aria-labelledby="settings-export-title"
-                style={{ gridTemplateColumns: `repeat(${EXPORT_FORMATS.length}, minmax(0, 1fr))` }}
-              >
-                {EXPORT_FORMATS.map((format) => {
-                  const selected = (settings.exportFormat === "zip" ? "zip" : "sng") === format.value;
-                  return (
-                    <button
-                      key={format.value}
-                      role="radio"
-                      aria-checked={selected}
-                      className={selected ? "active" : ""}
-                      onClick={() => void updateModelPreference({ exportFormat: format.value })}
-                      title={t(format.help)}
-                    >
-                      {t(format.label)}
-                    </button>
-                  );
-                })}
-              </div>
-              <div className="folder-option">
+          <section className="settings-card settings-export" aria-labelledby="settings-export-title">
+            <div className="settings-card-head">
+              <h2 className="settings-card-title" id="settings-export-title">{t("Export")}</h2>
+            </div>
+            <div className="folder-list">
+              {/* A default to pick only where there's more than one format. */}
+              {hasFormatChoice("export", platform, { defaults: true }) && <div className="folder-option export-option">
+                <span id="settings-export-format">{t("Export")}</span>
+                <FormatSelect
+                  kind="export"
+                  platform={platform}
+                  value={normalizeFormatId(settings.exportFormat, "export", platform)}
+                  onChange={(id) => void updateModelPreference({ exportFormat: id })}
+                  disabled={Boolean(busy)}
+                />
+              </div>}
+              {hasFormatChoice("library", platform, { defaults: true }) && <div className="folder-option export-option">
+                <span id="settings-library-format">{t("Save")}</span>
+                <FormatSelect
+                  kind="library"
+                  platform={platform}
+                  value={normalizeFormatId(settings.librarySaveFormat, "library", platform)}
+                  onChange={(id) => void updateModelPreference({ librarySaveFormat: id })}
+                  disabled={Boolean(busy)}
+                />
+              </div>}
+              <div className="folder-option export-option">
                 <span id="settings-export-stems">{t("Mute a part on a miss")}</span>
                 <i className="ms-info" role="img" aria-label={t(EXPORT_STEMS_HELP)} title={t(EXPORT_STEMS_HELP)}>
                   <I.info />
@@ -1136,8 +1168,33 @@ export default function Settings() {
                   <span className="model-switch-knob" aria-hidden="true" />
                 </button>
               </div>
-            </section>
-          )}
+              <div className="folder-option export-option">
+                <span id="settings-export-count-in">{t("Drum count-in")}</span>
+                <i className="ms-info" role="img" aria-label={t(EXPORT_COUNT_IN_HELP)} title={t(EXPORT_COUNT_IN_HELP)}>
+                  <I.info />
+                </i>
+                <button
+                  type="button"
+                  className={"count-in-preview" + (countInPlaying ? " is-playing" : "")}
+                  onClick={toggleCountInPreview}
+                  aria-label={countInPlaying ? t("Stop the count-in") : t("Hear the count-in")}
+                  title={countInPlaying ? t("Stop the count-in") : t("Hear the count-in")}
+                >
+                  {countInPlaying ? <I.stop /> : <I.play />}
+                </button>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={settings.exportCountIn}
+                  aria-labelledby="settings-export-count-in"
+                  className={"model-switch" + (settings.exportCountIn ? " on" : "")}
+                  onClick={() => void updateModelPreference({ exportCountIn: !settings.exportCountIn })}
+                >
+                  <span className="model-switch-knob" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          </section>
           </div>
 
         {!web && <StorageSettings

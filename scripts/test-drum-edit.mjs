@@ -18,6 +18,8 @@ import {
 } from "../src/lib/chart/drumEdit.js";
 import { duplicateOffset } from "../src/pages/generate/edit/chartEditor.js";
 import { parseChart } from "../src/lib/chart/parseChart.js";
+import { convertFiveLaneToProDrums, isFiveLaneDrumChart } from "../shared/fiveLaneDrums.js";
+import { importedPartTakes } from "../src/pages/generate/partTakes.js";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DIFFICULTIES = ["expert", "hard", "medium", "easy"];
@@ -943,6 +945,115 @@ eq(readDrumDoc(chartWith(["0 = S 2 96", "0 = E solo"]), "expert"), null, "ranges
   const clamped = restoreDrumEditHistory(fresh, { redos: [{ ...hRedo, active: 99, picked: 99 }], runs: history.runs, touched: [] });
   same(clamped.redos[0].active, -1, "an out-of-range active becomes the original");
   same(clamped.redos[0].picked, 0, "…an out-of-range picked becomes 0");
+}
+
+// ---------- five-lane drums -> four-lane Pro ----------
+
+{
+  const fiveLaneChart = chartWith([
+    "0 = N 0 0",
+    "192 = N 1 0",
+    "192 = N 34 0",
+    "384 = N 2 0",
+    "384 = N 35 0",
+    "576 = N 3 0",
+    "576 = N 36 0",
+    "768 = N 4 0",
+    "768 = N 37 0",
+    "960 = N 5 0",
+    "960 = N 38 0",
+    "1152 = N 1 0",
+    "1152 = N 40 0",
+    "1344 = N 4 0",
+    "1344 = N 43 0",
+    "1536 = N 5 0",
+    "1536 = N 44 0",
+    "1728 = N 32 0",
+  ], "ExpertDrums");
+  ok(isFiveLaneDrumChart(fiveLaneChart), "five-lane chart detected from N 5");
+  ok(!isFiveLaneDrumChart(chartWith(["0 = N 2 0", "0 = N 66 0"])), "cymbal flags mean four-lane Pro");
+  ok(isFiveLaneDrumChart("[ExpertDrums]\n{\n  0 = N 1 0\n}\n", { fiveLaneDrums: true }), "explicit metadata forces five-lane");
+  ok(!isFiveLaneDrumChart(fiveLaneChart, { fiveLaneDrums: false }), "explicit false forces four-lane");
+
+  const converted = convertFiveLaneToProDrums(fiveLaneChart);
+  const cdoc = readDrumDoc(converted, "expert");
+  eq(summary(cdoc), [
+    "0:kick", "192:0a", "384:1ca", "576:2a", "768:3ca", "960:3a",
+    "1152:0g", "1344:3cg", "1536:3g", "1728:kickd",
+  ], "five-lane pads/dynamics map to 4-lane Pro (yellow/green cymbals, blue/green toms)");
+  ok(converted.includes("384 = N 2 0") && converted.includes("384 = N 66 0"), "yellow cymbal keeps its flag");
+  ok(converted.includes("576 = N 3 0") && !converted.includes("576 = N 67 0"), "blue tom has no flag");
+  ok(converted.includes("768 = N 4 0") && converted.includes("768 = N 68 0"), "orange cymbal becomes green cymbal");
+  ok(converted.includes("960 = N 4 0") && converted.split("960 = N 68 0").length === 1, "green floor tom becomes green tom");
+  ok(converted.includes("1536 = N 43 0"), "green floor tom ghost maps to green");
+  ok(converted.includes("1344 = N 43 0"), "orange cymbal ghost maps to green");
+  ok(converted.includes("1344 = N 4 0") && converted.includes("1344 = N 68 0"), "orange cymbal at a ghost tick keeps its flag");
+
+  // N 4 + N 5 at one tick -> Blue Cymbal + Green Tom.
+  const collision45 = chartWith(["0 = N 2 0", "0 = N 4 0", "0 = N 5 0"], "ExpertDrums");
+  const c45 = readDrumDoc(collision45, "expert");
+  eq(summary(c45), ["0:1c", "0:2c", "0:3"], "N 4 + N 5 resolves to Blue Cymbal + Green Tom");
+  eq(parseChart(convertFiveLaneToProDrums(collision45)).drumTracks.expert.notes[0].cymbals, [1, 2], "collision 4+5: yellow and blue cymbals");
+
+  // N 3 + N 4 + N 5 -> Yellow Tom + Blue Cymbal + Green Tom.
+  const collision345 = chartWith(["0 = N 3 0", "0 = N 4 0", "0 = N 5 0"], "ExpertDrums");
+  const c345 = readDrumDoc(collision345, "expert");
+  eq(summary(c345), ["0:1", "0:2c", "0:3"], "N 3 + N 4 + N 5 resolves to Yellow Tom + Blue Cymbal + Green Tom");
+
+  // All four pads: N 4 folds into N 5 (Green Tom), warning-free deterministic output.
+  const collision2345 = chartWith(["0 = N 2 0", "0 = N 3 0", "0 = N 4 0", "0 = N 5 0"], "ExpertDrums");
+  const c2345 = readDrumDoc(collision2345, "expert");
+  eq(summary(c2345), ["0:1c", "0:2", "0:3"], "all four pads fold N 4 into Green Tom");
+
+  // Cross-difficulty: Expert N 4 + N 5 makes Hard's lone N 4 Blue Cymbal too.
+  const cross = `[Song]\n{\n  Resolution = 192\n}\n[SyncTrack]\n{\n  0 = TS 4\n  0 = B 120000\n}\n[Events]\n{\n}\n[HardDrums]\n{\n  0 = N 4 0\n}\n[ExpertDrums]\n{\n  0 = N 4 0\n  0 = N 5 0\n}\n`;
+  const crossOut = convertFiveLaneToProDrums(cross);
+  const crossChart = parseChart(crossOut);
+  eq(crossChart.drumTracks.hard.notes[0].cymbals, [2], "Hard N 4 becomes Blue Cymbal when Expert has N 4 + N 5");
+  eq(crossChart.drumTracks.expert.notes[0].cymbals, [2], "Expert shares the Blue Cymbal");
+  eq(summary(readDrumDoc(crossOut, "hard")), ["0:2c"], "Hard doc is consistent with Expert");
+
+  // Preview parser converts five-lane on its own.
+  const preview = parseChart(fiveLaneChart);
+  same(preview.drumTracks.expert.notes.length > 0, true, "preview parser converts five-lane drums");
+  eq(preview.drumTracks.expert.notes.find((n) => n.tick === 384).cymbals, [1], "preview yellow is a cymbal");
+  eq(preview.drumTracks.expert.notes.find((n) => n.tick === 768).cymbals, [3], "preview orange is a green cymbal");
+  // Writing a 5-lane take converts the full chart in its 4-lane Pro edit.
+  const edited = writeDrumDoc(fiveLaneChart, "expert", cdoc);
+  ok(!/=\s*N\s+5\b/.test(edited), "writing the converted doc removes N 5");
+  eq(summary(readDrumDoc(edited, "expert")), summary(cdoc), "converted edit reads back");
+
+  // Mixed five-lane and already-four-lane sections: collision lanes come only
+  // from five-lane sections, and four-lane sections/flags stay untouched.
+  const mixedHeader = `[Song]\n{\n  Resolution = 192\n}\n[SyncTrack]\n{\n  0 = TS 4\n  0 = B 120000\n}\n[Events]\n{\n}\n`;
+  const mixedFiveAndFour = `${mixedHeader}[HardDrums]\n{\n  0 = N 4 0\n  0 = N 5 0\n}\n[ExpertDrums]\n{\n  0 = N 2 0\n  0 = N 66 0\n  0 = N 3 0\n  0 = N 4 0\n  0 = N 68 0\n}\n`;
+  const mixedOut = convertFiveLaneToProDrums(mixedFiveAndFour);
+  ok(mixedOut.includes("[ExpertDrums]\n{\n  0 = N 2 0\n  0 = N 66 0\n  0 = N 3 0\n  0 = N 4 0\n  0 = N 68 0\n}"), "already-4-lane Expert section and cymbal flags stay untouched");
+  eq(summary(readDrumDoc(mixedOut, "hard")), ["0:2c", "0:3"], "5-lane Hard N 4 + N 5 resolves from five-lane lanes only");
+  eq(summary(readDrumDoc(mixedOut, "expert")), ["0:1c", "0:2", "0:3c"], "4-lane Expert pads and flags stay as written");
+  const lowerOnlyN4 = `${mixedHeader}[HardDrums]\n{\n  0 = N 4 0\n}\n[ExpertDrums]\n{\n  0 = N 2 0\n  0 = N 3 0\n  0 = N 4 0\n  0 = N 5 0\n}\n`;
+  const lowerOut = convertFiveLaneToProDrums(lowerOnlyN4);
+  eq(summary(readDrumDoc(lowerOut, "hard")), ["0:3c"], "Hard N 4 without its own N 5 folds to green cymbal when Expert has all pads");
+  eq(summary(readDrumDoc(lowerOut, "expert")), ["0:1c", "0:2", "0:3"], "Expert all-four still folds N 4 into N 5");
+  ok(!isFiveLaneDrumChart("[ExpertDrums]\n{\n  0 = N 2 0\n  0 = N 66 0\n}", { fiveLaneDrums: true }), "four-lane flags win over five-lane metadata");
+
+  // A 5-lane chart with no N 5 notes uses five_lane_drums metadata.
+  const noFiveChart = chartWith(["0 = N 2 0", "0 = N 4 0", "192 = N 1 0"]);
+  ok(!isFiveLaneDrumChart(noFiveChart), "no N 5 and no flags isn't five-lane without metadata");
+  ok(isFiveLaneDrumChart(noFiveChart, { fiveLaneDrums: true }), "metadata marks a no-N 5 chart five-lane");
+  const noFiveDoc = readDrumDoc(noFiveChart, "expert", { fiveLaneDrums: true });
+  eq(summary(noFiveDoc), ["0:1c", "0:3c", "192:0"], "metadata five-lane read maps its cymbals");
+  const noFiveWritten = writeDrumDoc(noFiveChart, "expert", noFiveDoc, { fiveLaneDrums: true });
+  ok(noFiveWritten.includes("0 = N 66 0") && noFiveWritten.includes("0 = N 68 0"), "metadata five-lane write emits Pro cymbal flags");
+  ok(!isFiveLaneDrumChart(noFiveWritten, { fiveLaneDrums: true }), "written four-lane flags win over five-lane metadata");
+  const noFiveTrack = drumTrackFromDoc(noFiveChart, "expert", noFiveDoc, { fiveLaneDrums: true });
+  ok(noFiveTrack.notes.some((note) => note.cymbals?.includes(1)) && noFiveTrack.notes.some((note) => note.cymbals?.includes(3)), "metadata five-lane doc builds a playable Pro track");
+  const noFiveParsed = parseChart(noFiveChart, { fiveLaneDrums: true });
+  same(noFiveParsed.fiveLaneDrums, true, "parseChart receives five-lane metadata");
+  ok(noFiveParsed.drumTracks.expert.notes.some((note) => note.cymbals?.includes(1)), "preview parser converts no-N 5 five-lane cymbals");
+  const noFivePreview = importedPartTakes(noFiveChart, "drums", 6, undefined, { fiveLaneDrums: true })[0];
+  ok(noFivePreview?.track?.notes?.some((note) => note.cymbals?.includes(1)), "imported drums preview take receives five-lane metadata");
+  same(noFivePreview?.meta?.fiveLaneDrums, true, "imported drums take keeps five-lane metadata");
 }
 
 console.log(`${checks} checks, ${roundTrips} round trips over ${charts.length} charts`);

@@ -17,6 +17,7 @@
 // wasn't edited comes back byte for byte.
 
 import { cleanStarPower } from "../../../shared/chartWriter.js";
+import { convertFiveLaneToProDrums, isFiveLaneDrumChart } from "../../../shared/fiveLaneDrums.js";
 import { DRUM_TRACK_BY_DIFFICULTY, parseChart } from "./parseChart.js";
 import { buildPlayableDrumTrack, buildTempoMap } from "./tempoMap.js";
 
@@ -266,8 +267,11 @@ function sectionsFromEvents(events) {
  * Reads one drum difficulty of a `.chart` into an editable doc, or null when
  * the chart has no notes for it.
  */
-export function readDrumDoc(chartText, difficulty = "expert") {
-  const text = String(chartText || "");
+export function readDrumDoc(chartText, difficulty = "expert", options = {}) {
+  const source = String(chartText || "");
+  const text = isFiveLaneDrumChart(source, { fiveLaneDrums: options?.fiveLaneDrums })
+    ? convertFiveLaneToProDrums(source, { fiveLaneDrums: options?.fiveLaneDrums })
+    : source;
   const name = DRUM_TRACK_BY_DIFFICULTY[difficulty] || DRUM_TRACK_BY_DIFFICULTY.expert;
   const { lines } = splitText(text);
   const section = locateSection(lines, name);
@@ -346,8 +350,11 @@ function addToMap(map, key, value) {
  * from the doc. A doc read from the same text and left alone gives the text
  * back unchanged.
  */
-export function writeDrumDoc(chartText, difficulty, doc) {
-  const text = String(chartText || "");
+export function writeDrumDoc(chartText, difficulty, doc, options = {}) {
+  const source = String(chartText || "");
+  const text = isFiveLaneDrumChart(source, { fiveLaneDrums: options?.fiveLaneDrums })
+    ? convertFiveLaneToProDrums(source, { fiveLaneDrums: options?.fiveLaneDrums })
+    : source;
   const name = DRUM_TRACK_BY_DIFFICULTY[difficulty] || DRUM_TRACK_BY_DIFFICULTY.expert;
   const { lines, seps } = splitText(text);
   const section = locateSection(lines, name);
@@ -469,8 +476,8 @@ export function writeDrumDoc(chartText, difficulty, doc) {
  * doc written into the text, parsed, and built as an imported chart is.
  * `track.chartText` is the written text.
  */
-export function drumTrackFromDoc(chartText, difficulty, doc) {
-  const text = writeDrumDoc(chartText, difficulty, doc);
+export function drumTrackFromDoc(chartText, difficulty, doc, options = {}) {
+  const text = writeDrumDoc(chartText, difficulty, doc, options);
   const chart = parseChart(text);
   if (!chart.drumTracks[difficulty]) chart.drumTracks[difficulty] = { notes: [], starPower: [], fills: [], rolls: [], solos: [] };
   return buildPlayableDrumTrack(chart, difficulty);

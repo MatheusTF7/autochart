@@ -3,12 +3,10 @@ import { askConfirm } from "../components/ConfirmDialog.jsx";
 import LibraryFolderPrompt from "../components/LibraryFolderPrompt.jsx";
 import ProgressRing from "../components/ProgressRing.jsx";
 import SongCover from "../components/SongCover.jsx";
+import SplitButton from "../components/SplitButton.jsx";
 import { DIFF } from "../data/difficultyMetadata.js";
-import {
-  GAME_LIBRARY_NAME,
-  GAME_LIBRARY_SAVE_LABEL,
-  GAME_LIBRARY_SAVING_LABEL,
-} from "../data/gameLibrary.js";
+import { defaultFormatId, isFormatReady, libraryFormat, resolveFormat, stubExportMessage } from "../data/exportFormats.js";
+import { isWebApp } from "../services/runtimeBridge.js";
 import { I } from "../icons.jsx";
 import { PartIcon, PartSlotDots, partSlotTitle } from "./generate/parts.jsx";
 import { takeTitle } from "./generate/takeNames.js";
@@ -26,15 +24,18 @@ import {
   finalValidationMessage,
 } from "../services/finalChart.js";
 import { ensureFinalVersionSaved } from "../services/finalChartSave.js";
-import { exportChart, saveChartToCloneHeroLibrary } from "../services/generation.js";
+import { exportChart, saveChartToGameLibrary } from "../services/generation.js";
 import {
   bulkImportBusy, dismissBulkImport, getBulkImport, getImportCoversMade, startBulkImport, stopBulkImport, subscribeBulkImport, undoBulkImport,
 } from "../services/bulkImport.js";
 import { dragHasFiles, dragLooksLikeSongs, readDrop } from "../services/droppedItems.js";
+import RbPackSheet from "../components/RbPackSheet.jsx";
+import RbMissingSheet from "../components/RbMissingSheet.jsx";
 import {
   addToQueue, getQueue, queueMarks, queueSummary, removeFromQueue, setQueueOpen, subscribeQueue, toggleInQueue,
 } from "../services/generationQueue.js";
 import { SongArchiveError } from "../services/songArchives.js";
+import { isRbImportError } from "../services/rbImport.js";
 import QueuePanel from "./QueuePanel.jsx";
 import {
   deleteProjectRecord,
@@ -344,27 +345,31 @@ function DetailPanel({
           <I.queue /> <span>{inQueue ? t("View in queue") : t("Add to queue")}</span>
         </button>
         <div className="detail-action-row">
-          <button
+          <SplitButton
+            kind="export"
             className="act slim ghost"
-            onClick={() => onExportFinal(song.id)}
+            placement="up"
+            icon={<I.upload />}
+            label={actionBusy === "exporting" ? t("Exporting…") : t("Export")}
             disabled={actionDisabled}
-            title={summary.canExportFinal ? t("Export final chart") : summary.finalBlocker}
-          >
-            <I.upload /> <span>{actionBusy === "exporting" ? t("Exporting…") : t("Export")}</span>
-          </button>
-          <button
+            blockedTitle={summary.canExportFinal ? "" : summary.finalBlocker}
+            onAction={(formatId) => onExportFinal(song.id, formatId)}
+          />
+          <SplitButton
+            kind="library"
             className="act slim purple"
-            onClick={(event) => onSaveFinal(song.id, event.currentTarget)}
-            aria-label={
+            placement="up"
+            icon={<I.check />}
+            label={(format, ran) => t(actionBusy === "saving-library" ? ran.savingLabel : format.saveLabel)}
+            ariaLabel={(format, ran) =>
               actionBusy === "saving-library"
-                ? t("Saving final chart to {library}", { library: GAME_LIBRARY_NAME })
-                : t("Save final chart to {library}", { library: GAME_LIBRARY_NAME })
+                ? t("Saving final chart to {library}", { library: ran.libraryName })
+                : t("Save final chart to {library}", { library: format.libraryName })
             }
             disabled={actionDisabled}
-            title={summary.canExportFinal ? t("Save an Autochart copy to {library}", { library: GAME_LIBRARY_NAME }) : summary.finalBlocker}
-          >
-            <I.check /> <span>{t(actionBusy === "saving-library" ? GAME_LIBRARY_SAVING_LABEL : GAME_LIBRARY_SAVE_LABEL)}</span>
-          </button>
+            blockedTitle={summary.canExportFinal ? "" : summary.finalBlocker}
+            onAction={(formatId, event) => onSaveFinal(song.id, event?.currentTarget, formatId)}
+          />
         </div>
         <button
           className="act slim quiet-danger"
@@ -445,6 +450,7 @@ export default function Library({
   theme = "light",
   filter = "all",
   onCounts,
+  onVideoExport,
 }) {
   const [view, setView] = useState("grid");
   const busyProjectIdsRef = useRef(busyProjectIds);
@@ -461,6 +467,8 @@ export default function Library({
   const queue = useSyncExternalStore(subscribeQueue, getQueue);
   const queueOpen = queue.open;
   const [dropHot, setDropHot] = useState("");
+  const [rbPacks, setRbPacks] = useState(null);
+  const [rbMissingSheet, setRbMissingSheet] = useState(null);
   const [importError, setImportError] = useState(null);
   const [statusMsg, setStatusMsg] = useState("");
 
@@ -587,21 +595,24 @@ export default function Library({
     setDropHot("");
     setImportError(null);
     setStatusMsg("");
-    readDrop(event.dataTransfer).then(({ folders, songs, directories, archives, file, skipped }) => {
+    readDrop(event.dataTransfer).then(({ folders, songs, directories, archives, file, skipped, packs = [] }) => {
       // Archives that couldn't be opened are left out, and said so.
       if (skipped.length) setStatusMsg(skipped.join(" "));
-      if (folders.length || songs.length > 1 || (queueOpen && songs.length)) {
+      if (packs.length) {
+        const loose = folders.length || songs.length ? songs : [];
+        setRbPacks({ packs, loose });
+      } else if (folders.length || songs.length > 1 || (queueOpen && songs.length)) {
         if (bulkImportBusy()) setImportError(t("Songs are still importing. Drop more once they're in."));
         else {
           startBulkImport(songs, { onSaved: queueOpen ? (saved) => addToQueue([saved]) : undefined })
             .catch((err) => setImportError(err.message || String(err)));
         }
       } else if (directories || archives) {
-        setImportError(t("No Clone Hero songs in there. Each song needs a notes.chart or notes.mid and its audio."));
+        setImportError(t("No songs in there. Each song needs a notes.chart or notes.mid and its audio, or a Rock Band file."));
       } else if (file) {
         onCreate?.(file);
       }
-    }).catch((err) => setImportError(err instanceof SongArchiveError ? err.message : t("That drop couldn't be read.")));
+    }).catch((err) => setImportError(err instanceof SongArchiveError || isRbImportError(err) ? err.message : t("That drop couldn't be read.")));
   };
 
   // Show projects as they land, and pick the first one imported. Coming back
@@ -820,15 +831,26 @@ export default function Library({
     }
   };
 
-  const handleExportFinal = async (songId) => {
+  const handleExportFinal = async (songId, formatId = null) => {
     setImportError(null);
     setStatusMsg("");
+    const platform = isWebApp() ? "web" : "desktop";
+    const format = resolveFormat(formatId || defaultFormatId("export", platform), "export", platform);
+    if (format.id === "video") {
+      if (onVideoExport) await onVideoExport(songId);
+      return;
+    }
+    if (!isFormatReady(format, platform, "export")) {
+      setStatusMsg(stubExportMessage(format));
+      return;
+    }
     setDetailAction("exporting");
+    let finalVersion = null;
     try {
       const rec = await getSongRecord(songId);
       if (!rec) throw new Error(t("This project is gone from the library."));
-      const finalVersion = await ensureFinalVersionSaved(rec);
-      const result = await exportChart(songId, finalVersion.id);
+      finalVersion = await ensureFinalVersionSaved(rec);
+      const result = await exportChart(songId, finalVersion.id, format.id);
       if (result.canceled) {
         setStatusMsg(result.message || t("Export canceled."));
       } else {
@@ -836,13 +858,27 @@ export default function Library({
       }
       await loadLibrary();
     } catch (err) {
-      setImportError(err.message || t("Final chart export failed"));
+      if (err?.code === "RB_MISSING_DIFFICULTIES") {
+        setRbMissingSheet({
+          songId,
+          versionId: finalVersion?.id || null,
+          missing: err.details?.missing || {},
+          parts: err.details?.parts || null,
+          format: format.id,
+          onExported: async (result) => {
+            if (result?.message) setStatusMsg(result.message);
+            await loadLibrary();
+          },
+        });
+      } else {
+        setImportError(err.message || t("Final chart export failed"));
+      }
     } finally {
       setDetailAction("");
     }
   };
 
-  const saveFinalToLibrary = async (songId) => {
+  const saveFinalToLibrary = async (songId, format) => {
     setImportError(null);
     setStatusMsg("");
     setDetailAction("saving-library");
@@ -850,21 +886,27 @@ export default function Library({
       const rec = await getSongRecord(songId);
       if (!rec) throw new Error(t("This project is gone from the library."));
       const finalVersion = await ensureFinalVersionSaved(rec);
-      const result = await saveChartToCloneHeroLibrary(songId, finalVersion.id);
+      const result = await saveChartToGameLibrary(songId, finalVersion.id, format.id);
       setStatusMsg(result.message || t("Saved final chart to {path}", { path: result.path }));
       await loadLibrary();
     } catch (err) {
-      if (isMissingLibraryFolderError(err)) libraryFolderGate.request(() => saveFinalToLibrary(songId));
-      else setImportError(err.message || t("Could not save final chart to {library}.", { library: GAME_LIBRARY_NAME }));
+      if (isMissingLibraryFolderError(err)) libraryFolderGate.request(() => saveFinalToLibrary(songId, format), format.id);
+      else setImportError(err.message || t("Could not save final chart to {library}.", { library: format.libraryName }));
     } finally {
       setDetailAction("");
     }
   };
 
-  const handleSaveFinal = (songId, trigger) => {
+  const handleSaveFinal = (songId, trigger, formatId = null) => {
     setImportError(null);
     setStatusMsg("");
-    return libraryFolderGate.run(() => saveFinalToLibrary(songId), trigger);
+    const platform = isWebApp() ? "web" : "desktop";
+    const format = libraryFormat(formatId, platform);
+    if (!isFormatReady(format, platform, "library")) {
+      setStatusMsg(stubExportMessage(format));
+      return Promise.resolve();
+    }
+    return libraryFolderGate.run(() => saveFinalToLibrary(songId, format), trigger, format.id);
   };
 
   return (
@@ -1011,6 +1053,13 @@ export default function Library({
           onOpen={handleOpen}
           onAddAll={addAllShown}
           canAddAll={filtered.some((song) => !marks.has(song.id))}
+          onRbMissing={(payload) => setRbMissingSheet({
+            ...payload,
+            onExported: async (result) => {
+              if (result?.message) setStatusMsg(result.message);
+              await loadLibrary();
+            },
+          })}
           theme={theme}
         />
       ) : selected && (
@@ -1030,7 +1079,29 @@ export default function Library({
         />
       )}
       <LibraryFolderPrompt gate={libraryFolderGate} onOpenSettings={() => setPage?.("settings")} />
+      {rbPacks && (
+        <RbPackSheet
+          packs={rbPacks.packs}
+          onClose={() => setRbPacks(null)}
+          onImport={(sources) => {
+            const loose = rbPacks.loose || [];
+            setRbPacks(null);
+            if (!sources.length && !loose.length) return;
+            if (bulkImportBusy()) {
+              setImportError(t("Songs are still importing. Drop more once they're in."));
+              return;
+            }
+            const folders = [
+              ...loose,
+              ...sources.map((source) => ({ name: source.title || "", rbSource: source })),
+            ];
+            startBulkImport(folders, { onSaved: queueOpen ? (saved) => addToQueue([saved]) : undefined })
+              .catch((err) => setImportError(err.message || String(err)));
+          }}
+        />
+      )}
       {bulk && <ImportNotice bulk={bulk} onStop={stopBulkImport} onUndo={handleUndoImport} onDismiss={dismissBulkImport} />}
+      {rbMissingSheet && <RbMissingSheet {...rbMissingSheet} onClose={() => setRbMissingSheet(null)} />}
       <div className="library-drop-veil" aria-hidden="true">
         <span>
           {queueOpen

@@ -80,7 +80,7 @@ function linePhrases(line, timing) {
  * @param {string} chartText the chart the vocals go with
  * @param {number} leadInMs the lead-in `chartText` was charted with
  */
-export function exportedVocals(record, chartText, leadInMs = 0) {
+export function exportedVocals(record, chartText, leadInMs = 0, options = {}) {
   if (record?.parts?.vocals?.voiceSlots) {
     const lines = [];
     for (const { slot, take } of exportedVocalTakes(record)) {
@@ -90,18 +90,20 @@ export function exportedVocals(record, chartText, leadInMs = 0) {
       // take, including its own beat map, offset and lead-in.
       const single = { ...source, lines: [{ ...line, id: "lead" }] };
       const sourceLeadInMs = take ? versionLeadInMs(take) : importedSource(record)?.leadInMs || 0;
-      const moved = retimedVocals(record, single, sourceLeadInMs, chartText, leadInMs);
+      const moved = retimedVocals(record, single, sourceLeadInMs, chartText, leadInMs, options);
       if (moved?.lines[0]) lines.push({ ...moved.lines[0], id: slot === "vocals" ? "lead" : slot });
     }
     return lines.length ? { resolution: chartTiming(chartText).resolution, lines, independentParts: true } : null;
   }
   const slotted = slottedVocals(record);
   if (!slotted) return null;
-  return retimedVocals(record, slotted.vocals, slotted.leadInMs, chartText, leadInMs);
+  return retimedVocals(record, slotted.vocals, slotted.leadInMs, chartText, leadInMs, options);
 }
 
-function retimedVocals(record, source, sourceLeadInMs, chartText, leadInMs) {
+function retimedVocals(record, source, sourceLeadInMs, chartText, leadInMs, options = {}) {
   const vocals = scripted(record, source);
+  // The take's own words (romaji for a Japanese take) before scripted() picks the shown script.
+  const rawLines = Array.isArray(source?.lines) ? source.lines : [];
   const from = vocalsTiming(vocals);
   const to = chartTiming(chartText);
   // Where a note sounds in the audio: its time, the take's offset and lead-in;
@@ -116,11 +118,19 @@ function retimedVocals(record, source, sourceLeadInMs, chartText, leadInMs) {
     return [first, length > 0 ? Math.max(1, Math.round(at(tick + length)) - first) : 0];
   };
   const lines = [];
-  for (const line of vocals.lines || []) {
+  for (let lineIndex = 0; lineIndex < (vocals.lines || []).length; lineIndex += 1) {
+    const line = vocals.lines[lineIndex];
+    const rawLine = rawLines.find((item) => item?.id === line.id) || rawLines[lineIndex];
+    const rawNotes = [...(rawLine?.notes || [])].sort((a, b) => a[0] - b[0]);
     const notes = [];
-    for (const note of [...(line.notes || [])].sort((a, b) => a[0] - b[0])) {
+    const displayNotes = [...(line.notes || [])].sort((a, b) => a[0] - b[0]);
+    for (let noteIndex = 0; noteIndex < displayNotes.length; noteIndex += 1) {
+      const note = displayNotes[noteIndex];
       const moved = span(note);
-      if (moved) notes.push([moved[0], moved[1], note[2], String(note[3] ?? "")]);
+      if (!moved) continue;
+      const out = [moved[0], moved[1], note[2], String(note[3] ?? "")];
+      if (options.keepLipsyncRomaji) out.push(String(rawNotes[noteIndex]?.[3] ?? note[3] ?? ""));
+      notes.push(out);
     }
     if (!notes.length) continue;
     const ranges = (list) => (list || []).map(span).filter((range) => range && range[1] > 0);

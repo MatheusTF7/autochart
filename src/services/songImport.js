@@ -19,6 +19,9 @@ import { buildSourceReplacementRecord } from "../pages/generate/sourceReplacemen
 import { seedSeparation } from "./generation.js";
 import { getStoredAssetSource, recordFromImport, saveSongRecord, updateSongRecord } from "./songLibrary.js";
 import { MAX_MIX_SOURCES, mixSongStems } from "./stemMix.js";
+import { decodeAudioFile } from "../../engine/web/audio.mjs";
+import { STEM_SILENCE_PEAK, keepRealStems } from "../../shared/realStems.js";
+import { isFiveLaneDrumChart } from "../../shared/fiveLaneDrums.js";
 
 // In preference order when a stem has multiple encodings.
 const AUDIO_EXTS = [".ogg", ".oga", ".ogx", ".opus", ".flac", ".wav", ".wave", ".m4a", ".aac", ".mp3", ".aiff", ".aif"];
@@ -146,10 +149,16 @@ export function folderAudioPlan(fileList) {
   const custom = audio.filter((entry) => entry.custom).sort(compareCustomMixes);
   const backing = stems.find((entry) => entry.family === "backing");
   if (stems.length >= 2) {
+    const stemGroups = {};
+    for (const entry of stems) {
+      if (!stemGroups[entry.family]) stemGroups[entry.family] = [];
+      stemGroups[entry.family].push(entry.file);
+    }
     return {
       kind: "mix",
       files: stems.map((entry) => entry.file),
       metadataFile: (backing || stems[0]).file,
+      stemGroups,
     };
   }
   if (stems.length === 1) {
@@ -181,6 +190,97 @@ function songAudioFile(files) {
     || audio.find((file) => stemOf(file) === "guitar")
     || audio.find((file) => stemOf(file) !== "preview")
     || null;
+}
+
+function wavPeak(bytes) {
+  if (!bytes || bytes.length < 44) return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const ascii = (at, length) => {
+    let text = "";
+    for (let i = 0; i < length; i += 1) text += String.fromCharCode(bytes[at + i]);
+    return text;
+  };
+  if (ascii(0, 4) !== "RIFF" || ascii(8, 4) !== "WAVE") return null;
+  let fmt = null;
+  let dataOffset = 0;
+  let dataLength = 0;
+  let at = 12;
+  while (at + 8 <= bytes.length) {
+    const id = ascii(at, 4);
+    const size = view.getUint32(at + 4, true);
+    const body = at + 8;
+    if (id === "fmt " && body + 16 <= bytes.length) {
+      fmt = {
+        format: view.getUint16(body, true),
+        channels: view.getUint16(body + 2, true),
+        bits: view.getUint16(body + 14, true),
+      };
+    } else if (id === "data") {
+      dataOffset = body;
+      dataLength = Math.min(size, bytes.length - body);
+      break;
+    }
+    at = body + size + (size & 1);
+  }
+  if (!fmt || !dataOffset || !dataLength || !fmt.channels) return null;
+  let peak = 0;
+  const take = (value) => {
+    const abs = Math.abs(value);
+    if (abs > peak) peak = abs;
+  };
+  if (fmt.format === 1) {
+    if (fmt.bits === 8) {
+      for (let i = dataOffset; i < dataOffset + dataLength; i += 1) take((bytes[i] - 128) / 128);
+    } else if (fmt.bits === 16) {
+      const end = dataOffset + dataLength - 1;
+      for (let i = dataOffset; i < end; i += 2) take(view.getInt16(i, true) / 32768);
+    } else if (fmt.bits === 24) {
+      const end = dataOffset + dataLength - 2;
+      for (let i = dataOffset; i < end; i += 3) {
+        const value = bytes[i] | (bytes[i + 1] << 8) | (bytes[i + 2] << 16);
+        take((value << 8 >> 8) / 8388608);
+      }
+    } else if (fmt.bits === 32) {
+      const end = dataOffset + dataLength - 3;
+      for (let i = dataOffset; i < end; i += 4) take(view.getInt32(i, true) / 2147483648);
+    } else {
+      return null;
+    }
+    return peak;
+  }
+  if (fmt.format === 3) {
+    if (fmt.bits === 32) {
+      const end = dataOffset + dataLength - 3;
+      for (let i = dataOffset; i < end; i += 4) take(view.getFloat32(i, true));
+      return peak;
+    }
+    if (fmt.bits === 64) {
+      const end = dataOffset + dataLength - 7;
+      for (let i = dataOffset; i < end; i += 8) take(view.getFloat64(i, true));
+      return peak;
+    }
+  }
+  return null;
+}
+
+async function defaultStemPeak(file) {
+  try {
+    const arrayBuffer = await file.arrayBuffer();
+    const wav = wavPeak(new Uint8Array(arrayBuffer));
+    if (wav !== null) return wav;
+    if (typeof OfflineAudioContext === "undefined") return null;
+    const decoded = await decodeAudioFile(arrayBuffer);
+    let peak = 0;
+    for (const channel of [decoded.left, decoded.right]) {
+      for (let i = 0; i < channel.length; i += 1) {
+        const abs = Math.abs(channel[i]);
+        if (abs > peak) peak = abs;
+      }
+    }
+    return peak;
+  } catch {
+    return null;
+  }
 }
 
 // A text file as its byte order mark says: UTF-16 (little or big endian) or
@@ -230,6 +330,25 @@ function otherMidiTracks(converted, vocalsRead) {
   };
 }
 
+// The song.ini details an export writes back unchanged: the preview start,
+// the album track and the charters' difficulty tiers (song.ini key -> tier).
+// The tiers go out only for parts the app didn't generate (shared/songIni.js).
+export function importedIniDetails(ini) {
+  const details = {};
+  const preview = Number(ini.preview_start_time);
+  if (Number.isFinite(preview) && preview > 0) details.previewStartMs = Math.round(preview);
+  const albumTrack = Number(ini.album_track ?? ini.track);
+  if (Number.isInteger(albumTrack) && albumTrack > 0) details.albumTrack = albumTrack;
+  const tiers = {};
+  for (const [key, value] of Object.entries(ini)) {
+    if (!/^diff_[a-z_]+$/.test(key)) continue;
+    const tier = Number(value);
+    if (Number.isInteger(tier) && tier >= 0 && tier <= 6) tiers[key] = tier;
+  }
+  if (Object.keys(tiers).length) details.partTiers = tiers;
+  return details;
+}
+
 // Minimal song.ini parser — just the [song] section key/values we care about.
 export function parseSongIni(text) {
   const meta = {};
@@ -275,7 +394,13 @@ function timingOnlyChart(vocals, ini) {
 // Persistence stays path-backed in Electron. Playback bytes are loaded once,
 // after the project is saved, by recordToImported(). mixStems: how a reopened
 // export's part stems go back into its song audio (stemMix.js).
-export async function importSongFolder(fileList, { difficulty = "expert", mixStems = mixSongStems } = {}) {
+export async function importSongFolder(fileList, {
+  difficulty = "expert",
+  mixStems = mixSongStems,
+  audioOverride = null,
+  stemsOverride = null,
+  measureStem = defaultStemPeak,
+} = {}) {
   const files = Array.from(fileList);
   const warnings = [];
 
@@ -293,7 +418,7 @@ export async function importSongFolder(fileList, { difficulty = "expert", mixSte
   const bgImageFile = find((n) => namedLike(n, BACKGROUND_STEMS, IMAGE_EXTS));
 
   if (!chartFile && !midFile) throw new Error(t("No notes.chart or notes.mid found in the selected folder."));
-  if (!folderPlan) throw new Error(t("No audio file found in the selected folder."));
+  if (!folderPlan && !audioOverride) throw new Error(t("No audio file found in the selected folder."));
 
   const ini = iniFile ? parseSongIni(await fileText(iniFile)) : {};
   // A notes.mid holds pitched vocals (a .chart only holds lyrics), kept with
@@ -316,7 +441,13 @@ export async function importSongFolder(fileList, { difficulty = "expert", mixSte
   // its audio is whole or needs its part stems put back. Plain folders use
   // the standard multitrack plan above.
   let audioPlan = folderPlan;
-  let audioFile = folderPlan.kind === "single" ? folderPlan.file : folderPlan.metadataFile;
+  let audioFile = folderPlan
+    ? folderPlan.kind === "single" ? folderPlan.file : folderPlan.metadataFile
+    : audioOverride?.file || audioOverride?.blob || null;
+  if (audioOverride) {
+    audioFile = audioOverride.file || audioOverride.blob;
+    audioPlan = folderPlan || { kind: "override", file: audioFile, metadataFile: audioFile };
+  }
   if (project) {
     audioFile = songAudioFile(files);
     audioPlan = { kind: "single", file: audioFile, metadataFile: audioFile };
@@ -356,7 +487,8 @@ export async function importSongFolder(fileList, { difficulty = "expert", mixSte
 
   // The song opens on its guitar chart, empty when it has none: a chart of
   // drums, bass or vocals alone is as playable as one with guitar.
-  const chart = chartText ? parseChart(chartText) : null;
+  const fiveLaneHint = /^(?:1|true|yes|on)$/i.test(String(ini.five_lane_drums ?? "").trim());
+  const chart = chartText ? parseChart(chartText, { fiveLaneDrums: fiveLaneHint ? true : null }) : null;
   const partCount = chart
     ? Object.keys(chart.tracks).length + Object.keys(chart.drumTracks).length + Object.keys(chart.bassTracks).length
     : 0;
@@ -382,7 +514,7 @@ export async function importSongFolder(fileList, { difficulty = "expert", mixSte
   }
   const track = buildPlayableTrack(chart, chosen);
 
-  const mediaInfo = await readMediaFileMetadata(audioFile);
+  const mediaInfo = audioOverride?.mediaInfo || await readMediaFileMetadata(audioFile);
   const albumBlob = artFile || mediaInfo.albumBlob || null;
   if (!albumBlob) warnings.push(t("No album art found."));
 
@@ -409,8 +541,8 @@ export async function importSongFolder(fileList, { difficulty = "expert", mixSte
   // A plain standard multitrack folder (Clone Hero / YARG stems, with or
   // without a backing song.<ext>) is summed into the project's full song.
   // Never silently keep one instrument when the mix fails.
-  let audioBlob = audioPlan.kind === "mix" ? null : audioFile;
-  if (audioPlan.kind === "mix") {
+  let audioBlob = audioOverride?.blob || (audioPlan.kind === "mix" ? null : audioFile);
+  if (audioPlan.kind === "mix" && !audioOverride?.blob) {
     const names = audioPlan.files.map(basename);
     if (audioPlan.files.length > MAX_MIX_SOURCES) {
       throw new Error(t(
@@ -458,10 +590,67 @@ export async function importSongFolder(fileList, { difficulty = "expert", mixSte
     }
   }
 
-  // A song that opens on another part still gets a length: whatever part
-  // charts the most of it, then the vocals' last note, then the audio's own
-  // length (read with the file's tags above). A vocals-only notes.mid has
-  // neither guitar nor drums, and a zero here becomes song.ini song_length.
+  // Real stems stay as the original files import brought; for a standard
+  // multitrack folder the originals are kept (silent ones dropped) alongside
+  // the mixed song.
+  let stemsMeta = stemsOverride?.meta || null;
+  let stemBlobs = stemsOverride?.blobs || null;
+  if (!stemsOverride && audioPlan.kind === "mix" && !project && folderPlan?.stemGroups) {
+    const levels = [];
+    const keptFiles = {};
+    for (const [key, groupFiles] of Object.entries(folderPlan.stemGroups)) {
+      const audible = [];
+      let peak = 0;
+      for (const file of groupFiles) {
+        const measured = await measureStem(file);
+        const isAudible = measured === null || measured >= STEM_SILENCE_PEAK;
+        if (!isAudible) continue;
+        audible.push(file);
+        if (measured === null) peak = Math.max(peak, 1);
+        else peak = Math.max(peak, measured);
+      }
+      if (audible.length) {
+        keptFiles[key] = audible;
+        levels.push({ id: key, peak });
+      }
+    }
+    const keptKeys = keepRealStems(levels);
+    if (keptKeys.length) {
+      const filesMeta = {};
+      const groups = {};
+      for (const key of keptKeys) {
+        groups[key] = keptFiles[key];
+        filesMeta[key] = keptFiles[key].map((file) => ({ name: file.name || `${key}.ogg` }));
+      }
+      stemsMeta = { origin: "folder-import", stems: filesMeta };
+      stemBlobs = groups;
+    }
+  }
+
+  if (!stemsMeta && project?.realStems?.length && Array.isArray(project.realStems)) {
+    const stemFilesMeta = {};
+    const stemFileBlobs = {};
+    const audioFiles = files.filter((file) => hasExt(basename(file), AUDIO_EXTS));
+    for (const key of project.realStems) {
+      const pattern = key === "backing" || key === "other"
+        ? /^(?:song|backing)(?:_\d+)?\.(?:ogg|wav|flac|mp3|opus)$/
+        : new RegExp(`^${key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:_\\d+)?\\.(?:ogg|wav|flac|mp3|opus)$`);
+      const matches = audioFiles.filter((file) => pattern.test(basename(file)));
+      if (!matches.length) continue;
+      stemFilesMeta[key] = matches.map((file) => ({ name: file.name }));
+      stemFileBlobs[key] = matches;
+    }
+    if (Object.keys(stemFilesMeta).length) {
+      stemsMeta = { origin: "folder-import", stems: stemFilesMeta };
+      stemBlobs = stemFileBlobs;
+    }
+  }
+
+  // The song's length is its audio's (read with the file's tags above), as
+  // for a generated song, then its song.ini song_length. Without either, the
+  // chart's end: the guitar's last note, else whatever part charts the most
+  // of it, then the vocals' last note (a vocals-only notes.mid has neither
+  // guitar nor drums). A zero here becomes no song.ini song_length.
   const lastPartTick = (chart) => {
     let end = 0;
     for (const tracks of [chart.drumTracks, chart.bassTracks]) {
@@ -481,10 +670,12 @@ export async function importSongFolder(fileList, { difficulty = "expert", mixSte
     }
     return end;
   };
-  const durationSec = track.notes.length
-    ? track.notes[track.notes.length - 1].endTime
-    : track.tempoMap.tickToSeconds(Math.max(lastPartTick(chart), lastVocalTick(vocals)))
-      || (Number(mediaInfo.durationSec) > 0 ? Number(mediaInfo.durationSec) : 0);
+  const iniLengthSec = Number(ini.song_length) > 0 ? Number(ini.song_length) / 1000 : 0;
+  const durationSec = (Number(mediaInfo.durationSec) > 0 ? Number(mediaInfo.durationSec) : 0)
+    || iniLengthSec
+    || (track.notes.length
+      ? track.notes[track.notes.length - 1].endTime
+      : track.tempoMap.tickToSeconds(Math.max(lastPartTick(chart), lastVocalTick(vocals))));
 
   const meta = {
     title: ini.name || chart.song.name || mediaInfo.meta.title || "Unknown",
@@ -498,6 +689,8 @@ export async function importSongFolder(fileList, { difficulty = "expert", mixSte
     availableDifficulties: available,
     noteCount: track.notes.length,
     durationSec,
+    ...importedIniDetails(ini),
+    fiveLaneDrums: fiveLaneHint || isFiveLaneDrumChart(chartText),
   };
 
   return {
@@ -515,6 +708,7 @@ export async function importSongFolder(fileList, { difficulty = "expert", mixSte
     audioBlob,
     albumBlob,
     backgroundBlob: bgVideoFile || bgImageFile || null,
+    ...(stemsMeta ? { stems: stemsMeta, stemBlobs } : {}),
   };
 }
 
@@ -566,9 +760,15 @@ export async function importSongFolders(folders, { onProgress, onImported, shoul
     if (shouldStop?.()) break;
     onProgress?.({ done: index, total: folders.length, name: folder.name });
     try {
-      const saved = folder.file
-        ? await saveMediaSong(folder.file)
-        : await saveImportedSong(await importSongFolder(folder.files));
+      let saved;
+      if (folder.rbSource) {
+        const { importRbSongEntry } = await import("./rbImport.js");
+        saved = await saveImportedSong(await importRbSongEntry(folder.rbSource));
+      } else if (folder.file) {
+        saved = await saveMediaSong(folder.file);
+      } else {
+        saved = await saveImportedSong(await importSongFolder(folder.files));
+      }
       const project = { id: saved.id, title: saved.meta?.title || folder.name };
       imported.push(project);
       onImported?.(project, folder, saved);

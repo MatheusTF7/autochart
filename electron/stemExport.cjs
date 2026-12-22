@@ -11,6 +11,7 @@ const path = require("path");
 const { spawn } = require("child_process");
 const { Worker } = require("worker_threads");
 const { resolveFfmpegPath } = require("./ffmpegPath.cjs");
+const { ffmpegOutput } = require("./ffmpegOutput.cjs");
 
 const RATE = 44100;
 
@@ -73,10 +74,11 @@ function floatWav(left, right) {
 
 // A float WAV (floatWav) encoded to dest with these encoder arguments.
 function encodeAudio(wav, dest, encoderArgs) {
-  return new Promise((resolve, reject) => {
+  const output = ffmpegOutput(dest);
+  return output.finish(new Promise((resolve, reject) => {
     const child = spawn(resolveFfmpegPath(), [
       "-hide_banner", "-loglevel", "error", "-y",
-      "-f", "wav", "-i", "pipe:0", ...encoderArgs, dest,
+      "-f", "wav", "-i", "pipe:0", ...encoderArgs, output.path,
     ], { stdio: ["pipe", "ignore", "pipe"] });
     let stderr = "";
     // A failed encode can close the pipe early; that error is the close code's to report.
@@ -95,7 +97,7 @@ function encodeAudio(wav, dest, encoderArgs) {
       else reject(new Error(`Could not encode "${path.basename(dest)}" for Clone Hero / YARG. ${stderr.trim()}`));
     });
     child.stdin.end(wav);
-  });
+  }));
 }
 
 // song.ogg's encode, as writeCloneHeroAudio does it (the bundled FFmpeg may
@@ -177,6 +179,30 @@ function splitInWorker({ interleaved, padFrames, frames, tables, stems }) {
   });
 }
 
+// Splits a song's separation tables into the charted part stems plus the
+// rest. Returns null when the tables and audio can't line up. Shared by the
+// Clone Hero folder export and the Rock Band 3 CON export.
+async function splitStemAudio({ audioSourcePath, padAudioMs, tables, stems }) {
+  if (!stems.length || !tables.length) return null;
+  try {
+    const interleaved = await decodeF32le(audioSourcePath);
+    const frames = Math.floor(interleaved.length / 8);
+    if (!frames) return null;
+    const bytes = await Promise.all(tables.map((table) => fs.readFile(table.path)));
+    const split = await splitInWorker({
+      interleaved,
+      padFrames: Math.max(0, Math.round(((Number(padAudioMs) || 0) / 1000) * RATE)),
+      frames,
+      tables: bytes.map((data, index) => [tables[index].stemSet, data]),
+      stems,
+    });
+    return split || null;
+  } catch (err) {
+    console.warn(`[export] Exporting without part stems: ${err?.message || err}`);
+    return null;
+  }
+}
+
 /**
  * The stem files of one export, written into the staging folder: song.ogg as
  * the song minus the stems, then one <stem>.ogg per part.
@@ -193,26 +219,15 @@ function splitInWorker({ interleaved, padFrames, frames, tables, stems }) {
  */
 async function writeStemAudio({ audioSourcePath, padAudioMs, extraPadMs = 0, countInClicks = null, tables, stems, stageDir }) {
   if (!stems.length || !tables.length) return null;
-  let split;
   let layer;
   try {
     layer = await countInLayer({ extraPadMs, countInClicks });
-    const interleaved = await decodeF32le(audioSourcePath);
-    const frames = Math.floor(interleaved.length / 8);
-    if (!frames) return null;
-    const bytes = await Promise.all(tables.map((table) => fs.readFile(table.path)));
-    split = await splitInWorker({
-      interleaved,
-      padFrames: Math.max(0, Math.round(((Number(padAudioMs) || 0) / 1000) * RATE)),
-      frames,
-      tables: bytes.map((data, index) => [tables[index].stemSet, data]),
-      stems,
-    });
-    if (!split) return null;
   } catch (err) {
     console.warn(`[export] Exporting without part stems: ${err?.message || err}`);
     return null;
   }
+  const split = await splitStemAudio({ audioSourcePath, padAudioMs, tables, stems });
+  if (!split) return null;
   // A count-in's extra lead-in goes in front of every file, its clicks in song.ogg.
   const lead = (audio, clicks) => {
     if (!layer.extraFrames && !clicks) return audio;
@@ -547,4 +562,4 @@ async function writeStemFileAudio({ audioSourcePath, padAudioMs, extraPadMs = 0,
   }
 }
 
-module.exports = { writeStemAudio, writeStemFileAudio, mixStemFiles, MAX_MIX_SOURCES };
+module.exports = { writeStemAudio, splitStemAudio, writeStemFileAudio, mixStemFiles, MAX_MIX_SOURCES };

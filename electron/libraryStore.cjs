@@ -5,6 +5,7 @@ const crypto = require("crypto");
 const { spawn } = require("child_process");
 const { pathToFileURL } = require("url");
 const { resolveFfmpegPath } = require("./ffmpegPath.cjs");
+const { ffmpegOutput } = require("./ffmpegOutput.cjs");
 const { isStrictChild, safeFolderName, strictFileName } = require("./pathSafety.cjs");
 const { fsyncDirectory: syncDirectory, fsyncHandle, promoteStagedFile, streamVerifiedToStaging } = require("./fileSafety.cjs");
 const { writeStemAudio, writeStemFileAudio } = require("./stemExport.cjs");
@@ -56,6 +57,12 @@ const CLONE_HERO_ASSET_NAMES = [
   "video.ogv",
 ];
 const CLONE_HERO_ASSET_SET = new Set(CLONE_HERO_ASSET_NAMES);
+const CLONE_HERO_MANAGED_RE = /^(?:notes\.(?:chart|mid|midi)|song\.(?:ini|ogg|mp3|opus|wav|flac|m4a|aac|aiff?|mp4)|(?:guitar|bass|drums|vocals|keys|rhythm)(?:_\d+)?\.(?:ogg|wav)|album\.(?:png|jpe?g)|background\.(?:png|jpe?g|webp|mp4)|video\.(?:mp4|webm|ogv))$/i;
+
+function isCloneHeroManagedAsset(name) {
+  const lower = String(name || "").toLowerCase();
+  return CLONE_HERO_ASSET_SET.has(lower) || CLONE_HERO_MANAGED_RE.test(lower);
+}
 
 function getUserDataPath(context) {
   if (typeof context === "string") return context;
@@ -134,7 +141,8 @@ async function copyCachedOrTranscode({ cachePath, dest, args }) {
     const tmp = `${stem}.tmp-${process.pid}-${Date.now()}${ext}`;
     try {
       await fs.rm(tmp, { force: true });
-      await runFfmpeg([...args, tmp]);
+      const output = ffmpegOutput(tmp);
+      await output.finish(runFfmpeg([...args, output.path]));
       await fs.rename(tmp, cachePath);
     } catch (err) {
       await fs.rm(tmp, { force: true });
@@ -166,25 +174,24 @@ function extFromMime(mime, fallback) {
   return fallback;
 }
 
+function roleScopedName(role, asset, fallbackName, fallbackExt = ".ogg") {
+  const raw = safeFileName(asset?.name || fallbackName, fallbackName);
+  let ext = path.extname(raw).toLowerCase();
+  const replaceLegacyBin = ext === ".bin" && asset?.mime;
+  if (!ext || replaceLegacyBin) ext = extFromMime(asset?.mime, fallbackExt);
+  const originalExt = path.extname(raw);
+  const rawStem = originalExt
+    ? raw.slice(0, -originalExt.length)
+    : raw;
+  const stem = (rawStem || role).slice(0, 160).replace(/[ .]+$/g, "") || role;
+  const nonce = shortHash(role, crypto.randomUUID());
+  return safeFileName(`${role}-${stem}-${nonce}${ext}`, `${role}-${nonce}${fallbackExt}`);
+}
+
 function resolveAssetNames(assets) {
   const audio = assets?.audio;
   const albumArt = assets?.albumArt;
   const background = assets?.background;
-
-  const roleScopedName = (role, asset, fallbackName, fallbackExt) => {
-    const raw = safeFileName(asset?.name || fallbackName, fallbackName);
-    let ext = path.extname(raw).toLowerCase();
-    const replaceLegacyBin = ext === ".bin" && asset?.mime;
-    if (!ext || replaceLegacyBin) ext = extFromMime(asset?.mime, fallbackExt);
-    const originalExt = path.extname(raw);
-    const rawStem = originalExt
-      ? raw.slice(0, -originalExt.length)
-      : raw;
-    const stem = (rawStem || role).slice(0, 160).replace(/[ .]+$/g, "") || role;
-    const nonce = shortHash(role, crypto.randomUUID());
-    return safeFileName(`${role}-${stem}-${nonce}${ext}`, `${role}-${nonce}${fallbackExt}`);
-  };
-
   return {
     audioFile: roleScopedName("audio", audio, AUDIO_NAME, ".ogg"),
     albumFile: roleScopedName("album", albumArt, ALBUM_NAME, ".png"),
@@ -195,6 +202,18 @@ function resolveAssetNames(assets) {
       background?.type === "video" ? ".mp4" : ".png"
     ),
   };
+}
+
+// Every project file a stored real-stem declaration points at.
+function stemDeclaredFiles(stems) {
+  if (!stems || typeof stems !== "object") return [];
+  if (stems.origin === "rb-mogg") return typeof stems.source === "string" && stems.source ? [stems.source] : [];
+  if (stems.origin === "folder-import" && stems.stems && typeof stems.stems === "object") {
+    return Object.values(stems.stems).flatMap((entries) =>
+      Array.isArray(entries) ? entries.map((entry) => entry?.file).filter((file) => typeof file === "string" && file) : []
+    );
+  }
+  return [];
 }
 
 async function assertSelectedSource(source, role) {
@@ -621,13 +640,16 @@ function acceptCopiedMediaIdentity(filePath, expected, current) {
 
 // Returns the names it linked: those files hold nothing new, so the save
 // doesn't sync them (on Windows a sync opens a file for writing, which a
-// file another program has open can refuse).
+// file another program has open can refuse). `options.copyAll` copies every
+// file instead of linking, for copies that must not share inodes with the
+// source (the Controlled folder access recovery, folderAccess.cjs).
 async function copyProjectContents(sourceDir, stageDir, manifest = null, options = {}) {
   const linked = new Set();
   const linkedNames = new Set([
     manifest?.assets?.audio,
     manifest?.assets?.albumArt,
     manifest?.assets?.background?.file,
+    ...stemDeclaredFiles(manifest?.assets?.stems),
   ].filter((name) => typeof name === "string" && name && name !== MANIFEST_NAME));
   const visit = async (relativeDir) => {
     const entries = await fs.readdir(path.join(sourceDir, relativeDir), { withFileTypes: true });
@@ -638,7 +660,7 @@ async function copyProjectContents(sourceDir, stageDir, manifest = null, options
       if (entry.isDirectory()) {
         await fs.mkdir(target);
         await visit(relative);
-      } else if (entry.isFile() && linkedProjectFile(relative, linkedNames)) {
+      } else if (!options.copyAll && entry.isFile() && linkedProjectFile(relative, linkedNames)) {
         if (await linkOrCopyFile(source, target)) {
           linked.add(relative);
         } else if (options.lineageProjectDir && linkedNames.has(relative)) {
@@ -885,6 +907,76 @@ async function writeSong(context, payload, options = {}) {
     // Missing upload bytes preserve media; an explicit null declaration removes it.
     const clearBackground = !assets.background && record.assets?.background === null;
     const clearAlbumArt = !assets.albumArt && record.assets?.albumArt === null;
+    const songStemSources = Array.isArray(assets.stemSources) ? assets.stemSources : [];
+    const requestedStems = record.assets && Object.hasOwn(record.assets, "stems") ? record.assets.stems : undefined;
+    let mergedStems = null;
+    const stemWrites = [];
+    if (requestedStems !== null) {
+      let stemsDeclaration = requestedStems;
+      if (stemsDeclaration === undefined) {
+        stemsDeclaration = existing?.assets?.stems || null;
+      }
+      // Replacing the song audio without uploading new stem data clears old stems.
+      if (assets.audio && !songStemSources.length) stemsDeclaration = null;
+      if (stemsDeclaration && typeof stemsDeclaration === "object" && !Array.isArray(stemsDeclaration)) {
+        if (stemsDeclaration.origin === "rb-mogg") {
+          const { validateStemMap } = await import("../shared/realStems.js");
+          const map = validateStemMap(stemsDeclaration.map);
+          const sourceRecord = songStemSources.find((source) => source.key === "source");
+          let sourceName = typeof stemsDeclaration.source === "string" ? stemsDeclaration.source : "";
+          if (sourceRecord) {
+            sourceName = roleScopedName("stem", sourceRecord.asset, sourceRecord.name || "source.ogg", ".ogg");
+            stemWrites.push({ name: sourceName, asset: sourceRecord.asset });
+          } else {
+            const existingSource = existing?.assets?.stems?.origin === "rb-mogg" ? existing.assets.stems.source : "";
+            if (!existingSource) throw new Error("RB stem source asset is missing.");
+            if (sourceName && sourceName !== existingSource) {
+              throw new Error("RB stem source can't change without uploading it.");
+            }
+            sourceName = existingSource;
+          }
+          mergedStems = { origin: "rb-mogg", source: sourceName, map };
+        } else if (stemsDeclaration.origin === "folder-import") {
+          const { REAL_STEM_KEYS } = await import("../shared/realStems.js");
+          if (!isPlainObject(stemsDeclaration.stems)) throw new Error("Folder stem files must be an object.");
+          const stemsOut = {};
+          for (const [key, entries] of Object.entries(stemsDeclaration.stems)) {
+            if (!REAL_STEM_KEYS.includes(key)) throw new Error(`Unknown stem key ${key}.`);
+            if (!Array.isArray(entries) || !entries.length) throw new Error(`Stem ${key} must list at least one file.`);
+            stemsOut[key] = [];
+            for (let index = 0; index < entries.length; index += 1) {
+              const entry = entries[index] && typeof entries[index] === "object" ? entries[index] : {};
+              const sourceRecord = songStemSources.find((source) => source.key === key && Number(source.index) === index);
+              let fileName = typeof entry.file === "string" ? entry.file : "";
+              if (sourceRecord) {
+                fileName = roleScopedName("stem", sourceRecord.asset, sourceRecord.name || entry.name || `${key}.ogg`, ".ogg");
+                stemWrites.push({ name: fileName, asset: sourceRecord.asset });
+              } else {
+                const prior = existing?.assets?.stems?.origin === "folder-import"
+                  ? existing.assets.stems.stems?.[key]?.[index]?.file
+                  : "";
+                if (!prior) throw new Error(`Stem ${key} is missing its file.`);
+                if (fileName && fileName !== prior) {
+                  throw new Error(`Stem ${key} can't change without uploading it.`);
+                }
+                fileName = prior;
+              }
+              if (!fileName) throw new Error(`Stem ${key} is missing its file.`);
+              stemsOut[key].push({
+                file: fileName,
+                name: typeof entry.name === "string" && entry.name.trim() ? entry.name : path.basename(fileName),
+              });
+            }
+          }
+          mergedStems = { origin: "folder-import", stems: stemsOut };
+        } else {
+          throw new Error("Unknown stored stem origin.");
+        }
+      }
+    }
+    for (const write of stemWrites) {
+      await writeAsset(stage, write.name, write.asset, "audio", assertIdentity);
+    }
     const mergedAssets = {
       audio: assets.audio
         ? names.audioFile
@@ -898,6 +990,7 @@ async function writeSong(context, payload, options = {}) {
             file: names.bgFile,
           }
         : clearBackground ? null : existing?.assets?.background || record.assets?.background || null,
+      ...(mergedStems ? { stems: mergedStems } : {}),
     };
     const manifest = {
       ...(existing || {}),
@@ -912,11 +1005,19 @@ async function writeSong(context, payload, options = {}) {
       mergedAssets.audio,
       mergedAssets.albumArt,
       mergedAssets.background?.file,
+      ...stemDeclaredFiles(mergedStems),
     ].filter(Boolean));
+    const existingStemFiles = stemDeclaredFiles(existing?.assets?.stems);
     const superseded = [
       assets.audio ? existing?.assets?.audio : "",
       assets.albumArt || clearAlbumArt ? existing?.assets?.albumArt : "",
       assets.background || clearBackground ? existing?.assets?.background?.file : "",
+      ...(existingStemFiles.length && (
+        requestedStems === null ||
+        requestedStems !== undefined ||
+        assets.audio ||
+        stemWrites.length
+      ) ? existingStemFiles : []),
     ].filter((name) => name && !retained.has(name));
     for (const oldName of new Set(superseded)) {
       await assertIdentity();
@@ -925,7 +1026,7 @@ async function writeSong(context, payload, options = {}) {
       });
     }
 
-    validateManifestStructure(manifest, id);
+    await validateManifestStructure(manifest, id);
     await atomicWrite(
       path.join(stage, MANIFEST_NAME),
       JSON.stringify(manifest, null, 2),
@@ -1036,7 +1137,7 @@ function declaredMediaName(value, role, label) {
   return name;
 }
 
-function validateManifestStructure(manifest, expectedId) {
+async function validateManifestStructure(manifest, expectedId) {
   if (!isPlainObject(manifest)) throw new Error("Project manifest must be a plain object.");
   if (typeof manifest.id !== "string" || manifest.id !== expectedId || !SAFE_ID_RE.test(manifest.id)) {
     throw new Error("Project manifest id does not match its directory.");
@@ -1083,7 +1184,41 @@ function validateManifestStructure(manifest, expectedId) {
       file: declaredMediaName(assets.background.file, role, "background asset"),
     };
   }
-  return { chartFile, audio, albumArt, background };
+  let stems = null;
+  if (assets.stems != null) {
+    if (!isPlainObject(assets.stems)) throw new Error("Stem declaration must be an object.");
+    if (assets.stems.origin === "rb-mogg") {
+      if (typeof assets.stems.source !== "string") throw new Error("RB stem source must be a file name.");
+      const source = declaredMediaName(assets.stems.source, "audio", "stem source asset");
+      const { validateStemMap } = await import("../shared/realStems.js");
+      const map = validateStemMap(assets.stems.map);
+      stems = { origin: "rb-mogg", source, map };
+    } else if (assets.stems.origin === "folder-import") {
+      if (!isPlainObject(assets.stems.stems)) throw new Error("Folder stem files must be an object.");
+      const { REAL_STEM_KEYS } = await import("../shared/realStems.js");
+      const stemEntries = {};
+      const seenFiles = new Set();
+      for (const [key, entries] of Object.entries(assets.stems.stems)) {
+        if (!REAL_STEM_KEYS.includes(key)) throw new Error(`Unknown stem key ${key}.`);
+        if (!Array.isArray(entries) || !entries.length) throw new Error(`Stem ${key} must list at least one file.`);
+        stemEntries[key] = [];
+        for (const entry of entries) {
+          if (!isPlainObject(entry)) throw new Error(`Stem ${key} file declaration must be an object.`);
+          const file = declaredMediaName(entry.file, "audio", `stem ${key} file`);
+          if (seenFiles.has(file)) throw new Error("Stem files must be unique.");
+          seenFiles.add(file);
+          const name = entry.name == null ? path.basename(file) : String(entry.name).trim();
+          if (!name || path.basename(name) !== name) throw new Error(`Stem ${key} has an invalid file name.`);
+          stemEntries[key].push({ file, name });
+        }
+      }
+      if (!Object.keys(stemEntries).length) throw new Error("Stored folder stems are empty.");
+      stems = { origin: "folder-import", stems: stemEntries };
+    } else {
+      throw new Error("Unknown stored stem origin.");
+    }
+  }
+  return { chartFile, audio, albumArt, background, stems };
 }
 
 async function validateManifestFiles(dir, declarations, manifest) {
@@ -1101,10 +1236,18 @@ async function validateManifestFiles(dir, declarations, manifest) {
   if (declarations.background?.file) {
     await canonicalProjectFile(dir, declarations.background.file, "background asset");
   }
+  if (declarations.stems) {
+    const stemFiles = declarations.stems.origin === "rb-mogg"
+      ? [declarations.stems.source]
+      : Object.values(declarations.stems.stems).flatMap((entries) => entries.map((entry) => entry.file));
+    for (const file of stemFiles) {
+      await canonicalProjectFile(dir, file, "stem asset");
+    }
+  }
 }
 
 async function validateManifest(dir, manifest, expectedId = path.basename(dir)) {
-  const declarations = validateManifestStructure(manifest, expectedId);
+  const declarations = await validateManifestStructure(manifest, expectedId);
   await validateManifestFiles(dir, declarations, manifest);
   return manifest;
 }
@@ -1400,6 +1543,7 @@ async function mediaAssetIn(projectDir, manifest, fileName, expectedRole = "") {
             : "background-image",
         }
       : null,
+    ...stemDeclaredFiles(manifest.assets?.stems).map((name) => ({ name, role: "audio" })),
   ].filter(Boolean);
   const match = declared.find((item) => item.name === name);
   if (!match || (expectedRole && match.role !== expectedRole)) {
@@ -1490,8 +1634,15 @@ function runFfmpeg(args) {
 
 // countInClicks: the drum count-in's clicks (shared/countIn.js countInPlan),
 // which then fill the lead-in in place of silence. They all fall inside it.
-async function writeCloneHeroAudio(src, destDir, sourceFileName, cacheDir, leadInSilenceMs = 0, countInClicks = null) {
-  const destName = "song.ogg";
+async function writeCloneHeroAudioFile(
+  src,
+  destDir,
+  destName,
+  sourceFileName,
+  cacheDir,
+  leadInSilenceMs = 0,
+  { quality = 5, cachePrefix = "song", countInClicks = null } = {},
+) {
   const dest = path.join(destDir, destName);
   const countIn = leadInSilenceMs > 0 && Array.isArray(countInClicks) && countInClicks.length ? countInClicks : null;
   if (isOggAudioAsset(sourceFileName) && !leadInSilenceMs) {
@@ -1509,6 +1660,8 @@ async function writeCloneHeroAudio(src, destDir, sourceFileName, cacheDir, leadI
       : ["-map", "0:a:0", "-vn"];
   const variant = (leadInSilenceMs ? `-lead-in-${leadInSilenceMs}` : "") +
     (countIn ? `-count-in-v1-${countIn.map((sec) => sec.toFixed(4)).join(",")}` : "");
+  const q = Number.isFinite(Number(quality)) ? Number(quality) : 5;
+  const nameTag = cachePrefix === "song" ? "" : `-${destName}`;
   // Inside the export's cache folder, but never kept with it (.tmp- names aren't).
   const countInPath = countIn ? path.join(cacheDir, `count-in.tmp-${process.pid}-${crypto.randomUUID()}.wav`) : "";
   const inputs = ["-i", src, ...(countIn ? ["-i", countInPath] : [])];
@@ -1518,25 +1671,109 @@ async function writeCloneHeroAudio(src, destDir, sourceFileName, cacheDir, leadI
       await fs.mkdir(cacheDir, { recursive: true });
       await fs.writeFile(countInPath, countInWav(countIn, 48000, Math.round((leadInSilenceMs / 1000) * 48000)));
     }
-    const cachePath = await cachePathForSource(cacheDir, src, "song", ".ogg", `ogg-vorbis-q5-v1${variant}`);
+    const cachePath = await cachePathForSource(cacheDir, src, cachePrefix, ".ogg", `ogg-vorbis-q${q}-v1${variant}${nameTag}`);
     try {
       await copyCachedOrTranscode({
         cachePath,
         dest,
-        args: ["-y", ...inputs, ...audio, "-c:a", "libvorbis", "-q:a", "5"],
+        args: ["-y", ...inputs, ...audio, "-c:a", "libvorbis", "-q:a", String(q)],
       });
     } catch (err) {
       if (!/Unknown encoder 'libvorbis'|Encoder not found/i.test(String(err?.stderr || err?.message || ""))) throw err;
-      const fallbackCachePath = await cachePathForSource(cacheDir, src, "song", ".ogg", `ogg-vorbis-native-q5-v1${variant}`);
+      const fallbackCachePath = await cachePathForSource(cacheDir, src, cachePrefix, ".ogg", `ogg-vorbis-native-q${q}-v1${variant}${nameTag}`);
       await copyCachedOrTranscode({
         cachePath: fallbackCachePath,
         dest,
-        args: ["-y", ...inputs, ...audio, "-ac", "2", "-c:a", "vorbis", "-strict", "-2", "-q:a", "5"],
+        args: ["-y", ...inputs, ...audio, "-ac", "2", "-c:a", "vorbis", "-strict", "-2", "-q:a", String(q)],
       });
     }
   } finally {
     if (countInPath) await fs.rm(countInPath, { force: true });
   }
+}
+
+async function writeCloneHeroAudio(src, destDir, sourceFileName, cacheDir, leadInSilenceMs = 0, countInClicks = null) {
+  await writeCloneHeroAudioFile(src, destDir, "song.ogg", sourceFileName, cacheDir, leadInSilenceMs, { countInClicks });
+}
+
+function folderStemDestBase(key, entries, index, entry) {
+  if (key === "backing" || key === "other") return entries.length === 1 ? "song" : `song_${index + 1}`;
+  const originalBase = path.basename(String(entry?.name || "").replace(/\.[^.]+$/, "")).toLowerCase();
+  if (/^(?:drums|vocals)_\d+$/.test(originalBase)) return originalBase;
+  if (entries.length === 1) return key;
+  return `${key}_${index + 1}`;
+}
+
+async function writeStoredRealStems({ song, internalDir, stageDir, cacheDir, leadInSilenceMs }) {
+  const declaration = song.assets?.stems;
+  if (!declaration) return null;
+  if (declaration.origin === "rb-mogg") {
+    const { writeRbRealStems } = require("./realStemExport.cjs");
+    const sourceAsset = await canonicalProjectFile(internalDir, declaration.source, "stem source asset");
+    if (!song.assets?.audio) throw new Error("Add song audio before exporting to Clone Hero / YARG.");
+    const mixAsset = await canonicalProjectFile(internalDir, song.assets.audio, "audio asset");
+    const result = await writeRbRealStems({
+      sourceOggPath: sourceAsset.path,
+      mixPath: mixAsset.path,
+      stemMap: declaration.map,
+      stageDir,
+      leadInSilenceMs,
+    });
+    return {
+      files: result.files,
+      stems: result.stems,
+      realStems: Object.keys(declaration.map.stems || {}),
+    };
+  }
+  if (declaration.origin === "folder-import") {
+    const files = [];
+    const stems = [];
+    let wroteSong = false;
+    const usedNames = new Set();
+    for (const [key, entries] of Object.entries(declaration.stems || {})) {
+      for (let index = 0; index < entries.length; index += 1) {
+        const entry = entries[index];
+        const source = await canonicalProjectFile(internalDir, entry.file, "stem asset");
+        let destBase = folderStemDestBase(key, entries, index, entry);
+        if (usedNames.has(destBase)) destBase = `${destBase}_${index + 1}`;
+        usedNames.add(destBase);
+        const destName = `${destBase}.ogg`;
+        await writeCloneHeroAudioFile(
+          source.path,
+          stageDir,
+          destName,
+          entry.name || source.name,
+          cacheDir,
+          leadInSilenceMs,
+          { quality: 5, cachePrefix: "realstem" },
+        );
+        files.push(destName);
+        if (destBase === "song") wroteSong = true;
+      }
+      if (!["backing", "other"].includes(key)) stems.push(key);
+    }
+    if (!wroteSong) {
+      // With no backing song.ogg everything audible is in the kept stems, so
+      // the rest is silence of the song's length (plus any lead-in).
+      const { countDecodedFrames, writeSilentOgg } = require("./realStemExport.cjs");
+      const audioAsset = song.assets?.audio
+        ? await canonicalProjectFile(internalDir, song.assets.audio, "audio asset")
+        : null;
+      if (audioAsset) {
+        const sampleRate = 48000;
+        const frames = await countDecodedFrames(audioAsset.path, sampleRate);
+        const leadInFrames = Math.max(0, Math.round(((Number(leadInSilenceMs) || 0) / 1000) * sampleRate));
+        await writeSilentOgg({ dest: path.join(stageDir, "song.ogg"), frames, sampleRate, leadInFrames });
+        files.push("song.ogg");
+      }
+    }
+    return {
+      files,
+      stems,
+      realStems: Object.keys(declaration.stems || {}),
+    };
+  }
+  return null;
 }
 
 async function writeCloneHeroBackground(src, destDir, bg, cacheDir) {
@@ -1628,7 +1865,7 @@ function folderPathValue(value) {
   return "";
 }
 
-async function chartForExport(song, versionId) {
+async function chartForExport(song, versionId, options = {}) {
   const versions = Array.isArray(song.versions) ? song.versions : [];
   const hasVersionCharts = versions.some((v) => v.chart?.text);
   const requested = versionId ? versions.find((v) => v.id === versionId) : null;
@@ -1648,8 +1885,16 @@ async function chartForExport(song, versionId) {
   const { versionLeadInMs } = await import("../shared/projectFile.js");
   // The drums and bass in their final slots join the chart.
   const merged = withPartTracks(chartText, song, versionLeadInMs(version));
+  let exportText = merged.chartText;
+  let filled = [];
+  if (options.fillMissing === true) {
+    const { fillMissingDifficulties } = await import("../shared/rbMidi.js");
+    const filledResult = fillMissingDifficulties(exportText);
+    exportText = filledResult.chartText;
+    filled = filledResult.filled;
+  }
   const metadata = exportChartMetadata(
-    version ? { ...version, chart: { ...version.chart, text: merged.chartText } } : { ...song, chart: { text: merged.chartText } },
+    version ? { ...version, chart: { ...version.chart, text: exportText } } : { ...song, chart: { text: exportText } },
     song.meta, versions, merged.parts
   );
   return {
@@ -1658,6 +1903,7 @@ async function chartForExport(song, versionId) {
     songMeta: metadata.meta,
     meta: version?.meta || {},
     versionId: version?.id || null,
+    filled,
   };
 }
 
@@ -1787,7 +2033,7 @@ function isAutochartExportIni(text) {
 // the folder is a previous Autochart export. Refuse to clobber any other song.
 async function assertReplaceableExportDestination(destDir) {
   const entries = await fs.readdir(destDir);
-  const managed = entries.filter((name) => CLONE_HERO_ASSET_SET.has(name.toLowerCase()));
+  const managed = entries.filter((name) => isCloneHeroManagedAsset(name));
   if (managed.length === 0) return;
   const iniNames = managed.filter((name) => name.toLowerCase() === "song.ini");
   let owned = iniNames.length > 0;
@@ -2014,7 +2260,12 @@ async function exportSnapshotToFolder(userDataPath, songId, snapshot, destDir, o
     // The exported audio has silence prepended, but the source video does not.
     // Clone Hero and YARG use negative values to delay video playback.
     videoStartTime: bg?.type === "video" && leadInSilenceMs > 0 ? -leadInSilenceMs : 0,
-    proDrums: exportChart.parts.drums.difficulties.length > 0 && !exportChart.parts.drums.orange,
+    proDrums: exportChart.parts.drums.difficulties.length > 0 && !exportChart.parts.drums.orange && !exportChart.parts.drums.fiveLane,
+    fiveLane: Boolean(exportChart.parts.drums.fiveLane),
+    // An imported song's preview start and tiers (shared/songIni.js).
+    leadInMs: leadInSilenceMs,
+    parts: exportChart.parts,
+    chartText: exportChart.chartText,
     ...notesFile.ini,
   };
   const exportedDurationSec = Number(exportChart.meta?.durationSec) > 0
@@ -2026,7 +2277,8 @@ async function exportSnapshotToFolder(userDataPath, songId, snapshot, destDir, o
   // provide them at the audio's lead-in. Otherwise the export is as before.
   let stemNames = [];
   let stemFiles = null;
-  if (options.exportStems) {
+  const hasStoredRealStems = Boolean(song.assets?.stems);
+  if (!hasStoredRealStems && options.exportStems) {
     const { chartedStems, separationLeadInMs } = await import("../shared/stemSplit.js");
     const separation = projectFile.separationForVersion(song, exportVersion, audioLeadInMs);
     const wanted = separation && separationLeadInMs(separation) === audioLeadInMs
@@ -2055,6 +2307,7 @@ async function exportSnapshotToFolder(userDataPath, songId, snapshot, destDir, o
 
   let stageState = null;
   let songStems = [];
+  let realStemKeys = [];
   try {
     if (destinationState) {
       try {
@@ -2065,7 +2318,7 @@ async function exportSnapshotToFolder(userDataPath, songId, snapshot, destDir, o
           filter: async (source) => {
             const name = path.basename(source).toLowerCase();
             if (path.dirname(source) !== resolvedDestDir ||
-                !(CLONE_HERO_ASSET_SET.has(name) || projectFile.isProjectFileName(name))) return true;
+                !(isCloneHeroManagedAsset(name) || projectFile.isProjectFileName(name))) return true;
             // A directory with a managed filename may contain user data. As with
             // the previous non-recursive removal, refuse to replace it.
             if ((await fs.lstat(source)).isDirectory()) {
@@ -2096,16 +2349,30 @@ async function exportSnapshotToFolder(userDataPath, songId, snapshot, destDir, o
     );
 
     if (audioSourcePath) {
-      // Part stems replace song.ogg with the song minus them; anything the
-      // split can't do falls back to the single file.
-      const stemResult = stemNames.length
-        ? (stemFiles && await writeStemFileAudio({ audioSourcePath, ...stemLead, ...stemFiles, stems: stemNames, stageDir }))
-          || await writeStemAudio({ audioSourcePath, ...stemLead, tables, stems: stemNames, stageDir })
+      const realStems = song.assets?.stems
+        ? await writeStoredRealStems({
+            song,
+            internalDir,
+            stageDir,
+            cacheDir: exportCacheDir,
+            leadInSilenceMs,
+          })
         : null;
-      if (!stemResult) {
-        await writeCloneHeroAudio(audioSourcePath, stageDir, path.basename(audioSourcePath), exportCacheDir, padAudioMs, countIn?.clicks);
+      if (realStems) {
+        songStems = realStems.stems || [];
+        realStemKeys = realStems.realStems || [];
+      } else {
+        // Part stems replace song.ogg with the song minus them; anything the
+        // split can't do falls back to the single file.
+        const stemResult = stemNames.length
+          ? (stemFiles && await writeStemFileAudio({ audioSourcePath, ...stemLead, ...stemFiles, stems: stemNames, stageDir }))
+            || await writeStemAudio({ audioSourcePath, ...stemLead, tables, stems: stemNames, stageDir })
+          : null;
+        if (!stemResult) {
+          await writeCloneHeroAudio(audioSourcePath, stageDir, path.basename(audioSourcePath), exportCacheDir, padAudioMs, countIn?.clicks);
+        }
+        songStems = stemResult?.stems || [];
       }
-      songStems = stemResult?.stems || [];
     }
     if (preparedAlbum) {
       await atomicWrite(path.join(stageDir, preparedAlbum.name), preparedAlbum.data);
@@ -2127,6 +2394,7 @@ async function exportSnapshotToFolder(userDataPath, songId, snapshot, destDir, o
       songStems,
       leadInSilenceMs,
       countIn,
+      realStems: realStemKeys,
     });
     await atomicWrite(path.join(stageDir, projectFile.PROJECT_FILE), projectJson);
     for (const table of folderTables) {
@@ -2187,6 +2455,7 @@ module.exports = {
   SOURCE_ASSET,
   getLibraryRoot,
   saveSong,
+  copyProjectContents,
   listSongs,
   listSongSummaries,
   forgetSummary,
@@ -2199,5 +2468,15 @@ module.exports = {
   exportSongToFolder,
   saveSongToCloneHeroLibrary,
   exportSongIntoFolder,
+  _exportInternals: {
+    snapshotProjectForExport,
+    chartForExport,
+    exportTables,
+    canonicalCacheFile,
+    canonicalProjectFile,
+    preparedAlbumArt,
+    syncFile,
+    getUserDataPath,
+  },
   __test: { atomicCopySelected, assertSelectedSource },
 };

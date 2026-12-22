@@ -273,7 +273,9 @@ function usePartTakes(project, part, imported, importedLeadInMs = 0) {
     saveChart: (take, chartText, difficulty = getVersionDifficulty(take), extra = null) => {
       let noteCount = 0;
       try {
-        noteCount = buildPlayablePartTrack(parseChart(chartText), part, difficulty).notes.length;
+        noteCount = buildPlayablePartTrack(parseChart(chartText, {
+          fiveLaneDrums: take?.meta?.fiveLaneDrums === true ? true : null,
+        }), part, difficulty).notes.length;
       } catch {
         noteCount = 0;
       }
@@ -312,13 +314,22 @@ export default function useParts(project) {
   const importedSource = (project.candidateVersions || []).find((version) => version.source === "imported-chart" && version.chart?.text);
   const importedChartText = importedSource?.chart?.text || "";
   const importedDuration = importedSource?.meta?.durationSec || 0;
+  // The other parts' imported takes are named as the song's own chart is.
+  const importedName = importedSource?.name || undefined;
+  const importedFiveLaneDrums = importedSource?.meta?.fiveLaneDrums === true
+    || project.importedSong?.meta?.fiveLaneDrums === true;
   // Parsing a chart takes a moment, so it runs only when the chart changes.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const importedDrums = useMemo(() => importedPartTakes(importedChartText, "drums", importedDuration), [importedChartText]);
+  const importedDrums = useMemo(
+    () => importedPartTakes(importedChartText, "drums", importedDuration, importedName, {
+      fiveLaneDrums: importedFiveLaneDrums ? true : null,
+    }),
+    [importedChartText, importedName, importedFiveLaneDrums],
+  );
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const importedBass = useMemo(() => importedPartTakes(importedChartText, "bass", importedDuration), [importedChartText]);
+  const importedBass = useMemo(() => importedPartTakes(importedChartText, "bass", importedDuration, importedName), [importedChartText, importedName]);
   const savedVocals = project.songParts?.vocals?.imported || null;
-  const importedVocals = useMemo(() => importedVocalTakes(savedVocals, importedChartText), [savedVocals, importedChartText]);
+  const importedVocals = useMemo(() => importedVocalTakes(savedVocals, importedChartText, importedName), [savedVocals, importedChartText, importedName]);
   const importedLeadInMs = versionLeadInMs(importedSource);
   const drums = usePartTakes(project, "drums", importedDrums, importedLeadInMs);
   const bass = usePartTakes(project, "bass", importedBass, importedLeadInMs);

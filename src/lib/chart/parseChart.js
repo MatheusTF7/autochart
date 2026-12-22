@@ -10,6 +10,7 @@
 //   - lines may carry trailing whitespace
 
 import { BASS_TRACK_BY_DIFFICULTY, DRUM_TRACK_BY_DIFFICULTY, TRACK_BY_DIFFICULTY } from "../../../shared/partTracks.js";
+import { convertFiveLaneToProDrums, isFiveLaneDrumChart } from "../../../shared/fiveLaneDrums.js";
 
 export { BASS_TRACK_BY_DIFFICULTY, DRUM_TRACK_BY_DIFFICULTY, TRACK_BY_DIFFICULTY };
 
@@ -337,7 +338,7 @@ function parseDrumTrack(body) {
 
 // Parses a full `.chart` file into structured data. Note ticks are NOT yet
 // converted to seconds — that requires the tempo map (see tempoMap.js).
-export function parseChart(text) {
+export function parseChart(text, { fiveLaneDrums: fiveLaneHint = null } = {}) {
   const sections = splitSections(text);
   const song = parseSong(sections.Song);
   const sync = parseSyncTrack(sections.SyncTrack);
@@ -352,10 +353,15 @@ export function parseChart(text) {
   }
 
   // Drums, where the chart has them (difficulties with no notes left out).
+  // Five-lane sources are shown as four-lane Pro, like Play Mode and RB3.
+  const fiveLaneDrums = isFiveLaneDrumChart(text, { fiveLaneDrums: fiveLaneHint });
+  const drumSections = fiveLaneDrums
+    ? splitSections(convertFiveLaneToProDrums(text, { fiveLaneDrums: fiveLaneHint }))
+    : sections;
   const drumTracks = {};
   for (const [diff, sectionName] of Object.entries(DRUM_TRACK_BY_DIFFICULTY)) {
-    if (!sections[sectionName]) continue;
-    const drums = parseDrumTrack(sections[sectionName]);
+    if (!drumSections[sectionName]) continue;
+    const drums = parseDrumTrack(drumSections[sectionName]);
     if (drums.notes.length) drumTracks[diff] = drums;
   }
 
@@ -375,6 +381,7 @@ export function parseChart(text) {
     events,
     tracks,
     drumTracks,
+    fiveLaneDrums,
     bassTracks,
     // Section names that we did not interpret (e.g. GHL tracks), for debugging.
     unknownSections: Object.keys(sections).filter(

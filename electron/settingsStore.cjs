@@ -4,6 +4,7 @@ const { normalizeFeedbackAsk } = require("../shared/feedbackAsk.js");
 
 const SETTINGS_NAME = "settings.json";
 const SETTINGS_RECOVERY_NAME = "settings-recovery.json";
+const FOLDER_ACCESS_NOTICE_NAME = "folder-access-notice.json";
 const CACHE_DIR_NAME = "Autochart Cache";
 const CACHE_PATH_VERSION = 2;
 const settingsWriteQueues = new Map();
@@ -14,6 +15,8 @@ const PATH_KEYS = new Set([
   "cacheFolder",
   "cloneHeroLibraryFolder",
   "stemhqFolder",
+  "rb3XboxLibraryFolder",
+  "rb3Ps3LibraryFolder",
 ]);
 const INTERNAL_SETTINGS_KEYS = new Set([
   "cachePathVersion",
@@ -21,7 +24,9 @@ const INTERNAL_SETTINGS_KEYS = new Set([
   "cacheMigrationTarget",
   "defaults",
 ]);
-const READ_ONLY_SETTINGS_KEYS = new Set(["settingsRecovery", "pathDefaults", "homeFolder"]);
+const READ_ONLY_SETTINGS_KEYS = new Set(["settingsRecovery", "folderAccessNotice", "pathDefaults", "homeFolder"]);
+const EXPORT_FORMAT_IDS = new Set(["folder", "sng", "zip", "rb3-xbox360", "rb3-ps3", "rb4-ps4", "ghwtde"]);
+const LIBRARY_SAVE_FORMAT_IDS = new Set(["folder", "sng", "rb3-xbox360", "rb3-ps3"]);
 
 const DEFAULT_SETTINGS = {
   setupComplete: false,
@@ -35,6 +40,10 @@ const DEFAULT_SETTINGS = {
   // The BS-RoFormer SW separation tool (electron/stemhqTool.cjs); empty is
   // the repository's tools/autochart-stemhq.
   stemhqFolder: "",
+  // Save to Rock Band 3: Xenia's or the Xbox 360's songs folder, and RPCS3's
+  // (or a PS3's) Rock Band 3 USRDIR.
+  rb3XboxLibraryFolder: "",
+  rb3Ps3LibraryFolder: "",
   hardwareMode: "auto",
   updateChannel: "stable",
   theme: "system",
@@ -59,6 +68,10 @@ const DEFAULT_SETTINGS = {
   // Exports put a drum count-in in the song's lead-in (shared/countIn.js); a
   // song's own choice (meta.countIn) wins over this.
   exportCountIn: false,
+  // Default Export target and default "Save to Clone Hero / YARG" target
+  // (src/data/exportFormats.js ids).
+  exportFormat: "folder",
+  librarySaveFormat: "folder",
   // Once a day, look for a newer release (electron/appUpdates.cjs).
   checkForUpdates: true,
   // The one-time usage counts notice was answered (components/UsageNoticeSheet.jsx).
@@ -77,6 +90,10 @@ function settingsPath(userDataPath) {
 
 function settingsRecoveryPath(userDataPath) {
   return path.join(userDataPath, SETTINGS_RECOVERY_NAME);
+}
+
+function folderAccessNoticePath(userDataPath) {
+  return path.join(userDataPath, FOLDER_ACCESS_NOTICE_NAME);
 }
 
 function normalizePathSetting(value, key) {
@@ -120,6 +137,10 @@ function normalizeSettings(settings = {}, defaults = {}) {
     : DEFAULT_SETTINGS.updateChannel;
   next.theme = ["system", "light", "dark"].includes(next.theme) ? next.theme : DEFAULT_SETTINGS.theme;
   next.language = ["system", "en", "es", "pt-BR"].includes(next.language) ? next.language : DEFAULT_SETTINGS.language;
+  next.exportFormat = EXPORT_FORMAT_IDS.has(next.exportFormat) ? next.exportFormat : DEFAULT_SETTINGS.exportFormat;
+  next.librarySaveFormat = LIBRARY_SAVE_FORMAT_IDS.has(next.librarySaveFormat)
+    ? next.librarySaveFormat
+    : DEFAULT_SETTINGS.librarySaveFormat;
   // Older versions saved their model download source here, which would keep
   // them on that revision's files after an update.
   delete next.assetBaseUrl;
@@ -199,6 +220,54 @@ async function withRecoveryNotice(settings, userDataPath) {
   return settingsRecovery ? { ...settings, settingsRecovery } : settings;
 }
 
+// The one-time notice that Windows Controlled folder access moved the projects
+// folder (electron/folderAccess.cjs writes the record; Settings shows it).
+async function readFolderAccessNotice(userDataPath) {
+  try {
+    const raw = await fs.readFile(folderAccessNoticePath(userDataPath), "utf8");
+    const notice = JSON.parse(raw);
+    if (!notice || typeof notice !== "object" || typeof notice.folder !== "string") {
+      throw new Error("Invalid folder access notice record.");
+    }
+    const ids = (value) => (Array.isArray(value) ? value.map(String) : []);
+    return {
+      occurredAt: String(notice.occurredAt || ""),
+      fromFolder: String(notice.fromFolder || ""),
+      folder: notice.folder,
+      place: String(notice.place || ""),
+      copied: ids(notice.copied),
+      failed: ids(notice.failed),
+      skipped: ids(notice.skipped),
+    };
+  } catch (error) {
+    if (error?.code === "ENOENT") return null;
+    console.error(`Could not read Autochart folder access notice: ${error.message || error}`);
+    return null;
+  }
+}
+
+async function withFolderAccessNotice(settings, userDataPath) {
+  const resolved = await settings;
+  const folderAccessNotice = await readFolderAccessNotice(userDataPath);
+  return folderAccessNotice ? { ...resolved, folderAccessNotice } : resolved;
+}
+
+async function writeFolderAccessNotice(userDataPath, notice) {
+  await fs.mkdir(userDataPath, { recursive: true });
+  const filePath = folderAccessNoticePath(userDataPath);
+  const temporaryPath = `${filePath}.tmp-${process.pid}-${Math.random().toString(36).slice(2)}`;
+  try {
+    await fs.writeFile(temporaryPath, `${JSON.stringify(notice, null, 2)}\n`, {
+      encoding: "utf8",
+      mode: 0o600,
+    });
+    await fs.rename(temporaryPath, filePath);
+  } catch (error) {
+    await fs.rm(temporaryPath, { force: true });
+    throw error;
+  }
+}
+
 async function preserveCorruptSettings(userDataPath, error) {
   const sourcePath = settingsPath(userDataPath);
   const stamp = new Date().toISOString().replace(/[^0-9A-Za-z]/g, "");
@@ -247,7 +316,7 @@ async function readSettings(userDataPath, defaults = {}) {
     if (error?.code !== "ENOENT") {
       throw new Error(`Could not read Autochart settings: ${error.message}`, { cause: error });
     }
-    return withRecoveryNotice(normalizeSettings({}, defaults), userDataPath);
+    return withFolderAccessNotice(withRecoveryNotice(normalizeSettings({}, defaults), userDataPath), userDataPath);
   }
 
   try {
@@ -255,11 +324,11 @@ async function readSettings(userDataPath, defaults = {}) {
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       throw new Error("Settings must contain a JSON object.");
     }
-    return withRecoveryNotice(normalizeSettings(parsed, defaults), userDataPath);
+    return withFolderAccessNotice(withRecoveryNotice(normalizeSettings(parsed, defaults), userDataPath), userDataPath);
   } catch (error) {
     const recovery = await preserveCorruptSettings(userDataPath, error);
     const next = normalizeSettings({}, defaults);
-    return recovery ? { ...next, settingsRecovery: recovery } : next;
+    return withFolderAccessNotice(recovery ? { ...next, settingsRecovery: recovery } : next, userDataPath);
   }
 }
 
@@ -321,18 +390,27 @@ async function dismissSettingsRecovery(userDataPath, defaults = {}) {
   return readSettings(userDataPath, defaults);
 }
 
+async function dismissFolderAccessNotice(userDataPath, defaults = {}) {
+  await fs.rm(folderAccessNoticePath(userDataPath), { force: true });
+  return readSettings(userDataPath, defaults);
+}
+
 module.exports = {
   INTERNAL_SETTINGS_KEYS,
   assertRendererSettingsPatch,
   CACHE_DIR_NAME,
   CACHE_PATH_VERSION,
   DEFAULT_SETTINGS,
+  FOLDER_ACCESS_NOTICE_NAME,
   PATH_KEYS,
   READ_ONLY_SETTINGS_KEYS,
+  dismissFolderAccessNotice,
   dismissSettingsRecovery,
   normalizeSettings,
+  readFolderAccessNotice,
   readSettings,
   resetPath,
   markSetupComplete,
   updateSettings,
+  writeFolderAccessNotice,
 };

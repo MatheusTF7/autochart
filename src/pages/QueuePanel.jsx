@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AlbumArt } from "../components/index.jsx";
 import SongCover from "../components/SongCover.jsx";
-import { GAME_LIBRARY_NAME } from "../data/gameLibrary.js";
 import { GENERATION_DIFFICULTIES } from "../data/generationSettings.js";
 import { PART_BY_ID, isBetaGenerator } from "../data/modelFamilies.js";
 import useCoverAccent from "../hooks/useCoverAccent.js";
@@ -42,6 +41,10 @@ import { useStemhqStatus } from "../hooks/useStemhqStatus.js";
 import { SEPARATION_LABELS } from "../data/separationChoice.js";
 import { t, tn } from "../i18n/index.js";
 import { modelLabel } from "../data/humanLabels.js";
+import ExportMenu from "../components/ExportMenu.jsx";
+import { defaultFormatId, formatsFor, libraryFormat } from "../data/exportFormats.js";
+import useExportFormatDefault from "../hooks/useExportFormatDefault.js";
+import { isWebApp } from "../services/runtimeBridge.js";
 
 const DIFF_LETTERS = { easy: "E", medium: "M", hard: "H", expert: "X" };
 const DIFF_TONE_CLASS = { easy: "e", medium: "m", hard: "h", expert: "x" };
@@ -455,11 +458,13 @@ function PartRow({ part, queue, settingsOpen, onToggleSettings, modelsLoading })
   );
 }
 
-export default function QueuePanel({ songs, folderGate, onOpen, onAddAll, canAddAll, theme = "light" }) {
+export default function QueuePanel({ songs, folderGate, onOpen, onAddAll, canAddAll, onRbMissing, theme = "light" }) {
   const queue = useSyncExternalStore(subscribeQueue, getQueue);
   const summary = queueSummary(queue);
   const { running, stopping, saving, settings, items } = queue;
   const panelRef = useRef(null);
+  const exportBtnRef = useRef(null);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
   // The open popover: { kind: "part" | "lyrics", id, anchor }.
   const [pop, setPop] = useState(null);
   const [problem, setProblem] = useState("");
@@ -496,6 +501,11 @@ export default function QueuePanel({ songs, folderGate, onOpen, onAddAll, canAdd
   );
   const lyricsItem = pop?.kind === "lyrics" ? items.find((item) => item.songId === pop.id) : null;
 
+  const platform = isWebApp() ? "web" : "desktop";
+  // Save finished and Auto-save go to the default Save format's game.
+  const [libraryFormatId] = useExportFormatDefault("library", platform);
+  const libraryName = libraryFormat(libraryFormatId, platform)?.libraryName || "";
+
   const toggleSaveWhenDone = (trigger) => {
     if (settings.saveWhenDone) setQueueSettings({ saveWhenDone: false });
     else folderGate.run(() => setQueueSettings({ saveWhenDone: true }), trigger);
@@ -505,21 +515,41 @@ export default function QueuePanel({ songs, folderGate, onOpen, onAddAll, canAdd
   const saveFinished = (trigger) => {
     setProblem("");
     const save = () => saveQueueToGame().catch((error) => {
-      if (isMissingLibraryFolderError(error)) folderGate.request(save);
-      else setProblem(error?.message || t("Could not save to {library}.", { library: GAME_LIBRARY_NAME }));
+      if (isMissingLibraryFolderError(error)) folderGate.request(save, error.format);
+      else setProblem(error?.message || t("Could not save to {library}.", { library: libraryName }));
     });
     return folderGate.run(save, trigger);
   };
 
-  const exportFinished = () => {
+  const batchChoices = formatsFor("batch", platform);
+  const exportableCount = items.filter((item) => !item.runs.some((run) => run.status === "running")
+    && (item.runs.some((run) => run.status === "done") || songs.get(item.songId)?.hasChart === true)).length;
+  const startExport = (formatId) => {
     setProblem("");
-    exportQueue().catch((error) => setProblem(error?.message || t("The export didn't finish.")));
+    setExportMenuOpen(false);
+    exportQueue(formatId).then((result) => {
+      if (result?.needsDifficulties) {
+        onRbMissing?.({
+          ...result,
+          onExported: async (next) => { if (next?.message) setProblem(""); },
+        });
+      }
+    }).catch((error) => setProblem(error?.message || t("The export didn't finish.")));
+  };
+  const exportFinished = () => {
+    if (batchChoices.length > 1) {
+      setExportMenuOpen((open) => !open);
+      return;
+    }
+    startExport(defaultFormatId("batch", platform));
   };
 
   const savingCounts = saving ? { number: Math.min(saving.done + 1, saving.total), total: saving.total } : null;
   const savingLabel = !saving ? "" : saving.kind === "save"
     ? t("Saving {number} of {total}…", savingCounts)
-    : t("Exporting {number} of {total}…", savingCounts);
+    : saving.mode === "pack"
+      ? (saving.phase === "packing" ? t("Packing…") : t("Preparing {number} of {total}…", savingCounts))
+      : t("Exporting {number} of {total}…", savingCounts);
   const note = problem || queue.note;
 
   return (
@@ -611,8 +641,8 @@ export default function QueuePanel({ songs, folderGate, onOpen, onAddAll, canAdd
           ))}
         </section>
 
-        <div className="queue-toggle" title={t("Saves each song to {library} as soon as it finishes", { library: GAME_LIBRARY_NAME })}>
-          <span id="queue-save-when-done">{t("Auto-save to {library}", { library: GAME_LIBRARY_NAME })}</span>
+        <div className="queue-toggle" title={t("Saves each song to {library} as soon as it finishes", { library: libraryName })}>
+          <span id="queue-save-when-done">{t("Auto-save to {library}", { library: libraryName })}</span>
           <button
             type="button"
             role="switch"
@@ -634,19 +664,35 @@ export default function QueuePanel({ songs, folderGate, onOpen, onAddAll, canAdd
                 className="field-link"
                 onClick={(event) => saveFinished(event.currentTarget)}
                 disabled={!summary.toSave || Boolean(saving)}
-                title={t("Save the finished songs to {library}", { library: GAME_LIBRARY_NAME })}
+                title={t("Save the finished songs to {library}", { library: libraryName })}
               >
                 {saving?.kind === "save" ? savingLabel : t("Save finished")}
               </button>
               <button
                 type="button"
-                className="field-link"
+                ref={exportBtnRef}
+                className="field-link queue-export-btn"
                 onClick={exportFinished}
-                disabled={!summary.done || Boolean(saving)}
-                title={t("Export the finished songs to a folder")}
+                disabled={!exportableCount || Boolean(saving)}
+                aria-haspopup={batchChoices.length > 1 ? "menu" : undefined}
+                aria-expanded={batchChoices.length > 1 ? exportMenuOpen : undefined}
+                title={t("Export all ready songs")}
               >
                 {saving?.kind === "export" ? savingLabel : t("Export all")}
+                {batchChoices.length > 1 && saving?.kind !== "export" && <span className="queue-export-caret" aria-hidden="true">▾</span>}
               </button>
+              {exportMenuOpen && batchChoices.length > 1 && (
+                <ExportMenu
+                  kind="batch"
+                  platform={platform}
+                  mode="run"
+                  includeVideo={false}
+                  anchorRef={exportBtnRef}
+                  triggerRef={exportBtnRef}
+                  onPick={(formatId) => startExport(formatId)}
+                  onClose={() => setExportMenuOpen(false)}
+                />
+              )}
             </span>
           </div>
           {items.length ? (

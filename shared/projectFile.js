@@ -138,8 +138,7 @@ function exportedParts(parts) {
 
 // The part stems an export can write (stemSplit.js chartedStems). With them,
 // the folder's song audio is the song minus those parts.
-const SONG_STEMS = ["guitar", "bass", "drums", "vocals"];
-const SONG_STEM_EXTS = [".ogg", ".wav"];
+const SONG_STEMS = ["guitar", "bass", "drums", "vocals", "keys", "rhythm"];
 
 // The stem files a reopened export adds back to its song audio to get the
 // whole song: { stems: [file names], missing: [stem names] }, or null when
@@ -151,8 +150,11 @@ export function songStemFiles(file, fileNames) {
   const stems = [];
   const missing = [];
   for (const stem of listed) {
-    const found = SONG_STEM_EXTS.map((ext) => names.find((name) => name.toLowerCase() === `${stem}${ext}`)).find(Boolean);
-    if (found) stems.push(found);
+    const pattern = new RegExp(`^${stem}(?:_\\d+)?\\.(?:ogg|wav|mp3|opus)$`, "i");
+    const found = names
+      .filter((name) => pattern.test(name))
+      .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }));
+    if (found.length) stems.push(...found);
     else missing.push(stem);
   }
   return { stems, missing };
@@ -163,7 +165,7 @@ export function songStemFiles(file, fileNames) {
 // written as their own files, which the song audio leaves out.
 // leadInSilenceMs: the exported audio's lead-in, when a drum count-in
 // (shared/countIn.js countInPlan, `countIn`) made it longer than the takes'.
-export async function buildProjectFile(record, { version = null, chartText, stemSets = [], songStems = [], leadInSilenceMs = null, countIn = null }) {
+export async function buildProjectFile(record, { version = null, chartText, stemSets = [], songStems = [], leadInSilenceMs = null, countIn = null, realStems = [] }) {
   const project = portable({
     source: record.source,
     status: record.status,
@@ -190,6 +192,7 @@ export async function buildProjectFile(record, { version = null, chartText, stem
     // The audio's lead-in holds a drum count-in: reopened, the song keeps it
     // and its next export adds no other.
     ...(countIn?.clicks?.length ? { countIn: { clicks: countIn.clicks, beatSec: countIn.beatSec } } : {}),
+    ...(realStems.length ? { realStems: [...new Set(realStems)] } : {}),
     project,
   }, null, 1);
 }
