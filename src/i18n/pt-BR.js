@@ -2067,4 +2067,6 @@ export default {
   "Rock Band 3 · Xbox 360 songs": "Músicas do Rock Band 3 · Xbox 360",
   "Rock Band 3 · PS3 songs": "Músicas do Rock Band 3 · PS3",
   "Choose Rock Band 3 songs folder": "Escolha a pasta de músicas do Rock Band 3",
+  "The stem the model listens to as this part. Pick another one (the piano, the vocals) where the part has little to play, and Inpaint charts that instead.": "A faixa que o modelo escuta como esta parte. Escolha outra (o piano, os vocais) onde a parte tem pouco para tocar, e o Inpaint faz o chart dela no lugar.",
+  "{stem} (the part's own)": "{stem} (da própria parte)",
 };

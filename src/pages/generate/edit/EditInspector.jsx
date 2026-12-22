@@ -16,6 +16,7 @@ import { fmtTime } from "../useGenerateProject.js";
 // apply to the selection are dimmed. A running regenerate shows its progress
 // in place of its button.
 
+const stemInfo = () => t("The stem the model listens to as this part. Pick another one (the piano, the vocals) where the part has little to play, and Inpaint charts that instead.");
 const triesInfo = () => t("Each area gets this many tries. Inpaint keeps the one that fits best, and you can flip through the rest. More tries take longer.");
 
 const NOTE_ACTIONS = [
@@ -82,6 +83,7 @@ export default function EditInspector({ project, ws, part = "guitar" }) {
           fillModels={ws.fillModels}
           fillModelId={ws.fillModelId}
           onFillModel={ws.setFillModelId}
+          stemPick={project.inpaintStemPick?.(part || "guitar", ws.fillModelId)}
           styleKnobs={ws.styleKnobs}
           knobs={ws.knobs}
           tries={ws.tries}
@@ -161,6 +163,40 @@ function FillModelPlate({ models, value, onChange, disabled, loading }) {
   );
 }
 
+// The stem Inpaint charts as the part: its own, or another of the separation's.
+function StemPicker({ pick, disabled }) {
+  return (
+    <div className="variant-field generation-field">
+      <div className="field-line">
+        <label htmlFor="inpaint-stem">
+          {t("Stem")}
+          <i className="help-dot" title={stemInfo()} aria-label={stemInfo()} role="img">?</i>
+        </label>
+      </div>
+      <div className="model-plate">
+        <div className="model-plate-top">
+          <label className="model-plate-picker">
+            <select
+              id="inpaint-stem"
+              className="model-plate-name"
+              value={pick.value}
+              onChange={(e) => pick.onChange(e.target.value)}
+              disabled={disabled}
+            >
+              {pick.choices.map((choice) => (
+                <option key={choice.id || "own"} value={choice.id}>
+                  {choice.own ? t("{stem} (the part's own)", { stem: t(choice.label) }) : t(choice.label)}
+                </option>
+              ))}
+            </select>
+            <I.chev />
+          </label>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function useNudge() {
   const [nudge, setNudge] = useState(0);
   const needs = (ready, run) => () => (ready ? run() : setNudge((n) => n + 1));
@@ -184,6 +220,7 @@ export function RegenTab({
   fillModels,
   fillModelId,
   onFillModel,
+  stemPick = null,
   styleKnobs,
   knobs,
   tries,
@@ -259,6 +296,7 @@ export function RegenTab({
       <section className="insp-card insp-settings insp-regen-card">
         {confirm && <OverwriteConfirm confirm={confirm} bars={bars} onConfirm={onConfirm} onCancel={onCancelConfirm} />}
         {fillModels.length > 0 && <FillModelPlate models={fillModels} value={fillModelId} onChange={onFillModel} disabled={busy || modelsLoading} loading={modelsLoading} />}
+        {stemPick?.choices?.length > 1 && <StemPicker pick={stemPick} disabled={busy || modelsLoading} />}
         <div className="variant-field generation-field">
           <div className="field-line">
             <label>

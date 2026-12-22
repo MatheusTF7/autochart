@@ -621,6 +621,7 @@ export async function runInpaint(job, emit, runtime) {
       fullMono: fullMonoOf(audio),
       melTables: stems.melTables,
       label: generator.label,
+      partStem: typeof request.partStem === "string" && /^[a-z_]{1,32}$/.test(request.partStem) ? request.partStem : null,
       log: (message) => emit({ type: "log", stage: "transcription", stream: "stdout", message }),
       onDevice: (executionProvider) => emit({ type: "stage", stage: "transcription", status: "running", backend: BACKEND, device: executionProvider }),
       onProgress: (progress) => emit({ type: "inpaint_progress", ...progress }),

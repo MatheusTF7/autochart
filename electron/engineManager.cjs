@@ -1383,6 +1383,8 @@ function inpaintRequest(value, generator, plainObject) {
   }
   const tries = Math.trunc(Number(request.tries));
   const seed = Math.trunc(Number(request.seed));
+  // Another stem charted as the part (a stem name such as "piano").
+  const partStem = typeof request.partStem === "string" && /^[a-z_]{1,32}$/.test(request.partStem) ? request.partStem : "";
   return {
     chartText,
     difficulty: INPAINT_DIFFICULTIES.has(request.difficulty) ? request.difficulty : "expert",
@@ -1390,6 +1392,7 @@ function inpaintRequest(value, generator, plainObject) {
     knobs,
     tries: Number.isSafeInteger(tries) ? Math.max(1, Math.min(8, tries)) : 1,
     ...(Number.isSafeInteger(seed) && seed >= 0 ? { seed: seed % (2 ** 31 - 1) } : {}),
+    ...(partStem ? { partStem } : {}),
   };
 }
 

@@ -4222,14 +4222,38 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
       : !(requiresPathBackedAudio() ? importedSong?.audioSource : importedSong?.audioFile)
         ? t("Save the song first")
         : "";
+  // The stem Inpaint charts as the part, per part: "" is the part's own; any
+  // other stem of the model's separation (the piano, the vocals) takes its
+  // place where the part's own stem has little to chart. The pick lasts until
+  // the song is closed. Models that read only the mix (Lite) offer none.
+  const [inpaintStems, setInpaintStems] = useState({});
+  const inpaintStemChoices = (part, generatorId) => {
+    const generator = generators.find((g) => g.id === generatorId);
+    if (!generator || !readsStems(generator)) return [];
+    const rows = stemRowsFor(generatorStemSetId(generator));
+    const own = rows.some((row) => row.id === part) ? part : part === "guitar" ? "other" : "";
+    if (!own) return [];
+    return rows.map((row) => ({ id: row.id === own ? "" : row.id, label: row.label, own: row.id === own }));
+  };
+  const inpaintStemFor = (part, generatorId) => {
+    const value = inpaintStems[part] || "";
+    return inpaintStemChoices(part, generatorId).some((choice) => choice.id === value) ? value : "";
+  };
+  const inpaintStemPick = (part, generatorId) => ({
+    choices: inpaintStemChoices(part, generatorId),
+    value: inpaintStemFor(part, generatorId),
+    onChange: (id) => setInpaintStems((current) => ({ ...current, [part]: id || "" })),
+  });
+
   // The shared Inpaint runner: any part (guitar, bass, drums) whose model can
   // redo bars calls this with its own chart text, difficulty, source take and
-  // regions. `onProgress` gets { done, total, try, tries, regions } while
+  // regions; `part` picks up the stem chosen for that part. `onProgress` gets { done, total, try, tries, regions } while
   // notes stream and { download } / { separating } before they come; the
   // promise resolves to { regions } with each region's raw tries
   // ({ noteLines, phraseLines?, seam }) and its chosen index.
-  const startPartInpaint = ({ generatorId, chartText, difficulty, source, regions, knobs = {}, tries = 1, seed, blockedReason = "", onProgress }) => {
+  const startPartInpaint = ({ generatorId, part = "", chartText, difficulty, source, regions, knobs = {}, tries = 1, seed, blockedReason = "", onProgress }) => {
     const jobId = crypto.randomUUID();
+    const partStem = part ? inpaintStemFor(part, generatorId) : "";
     let unsubscribe = () => {};
     let canceled = false;
     const promise = (async () => {
@@ -4264,6 +4288,7 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
           knobs,
           tries,
           seed,
+          ...(partStem ? { partStem } : {}),
         },
       });
       if (canceled || result.status === "canceled") throw new DOMException("Inpaint canceled", "AbortError");
@@ -4438,6 +4463,7 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
     const toNotes = (regionsOut) => notesFromNoteLines(regionsOut.flatMap((region) => region.noteLines));
     const job = startPartInpaint({
       generatorId: inpaintGeneratorId,
+      part: "guitar",
       chartText: writeEditableChart(doc.chartText, doc),
       difficulty: doc.difficulty,
       source,
@@ -4640,6 +4666,7 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
     // editor
     editor,
     startPartInpaint,
+    inpaintStemPick,
     applyEditorChange,
     saveEditorDraft,
     workTab: activeWorkTab,

@@ -231,6 +231,15 @@ export function transcriberChannels(manifest) {
     : CHANNEL_ORDER;
 }
 
+// The channel that holds the part's own instrument: its own stem, or, for
+// guitar models on four-stem separations, "other". Null for mix-only models.
+export function partChannelOf(manifest) {
+  const channels = transcriberChannels(manifest);
+  const instrument = instrumentOf(manifest);
+  if (channels.includes(instrument)) return instrument;
+  return instrument === GUITAR_INSTRUMENT && channels.includes("other") ? "other" : null;
+}
+
 function transcriberRefMixes(manifest) {
   const stage = transcriberStageOf(manifest);
   return stage.refOnlyMixes && typeof stage.refOnlyMixes === "object" ? stage.refOnlyMixes : DEFAULT_REF_ONLY_MIXES;
@@ -1038,10 +1047,14 @@ async function transcribeBeatDiffusion({
 export async function inpaintChart({
   manifest, device, settings, knobs = {}, knobNames, seed = settings.seed,
   chartText, difficulty, regions, tries = 1,
-  fullMono, melTables = null, label = null,
+  fullMono, melTables = null, label = null, partStem = null,
   log = null, onDevice = null, onProgress = null,
 }) {
   const mode = requireInpaintMode(manifest, { label });
+  // partStem: another stem charted as the part (the piano where the guitar is
+  // silent); the part's channel reads it instead of its own.
+  const partChannel = partStem ? partChannelOf(manifest) : null;
+  if (partStem && !partChannel) throw new Error(`${label || "This model"} reads only the mix, so it can't chart another stem.`);
   if (!Number.isInteger(tries) || tries < 1 || tries > 8) {
     throw new Error(`inpaint: tries must be an integer from 1 to 8 (got ${tries})`);
   }
@@ -1080,6 +1093,7 @@ export async function inpaintChart({
     audioDuration,
     channelOrder,
     refOnlyMixes,
+    channelSources: partChannel ? { [partChannel]: String(partStem) } : null,
     log,
   });
 

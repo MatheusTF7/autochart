@@ -206,6 +206,7 @@ export default function useRollPartEditor(partId, partState, project, fallbackDi
     if (!doc || !project?.startPartInpaint) return null;
     const job = project.startPartInpaint({
       generatorId: inpaintGeneratorId,
+      part: partId,
       chartText: writeEditableChart(doc.chartText, doc),
       difficulty: doc.difficulty,
       source: takeRef.current,
@@ -238,7 +239,7 @@ export default function useRollPartEditor(partId, partState, project, fallbackDi
       })),
     }));
     return { promise, cancel: job.cancel };
-  }, [inpaintGeneratorId, inpaintBlockedReason, project]);
+  }, [inpaintGeneratorId, inpaintBlockedReason, project, partId]);
 
   // The part's model can redo bars: the Inpaint tab is open on it, and these
   // are what the editor's Inpaint reads. Without one they stay empty, as

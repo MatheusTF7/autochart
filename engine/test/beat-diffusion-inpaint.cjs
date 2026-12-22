@@ -17,6 +17,7 @@
 //        [--part guitar|bass|drums]   (default: the generator's instrument)
 //        [--seed <int>] [--holes bar:40-44,bar:90-91 | beat:100-120,...]
 //        [--device cpu|webgpu] [--out <dir>] [--difficulty <hard>]
+//        [--part-stem piano]   (job C charts another stem as the part)
 //
 // Default holes: 4 bars starting about a third into the song and 1 bar about
 // two thirds in, taken from the run's own bar starts.
@@ -80,6 +81,7 @@ function parseArgs(argv) {
     else if (arg === "--models-folder") args.modelsFolder = path.resolve(next());
     else if (arg === "--generator") { args.generator = String(next()); args.generatorGiven = true; }
     else if (arg === "--part") args.part = String(next());
+    else if (arg === "--part-stem") args.partStem = String(next());
     else if (arg === "--help" || arg === "-h") args.help = true;
     else throw new Error(`Unknown option: ${arg}`);
   }
@@ -570,6 +572,7 @@ async function main() {
       knobs: { chords: 3 },
       tries: 2,
       seed: args.seed + 100,
+      ...(args.partStem ? { partStem: args.partStem } : {}),
     },
   }), null, 2)}\n`, "utf8");
 

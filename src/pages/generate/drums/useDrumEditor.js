@@ -586,6 +586,7 @@ export default function useDrumEditor(project, parts, highwayRef, active) {
     setPending({ regions: targetRegions, hits: [], done: 0, total, try: 0, tries, download: null, separating: false });
     const job = project.startPartInpaint({
       generatorId: inpaintGeneratorId,
+      part: "drums",
       chartText: writeDrumDoc(state.text, difficulty, state.doc, { fiveLaneDrums: fiveLaneHint }),
       difficulty,
       source,

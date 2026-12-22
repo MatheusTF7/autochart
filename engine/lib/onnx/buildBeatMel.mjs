@@ -225,9 +225,26 @@ async function stemMelTables({
   });
 }
 
+function swapChannels(mels, channelSources, channelOrder, log) {
+  const pairs = Object.entries(channelSources || {}).filter(([channel, source]) => source && channel !== source);
+  if (!pairs.length) return mels;
+  const out = { ...mels };
+  for (const [channel, source] of pairs) {
+    if (!channelOrder.includes(channel)) throw new Error(`This model doesn't read a ${channel} stem.`);
+    if (source === "full" || !mels[source]) throw new Error(`This separation has no ${source} stem.`);
+    out[channel] = mels[source];
+    if (channelOrder.includes(source) && !channelSources[source]) out[source] = mels[channel];
+    if (log) log(`  mel: channel ${channel} reads the ${source} stem`);
+  }
+  return out;
+}
+
 // melTables: the separation's stored tables; without them they are made
 // from stemMonos22050 first. keepDb: channels whose mels come back as dB
 // under the shared reference ([80 * nFramesFinal], before normalizing).
+// channelSources: { [channel]: table } reads another stem's table in a
+// channel's place (Inpaint charting the piano as the guitar); when that
+// table is a channel the model reads too, the two trade places.
 async function buildBeatMel({
   melSession,
   fullMono22050,
@@ -240,6 +257,7 @@ async function buildBeatMel({
   channelOrder = CHANNEL_ORDER,
   refOnlyMixes = DEFAULT_REF_ONLY_MIXES,
   keepDb = [],
+  channelSources = null,
 }) {
   const tables = melTables || await stemMelTables({
     melSession, fullMono22050, stemMonos22050, channelOrder, refOnlyMixes, log,
@@ -257,7 +275,7 @@ async function buildBeatMel({
   if (log) log(`  mel: graph on channel full (${full.length} samples = ${(full.length / 22050).toFixed(1)}s)`);
   const fullMel = await runMelGraph(melSession, full);
   if (fullMel.nMels !== 80) throw new Error(`transcriber mel: expected 80 mels, got ${fullMel.nMels}`);
-  const mels = { ...tables.mels, full: fullMel };
+  const mels = swapChannels({ ...tables.mels, full: fullMel }, channelSources, channelOrder, log);
   let maxMel = -Infinity;
   for (const name of ["full", ...expected]) {
     const { mel } = mels[name];
