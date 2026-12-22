@@ -445,7 +445,7 @@ Settings baixa um Python portátil, instala PyTorch com CUDA e o audio-separator
 
 **Retomar obrigatoriamente em versão futura (pendência aberta):**
 
-- [ ] Fazer a prova de viabilidade ONNX da §10.5: paridade, operadores e desempenho CPU/WebGPU.
+- [x] Fazer a prova de viabilidade ONNX da §10.5: paridade, operadores e desempenho CPU/WebGPU. Passou (§10.5.1).
 - [ ] Decidir ONNX ou Opção A completa e entregar download opcional gerenciado, com integridade, progresso e remoção; eliminar a necessidade de uma pasta Python preparada pelo usuário.
 - [ ] Validar as licenças de redistribuição e builds nativas da §10.6 antes de publicar o SW.
 - [ ] Substituir este atalho temporário pelo fluxo definitivo e atualizar a documentação. Este botão **não encerra** o plano de distribuição.
@@ -468,6 +468,54 @@ O SW passa a rodar no onnxruntime-node, como o Melsplit, o Demucs e os Fretforme
    - `stemhqSeparate` passa a rodar o grafo ONNX no lugar do subprocesso Python. O resto não muda: as FLACs, o `stemhq.json`, o conjunto `stemhq_sw`, as tabelas, o seletor por parte, a aba Separation e a exportação;
    - o cartão "Stem separation" de Settings vira o do download (tamanho, progresso, remover), e a ferramenta Python sai do caminho do app.
 3. **Se falhar** (paridade ruim, operador sem suporte, lentidão inviável): a Opção A, com o resto da integração igual.
+
+### 10.5.1. Resultado do teste de viabilidade (2026-12-22): passou
+
+Scripts em [tools/autochart-stemhq/onnx/](../tools/autochart-stemhq/onnx/), rodados com o `.venv` da ferramenta (exportação) e o onnxruntime-node 1.27 do app (medições). Os grafos vão para `tools/autochart-stemhq/models/onnx/` (fora do git).
+
+| Script | O que faz |
+|---|---|
+| `export_onnx.py` | Exporta o núcleo do BS-RoFormer (entre a STFT e a iSTFT), opset 17, chunk fixo de 801 frames. Entrada `spec [1, 2050, 801, 2]` (frequência × canal, re/im), saída `stems [1, 6, 2050, 801, 2]` (espectros já mascarados). `--plain` exporta a versão por banda (não compila no WebGPU) |
+| `to_fp16_weights.py` | Pesos guardados em fp16, conta em fp32 (um `Cast` que o ORT dobra ao criar a sessão) |
+| `to_fp16.py` | Grafo todo em fp16 (testado e descartado, ver abaixo) |
+| `parity_chunk.py` | Um chunk: onnxruntime Python contra o PyTorch fp32; `--dump` grava a entrada e a referência para o `bench_node.mjs` |
+| `bench_node.mjs` | Um chunk no onnxruntime-node: CPU, CPU com `fusedAttention.mjs`, WebGPU |
+| `separate_node.mjs` | A música inteira em Node: STFT/iSTFT de `engine/lib/onnx/stft.mjs`, chunks e overlap-add de Hamming iguais aos do audio-separator 0.49.1, ganho de entrada igual ao da ferramenta; `--ref` compara com o cache da ferramenta |
+
+**Arquitetura e exportação:**
+- O checkpoint tem 174,7 M de parâmetros. Pelo YAML: 12 blocos de atenção axial (tempo e frequência), dim 256, 8 cabeças de 64, rotary, 62 bandas, 6 estimadores de máscara. Inferência: `dim_t` 801 com hop 512 dá chunks de 409600 amostras (9,3 s), sobreposição 2.
+- Núcleo mais iSTFT de fora contra `model(raw)`: diferença máxima 0 (5e-8 na versão em lote).
+- **Único bloqueio no WebGPU:** a divisão em bandas exporta um `Split` de 62 saídas e os estimadores, `Concat`s de 62 entradas. O shader passa do limite de 16 storage buffers (`maxStorageBuffersPerShaderStage`). A correção (`BatchedCore`) junta as bandas de mesma largura, que são contíguas (7 grupos: 2, 4, 12, 24, 48, 128 e 129 bins), num MatMul em lote por grupo, com os 6 stems juntos. A matemática é a mesma.
+
+**Paridade (um chunk de "Eu Vi Tudo", erro em dB da energia da diferença sobre a da referência PyTorch fp32):**
+
+| Caminho | Erro | Tempo por chunk |
+|---|---|---|
+| PyTorch CUDA autocast (o que a ferramenta roda) | −55,1 dB | 0,45 s |
+| ORT CPU fp32 | −113,7 dB | 19,6 s |
+| ORT CPU com `fusedAttention.mjs` | −111,5 dB | 18,8 s |
+| ORT WebGPU fp32 (672 MiB) | −111,1 dB | 1,66 s |
+| **ORT WebGPU, pesos fp16 (339 MiB)** | **−99,6 dB** | **1,53 s** |
+| ORT WebGPU, grafo todo em fp16 (337 MiB) | −34,8 dB | 1,2 s |
+
+- Grafo todo em fp16: primeiro deu NaN (o `eps` 1e-12 das RMSNorms vira 0 e uma banda silenciosa dá 0/0). Com normalizações, softmax e Sin/Cos do rotary em fp32, fica a −35 dB, 20 dB pior que o autocast, para ganhar 28% de velocidade. Descartado: o A/B mostrou que os modelos de nota são sensíveis a pequenas mudanças no Mel.
+- **Pesos fp16 com conta em fp32 é o formato a distribuir:** metade do download, sem perda mensurável.
+- O provider CUDA do onnxruntime Python não roda neste `.venv` (build para CUDA 13, torch em 12.6). Isso não afeta o app, que usa WebGPU.
+- Na CPU o modelo é pesado mesmo: cerca de 1,9 TMAC por chunk, a maior parte nos transformers. A atenção fundida quase não ajuda.
+
+**Música inteira no WebGPU (RTX 4070), contra os FLACs do cache do A/B:**
+
+| Música | Duração | ONNX WebGPU | Ferramenta (PyTorch CUDA) | Erro por stem | Residual (soma − mistura) |
+|---|---|---|---|---|---|
+| Eu Vi Tudo (fp32) | 207 s | 88 s (2,35× tempo real) | 20 s | −54 a −64 dB | 0,005766 (ferramenta 0,005767) |
+| Decida (pesos fp16) | 308 s | 130 s (2,37× tempo real) | 30 s | −44 a −61 dB depois do ajuste de nível (ver abaixo) | 0,0066 (ferramenta 0,0283) |
+
+- Do tempo do ONNX, 86% é o grafo; a STFT/iSTFT e o overlap-add em JS somam ~12% e podem ir para os workers do Demucs.
+- CPU, estimado pelo tempo por chunk: cerca de 22 min para uma música de 5 min. Serve só como último recurso (fila em tempo ocioso).
+
+**Achado: a ferramenta Python grava alguns stems com o nível errado em masters altos.** Em Decida o erro de vocal (−15,8 dB), piano (−22,6) e bateria (−35,4) era constante na música toda, um fator de escala exato: 1,162, 1,074 e 1,017. O audio-separator reduz sozinho **cada stem** cujo pico passa de `normalization_threshold` = 1,0 (`mdxc_separator.py`, `spec_utils.normalize`). A ferramenta só compensa o ganho de entrada (mistura levada a pico 0,98), mas um stem separado pode passar do pico da mistura. Ela apenas registra o aviso "reached the library's normalization limit". Resultado: o stem fica mais baixo, a soma deixa de bater com a mistura (residual 4× maior) e isso afeta a exportação "mutar no erro" e o nível das tabelas Mel SW. O caminho ONNX não normaliza e não tem o problema. Correção no Python: desligar a normalização da biblioteca (um `normalization_threshold` muito alto), o que também dispensa o ganho de entrada.
+
+**Próximos passos se a decisão for ONNX:** STFT, iSTFT e overlap-add nos workers (`stftTasks.mjs`); `stemhqSeparate` rodando o grafo em vez do subprocesso; componente no catálogo com o grafo de pesos fp16 (hash, download, remoção); CPU como último recurso com aviso de tempo; e, antes de distribuir, a licença dos pesos (§10.6).
 
 ### 10.6. Antes de distribuir
 
