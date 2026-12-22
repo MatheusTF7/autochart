@@ -17,7 +17,9 @@ Output contract (stemhq.json, format "autochart-stemhq" version 1):
   - drums, bass, vocals, guitar, other, piano: <name>.flac, stereo, 44.1 kHz,
     24-bit, sample-aligned with the input (same first sample, same length);
   - stems were multiplied by `gain` (common to all, <= 1) only so that none
-    clips in 24-bit: divide by it to get the separation's own levels;
+    clips in 24-bit: divide by it to get the separation's own levels (which
+    may peak past 1.0: the library's own normalization is kept out of reach,
+    see `separate`);
   - stemhq.json is written last: a folder without it is not a finished
     separation.
 
@@ -37,7 +39,9 @@ import time
 import uuid
 import venv
 
-TOOL_VERSION = "3.0.0"
+# 3.1.0: stems keep their levels on loud masters (before, the library turned
+# down any stem that peaked past 1.0; engine/lib/stemhq.cjs separates those again).
+TOOL_VERSION = "3.1.0"
 FORMAT = "autochart-stemhq"
 FORMAT_VERSION = 1
 
@@ -66,6 +70,13 @@ RATE = 44100
 INFERENCE = dict(segment_size=256, override_model_segment_size=False, batch_size=1, overlap=None, pitch_shift=0)
 # Largest common gain kept under 24-bit full scale.
 FLAC_PEAK = 0.999
+# The mix goes into the library at this peak (or lower), so no stem reaches
+# the library's own normalization (see separate). A stem at LIBRARY_LIMIT was
+# turned down by it: separate again with the input HEADROOM_STEP times lower.
+INPUT_PEAK = 0.25
+LIBRARY_LIMIT = 0.99999
+HEADROOM_STEP = 4.0
+HEADROOM_ATTEMPTS = 3
 
 FAKE = os.environ.get("AUTOCHART_STEMHQ_FAKE") == "1"
 # The fake split: each stem a fixed share of the mix (sums to 1).
@@ -491,16 +502,27 @@ def separate(args):
     if not FAKE:
         import torch
         torch.cuda.reset_peak_memory_stats()
-    # The library scales down any stem past 1.0 on its own; a mix past full
-    # scale goes in turned down (one gain for the whole song) and the stems
-    # come back up after, as AutochartStemHQ 2.x does.
+    # audio-separator turns down, on its own, the mix and every stem whose peak
+    # passes normalization_threshold (at most 1.0). A separated stem can peak
+    # well above the mix (a loud master's vocal or piano), so the mix goes in
+    # with headroom and the stems come back up after. The model normalizes its
+    # input per band (RMSNorm), so its output scales with the input and the
+    # headroom changes nothing but rounding. A stem that still reaches the
+    # limit was turned down: the separation runs again with more headroom.
     source_peak = peak(original)
-    input_gain = min(1.0, 0.98 / source_peak) if source_peak > 1 else 1.0
-    stems = canonicalize(separate_audio(separator, original * input_gain), frames)
+    input_gain = min(1.0, INPUT_PEAK / source_peak) if source_peak > 0 else 1.0
+    for attempt in range(HEADROOM_ATTEMPTS):
+        stems = canonicalize(separate_audio(separator, original * input_gain), frames)
+        clipped = [name for name in STEMS if peak(stems[name]) >= LIBRARY_LIMIT]
+        if not clipped:
+            break
+        if attempt + 1 == HEADROOM_ATTEMPTS:
+            raise StemHQError("level", f"{', '.join(clipped)} still reached the library's normalization limit at input gain {input_gain:.4g}.")
+        log(f"[separate] {', '.join(clipped)} reached the library's normalization limit at input gain {input_gain:.4g}; separating again with more headroom")
+        input_gain /= HEADROOM_STEP
+        emit("stage", stage="separate", retry=attempt + 1, inputGain=input_gain)
     for name in stems:
         stems[name] /= input_gain
-        if peak(stems[name]) * input_gain >= 0.99999:
-            log(f"[separate] {name} reached the library's normalization limit; its level may be scaled")
     timings["separate"] = round(time.monotonic() - started, 2)
     peak_vram_mb = None
     if not FAKE:

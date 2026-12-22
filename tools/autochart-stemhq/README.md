@@ -42,6 +42,7 @@ saida/
 
 - FLAC estéreo, 44,1 kHz, 24 bits, alinhado amostra a amostra com a entrada (mesmo início e mesmo número de amostras). A entrada é separada como veio, com o lead-in que tiver.
 - `gain`: ganho comum (≤ 1) aplicado a todos os stems só para nenhum estourar em 24 bits. Divida por ele para recuperar os níveis da separação.
+- `inputGain`: a mistura entra no audio-separator a pico 0,25 (ou menos), porque a biblioteca reduz sozinha qualquer stem que passe de 1,0, e um stem pode passar do pico da mistura (vocal ou piano de master alto). Os stems voltam ao nível depois; o modelo normaliza a entrada por banda, então isso só muda arredondamento. Se um stem ainda chegar ao limite, a separação roda de novo com a entrada 4× mais baixa. Até a versão 3.0.0 esses stems saíam mais baixos; o engine refaz as separações antigas afetadas.
 - O `stemhq.json` é gravado por último e registra origem (sha256), hashes do checkpoint/YAML, parâmetros de inferência, GPU, tempos, pico de VRAM e `residualRms` (diferença entre a soma dos stems e a mistura). Uma pasta sem ele é uma separação inacabada.
 - stdout traz somente eventos JSON, um por linha: `stage` (`decode`, `load_model`, `separate`, `write`...), `progress` (`fraction`, quando a biblioteca informar), `done` e `error` (`code`, `message`). Logs e tracebacks vão para stderr.
 - Códigos de saída: `0` ok, `1` falha, `2` uso incorreto, `3` ambiente não preparado.
@@ -50,4 +51,4 @@ saida/
 
 ## Licenças
 
-O código do `audio-separator` é MIT. Os pesos do BS-RoFormer SW ([jarredou/BS-ROFO-SW-Fixed](https://huggingface.co/jarredou/BS-ROFO-SW-Fixed)) têm termos próprios: confira antes de redistribuir. `models/` e `.venv/` não vão para o git.
+O código do `audio-separator` é MIT. Os pesos do BS-RoFormer SW **não têm licença declarada** (verificado em 2026-12-22). O repositório original, `jarredou/BS-ROFO-SW-Fixed`, saiu do ar junto com a conta do autor no Hugging Face. Os espelhos (por exemplo [enerjazzer/BS-ROFO-SW-Fixed](https://huggingface.co/enerjazzer/BS-ROFO-SW-Fixed), com o mesmo sha256 fixado em `main.py`) declaram `license: unknown`, e o card só diz que é uma versão editada de um checkpoint anterior, sem dizer qual. Sem licença, não redistribua os pesos nem grafos derivados deles (os ONNX de `onnx/`): cada pessoa baixa o checkpoint por conta própria, como faz o `setup`. `models/` e `.venv/` não vão para o git.

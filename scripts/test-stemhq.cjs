@@ -411,8 +411,35 @@ async function exportChecks() {
   }
 }
 
+// Separations from tools before 3.1.0 whose stems the library turned down
+// (peak x inputGain at its limit) are made again; the rest are kept.
+function levelChecks() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "autochart-stemhq-level-"));
+  try {
+    for (const name of stemhq.STEMS) fs.writeFileSync(path.join(dir, `${name}.flac`), "");
+    const write = (tool, inputGain, vocalPeak) => {
+      const stems = Object.fromEntries(stemhq.STEMS.map((name) => [name, { file: `${name}.flac`, peak: name === "vocals" ? vocalPeak : 0.4 }]));
+      fs.writeFileSync(path.join(dir, "stemhq.json"), JSON.stringify({ format: "autochart-stemhq", version: 1, tool, gain: 0.81, frames: 100, inputGain, stems }));
+    };
+    write("3.0.0", 0.812747151101719, 1.230395); // Decida's manifest: the vocal turned down
+    assert.equal(stemhq.readSeparation(dir), null, "an old separation with a stem at the library's limit is made again");
+    write("3.0.0", 1, 0.99999);
+    assert.equal(stemhq.readSeparation(dir), null, "also without an input gain");
+    write("3.0.0", 0.812747151101719, 1.1);
+    assert.ok(stemhq.readSeparation(dir), "an old separation below the limit is kept");
+    write("3.1.0", 0.2, 5);
+    assert.ok(stemhq.readSeparation(dir), "a fixed tool's stems may peak past 1.0");
+    write("3.10.0", 0.812747151101719, 1.230395);
+    assert.ok(stemhq.readSeparation(dir), "versions compare by number");
+    console.log("[stemhq] level fix: ok");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 (async () => {
   configChecks();
+  levelChecks();
   await choiceChecks();
   await exportChecks();
   const status = await toolChecks();

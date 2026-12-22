@@ -95,8 +95,31 @@ function stemhqConfig(engineRoot, job = null, env = process.env) {
   return toolConfig(toolDir, env, APP_ADAPTER, APP_VOCALS);
 }
 
+// Tools before 3.1.0 let audio-separator turn down any stem whose peak passed
+// 1.0 (a loud master's vocal or piano): such a stem came out quieter than the
+// separation and the stems stopped summing to the mix. Its manifest shows it:
+// the stem's peak, divided back by the input gain, times that gain is the
+// library's limit. Those separations are made again; the rest are kept.
+const LEVEL_FIX_TOOL = [3, 1, 0];
+const LIBRARY_LIMIT = 0.9999; // the manifest's peaks are rounded to 6 digits
+
+function toolBefore(version, target) {
+  const parts = String(version || "0").split(".").map((part) => Number.parseInt(part, 10) || 0);
+  for (let i = 0; i < target.length; i += 1) {
+    if ((parts[i] || 0) !== target[i]) return (parts[i] || 0) < target[i];
+  }
+  return false;
+}
+
+function turnedDownByLibrary(manifest) {
+  if (!toolBefore(manifest.tool, LEVEL_FIX_TOOL)) return false;
+  const inputGain = Number(manifest.inputGain) > 0 ? Number(manifest.inputGain) : 1;
+  return STEMS.some((name) => Number(manifest.stems?.[name]?.peak) * inputGain >= LIBRARY_LIMIT);
+}
+
 // A finished separation's stemhq.json in dir, checked against the contract,
-// or null (none, unfinished, or not one this engine reads).
+// or null (none, unfinished, not one this engine reads, or one whose levels
+// the library changed: turnedDownByLibrary).
 function readSeparation(dir) {
   let manifest;
   try {
@@ -106,6 +129,7 @@ function readSeparation(dir) {
   }
   if (manifest?.format !== MANIFEST_FORMAT || manifest.version !== MANIFEST_VERSION) return null;
   if (!(Number(manifest.gain) > 0) || !(Number(manifest.frames) > 0)) return null;
+  if (turnedDownByLibrary(manifest)) return null;
   const files = {};
   for (const name of STEMS) {
     const file = manifest.stems?.[name]?.file;
