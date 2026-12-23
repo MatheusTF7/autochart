@@ -3,6 +3,54 @@ import { formatSize } from "../data/generationCatalog.js";
 import { askConfirm } from "./ConfirmDialog.jsx";
 import { I } from "../icons.jsx";
 
+const VOCAL_SPLIT_HELP = msg("Splits the SW vocal into the lead singer and the backing vocals, for automatic harmonies (Generate, Vocals: Harmonies). About a minute for a 5-minute song, once per song.");
+
+function vocalSplitLabel(split) {
+  if (split.fetching) return t("Downloading…");
+  if (split.state === "invalid") return t("Not the lead/backing checkpoint");
+  if (split.ready) return t("Ready");
+  return split.downloaded ? t("Downloaded") : split.partial ? t("Partial download") : t("Not downloaded");
+}
+
+// The lead/backing model's row in the SW card: it runs in SW's environment,
+// so it's offered once that's ready.
+function VocalSplitModel({ management, locked }) {
+  const { details, operating, notice } = management;
+  const split = details?.vocalSplit;
+  if (!split) return null;
+  async function remove() {
+    const confirmed = await askConfirm({
+      title: t("Remove downloads?"),
+      body: t("Remove the lead/backing model? The SW model, your charts and split vocals stay. Download it again or use a model file to bring it back."),
+      confirmLabel: t("Remove"), danger: true,
+    });
+    if (confirmed) await management.removeSplit();
+  }
+  const fetching = operating === "split-fetching" || split.fetching;
+  const missing = !split.downloaded || split.state === "invalid";
+  return <>
+    <div className="model-line">
+      <span className="model-badge stemhq wide" aria-hidden="true">H</span>
+      <div className="model-row-copy">
+        <div className="model-row-name"><b>{t("Lead/backing vocals")}</b><i className="ms-info" role="img" aria-label={t(VOCAL_SPLIT_HELP)} title={t(VOCAL_SPLIT_HELP)}><I.info /></i></div>
+        <small role="status">{vocalSplitLabel({ ...split, fetching })}{split.bytes > 0 && ` · ${formatSize(split.bytes)}`}</small>
+      </div>
+      <div className="model-row-action">
+        {missing && <button className="settings-secondary model-action" onClick={() => void management.fetchSplit()} disabled={locked || !details.packagesReady} title={details.packagesReady ? undefined : t("Prepare the SW environment first: the lead/backing model runs in it.")}>
+          {fetching ? t("Downloading…") : t("Download model")}
+        </button>}
+        {missing && <button className="settings-secondary model-action" onClick={() => void management.importSplit()} disabled={locked || !details.python} title={t("Use a copy of bs_roformer_karaoke_frazer_becruily.ckpt you have: it is checked before it's used.")}>
+          {operating === "split-importing" ? t("Checking the model file…") : t("Use a model file…")}
+        </button>}
+        {split.bytes > 0 && <button className="settings-secondary model-remove" onClick={() => void remove()} disabled={locked} aria-label={t("Remove lead/backing model")} title={t("Remove lead/backing model")}><I.trash /></button>}
+      </div>
+    </div>
+    {fetching && <p className="settings-card-sub" role="status">{t("Downloading about 200 MB and checking it on the GPU. Keep Autochart open until it finishes.")}</p>}
+    {notice === "split-ready" && split.ready && <p className="settings-card-sub" role="status">{t("Lead/backing model checked and in place.")}</p>}
+    {missing && !fetching && <p className="settings-card-sub">{t("Its weights carry no license either: Autochart doesn't distribute them. Downloading fetches them from audio-separator's sources.")}</p>}
+  </>;
+}
+
 const STEMHQ_EXPORT_HELP = msg("With Mute a part on a miss on, each part's file is the BS-RoFormer SW stem. A song without them is separated first, about a minute for a 5-minute song. Off, the export uses the model's stems.");
 
 function issues(details) {
@@ -56,6 +104,7 @@ export function StemhqDiagnostics({ management }) {
         <div><span>{t("NVIDIA GPU")}</span><b>{details.gpu || t("Not detected")}</b></div>
         <div><span>FFmpeg</span><b>{details.ffmpeg || (details.packagesReady ? t("Not detected") : t("Not checked yet"))}</b></div>
         <div><span>{t("SW model")}</span><b>{modelLabel(details)}{details.model.bytes > 0 && ` · ${formatSize(details.model.bytes)}`}</b></div>
+        {details.vocalSplit && <div><span>{t("Lead/backing model")}</span><b>{vocalSplitLabel(details.vocalSplit)}{details.vocalSplit.bytes > 0 && ` · ${formatSize(details.vocalSplit.bytes)}`}</b></div>}
         <div><span>{t("Free space")}</span><b>{details.freeBytes == null ? t("Unknown") : formatSize(details.freeBytes)}</b></div>
         <div><span>{t("Tool folder")}</span><b>{details.toolDir}</b></div>
       </div>
@@ -102,6 +151,7 @@ export function StemhqModel({ management, settings, onChange, busy = false }) {
         {details?.model.bytes > 0 && <button className="settings-secondary model-remove" onClick={() => void remove()} disabled={locked} aria-label={t("Remove SW model")} title={t("Remove SW model")}><I.trash /></button>}
       </div>
     </div>
+    <VocalSplitModel management={management} locked={locked} />
     {problems[0] && <p id="settings-stemhq-issue" className="settings-card-sub warn" role="status">{problems[0]}</p>}
     {setup.phase === "failed" && (setup.errorCode === "canceled"
       ? <p className="settings-card-sub" role="status">{t("SW preparation canceled. What was already installed stays; prepare again to continue.")}</p>

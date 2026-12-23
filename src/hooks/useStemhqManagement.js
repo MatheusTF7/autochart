@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { cancelStemhqSetup, getStemhqDetails, getStemhqSetup, importStemhqModel, removeStemhqModel, startStemhqSetup } from "../services/stemhqSetup.js";
+import { cancelStemhqSetup, fetchVocalSplitModel, getStemhqDetails, getStemhqSetup, importStemhqModel, importVocalSplitModel, removeStemhqModel, removeVocalSplitModel, startStemhqSetup } from "../services/stemhqSetup.js";
 import { t } from "../i18n/index.js";
 import { loadStemhqStatus, setStemhqStatus } from "../services/stemhqStatus.js";
 import { electronEngine } from "../services/runtimeBridge.js";
@@ -123,5 +123,27 @@ export function useStemhqManagement() {
       }
     }
   }
-  return { details, setup, checking, operating, error, notice, refresh, prepare, cancel, remove, importFile, preparing: operating === "preparing" || setup.phase === "running" };
+  // The lead/backing model (automatic harmonies): download, a copy the
+  // person has, removal. Each asks the tool again afterwards (main forgot its
+  // kept answer), so Generate reads whether harmonies can run.
+  async function splitAction(kind, run, done) {
+    setOperating(kind);
+    setError("");
+    setNotice("");
+    let failure = "";
+    let outcome = null;
+    try { outcome = await run(); } catch (err) { failure = err.message; }
+    finally {
+      if (!outcome?.canceled) await refresh();
+      if (alive.current) {
+        setOperating("");
+        if (failure) setError(failure);
+        else if (!outcome?.canceled && done) setNotice(done);
+      }
+    }
+  }
+  const fetchSplit = () => splitAction("split-fetching", fetchVocalSplitModel, "split-ready");
+  const importSplit = () => splitAction("split-importing", () => importVocalSplitModel({ title: t("Choose the lead/backing checkpoint"), buttonLabel: t("Use this file") }), "split-ready");
+  const removeSplit = () => splitAction("split-removing", removeVocalSplitModel, "");
+  return { details, setup, checking, operating, error, notice, refresh, prepare, cancel, remove, importFile, fetchSplit, importSplit, removeSplit, preparing: operating === "preparing" || setup.phase === "running" };
 }

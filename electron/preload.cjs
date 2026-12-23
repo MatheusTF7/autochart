@@ -238,6 +238,9 @@ contextBridge.exposeInMainWorld("autochart", {
     stemhqDetails: (options) => invoke("engine:stemhqDetails", options),
     stemhqRemoveModel: () => invoke("engine:stemhqRemoveModel"),
     stemhqImportModel: (labels) => invoke("engine:stemhqImportModel", labels),
+    stemhqFetchVocalSplit: () => invoke("engine:stemhqFetchVocalSplit"),
+    stemhqRemoveVocalSplit: () => invoke("engine:stemhqRemoveVocalSplit"),
+    stemhqImportVocalSplit: (labels) => invoke("engine:stemhqImportVocalSplit", labels),
     onStemhqSetupChange: (callback) => {
       const listener = (_event, payload) => callback(payload);
       ipcRenderer.on("engine:stemhqSetupChange", listener);

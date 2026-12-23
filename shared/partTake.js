@@ -2,7 +2,7 @@
 // (electron/generatedTake.cjs) and the browser version (src/services/generation.js),
 // which keeps its songs in the browser.
 import { buildGeneratedVersion } from "./generatedVersion.js";
-import { PART_INFO, hasChartSections, hasVocalNotes, importedSource, partSlotIds, voiceSlotsWithTake } from "./partTracks.js";
+import { PART_INFO, hasChartSections, hasVocalNotes, importedSource, partSlotIds, vocalSlotIds, voiceSlotsWithTake, voiceSlotsWithTargets } from "./partTracks.js";
 
 // The run's stems join the song's separations, so the next run reuses them.
 export function withSeparation(sourceArtifacts = {}, result, now) {
@@ -88,9 +88,14 @@ export function partTakeUpdate(record, result, input = {}) {
   // Vocals with voice destinations: a run fills the solo vocals when they're
   // empty (or replaces them); the harmonies keep what was picked by hand.
   // The difficulty slots mirror the solo vocals.
-  const voiceSlots = partName === "vocals" && part.voiceSlots
-    ? fills ? voiceSlotsWithTake(part.voiceSlots, savedVersion.id, { replace: input.replaceFinal }) : part.voiceSlots
-    : null;
+  // A harmonies run (input.voiceTargets, src/data/harmonies.js) fills the
+  // destinations it was made for, starting from the ones the song shows.
+  const targets = partName === "vocals" && Array.isArray(input.voiceTargets) && input.voiceTargets.length ? input.voiceTargets : null;
+  const voiceSlots = targets
+    ? fills ? voiceSlotsWithTargets(part.voiceSlots || vocalSlotIds(part), savedVersion, targets) : part.voiceSlots || null
+    : partName === "vocals" && part.voiceSlots
+      ? fills ? voiceSlotsWithTake(part.voiceSlots, savedVersion.id, { replace: input.replaceFinal }) : part.voiceSlots
+      : null;
   for (const slot of !fills ? [] : PART_INFO[partName].allSlots ? Object.keys(slots) : [difficulty]) {
     slots[slot] = voiceSlots ? voiceSlots.vocals || "" : (input.replaceFinal ? "" : slots[slot]) || savedVersion.id;
   }

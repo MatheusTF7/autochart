@@ -19,6 +19,7 @@ import { msg, t } from "../../i18n/index.js";
 import { modelLabel } from "../../data/humanLabels.js";
 import { generatorDifficultyIds } from "../../services/projectRun.js";
 import { SEPARATIONS, SEPARATION_LABELS, STEMHQ } from "../../data/separationChoice.js";
+import { HARMONIES_HELP, VOICE_PARTS } from "../../data/harmonies.js";
 import { FINAL_SLOT_ORDER } from "../../services/finalChart.js";
 
 // Songs whose vocals went on without lyrics after the warning (Console's lyricsGate).
@@ -237,6 +238,13 @@ export default function Console({ project, parts = null }) {
   const queuePart = async () => {
     if (await lyricsGate()) project.queuePartRun(part, onVocals ? parts.lyrics.forModel : null);
   };
+  // Vocals / Harmonies (src/data/harmonies.js): with Harmonies picked and
+  // able to run, Generate queues a lead run and a backing run.
+  const harmonies = onVocals && partModel && project.harmoniesFor ? project.harmoniesFor() : null;
+  const voicesRun = Boolean(harmonies?.on && harmonies.available);
+  const generateVoices = async () => {
+    if (await lyricsGate()) project.generateVoices(parts.lyrics.forModel);
+  };
   // Where this part's stems come from: the model's own separation or the
   // BS-RoFormer SW tool's, offered where the model reads mel stems and the
   // tool is ready here (src/data/separationChoice.js).
@@ -352,6 +360,36 @@ export default function Console({ project, parts = null }) {
 
             {onVocals && (
               <LyricsField lyrics={parts.lyrics} disabled={lock} />
+            )}
+
+            {harmonies && (
+              <div className="variant-field generation-field voice-parts-field">
+                <div className="field-line">
+                  <label id="voice-parts-label">{t("Voices")}</label>
+                  <i className="ms-info" role="img" aria-label={t(HARMONIES_HELP)} title={t(HARMONIES_HELP)}><I.info /></i>
+                  <small>{t("Pick one or both")}</small>
+                </div>
+                <div className="difficulty-segments" role="group" aria-labelledby="voice-parts-label">
+                  {VOICE_PARTS.map((option) => {
+                    const on = harmonies.picks.includes(option.id);
+                    return (
+                      <button
+                        key={option.id}
+                        type="button"
+                        className={"diff-seg tone-" + (option.id === "vocals" ? "green" : "amber") + (on ? " active" : "")}
+                        onClick={() => project.toggleVoicePart(option.id)}
+                        disabled={lock}
+                        aria-pressed={on}
+                      >
+                        {t(option.name)}
+                      </button>
+                    );
+                  })}
+                </div>
+                {harmonies.on && (harmonies.available
+                  ? <p className="settings-card-sub" role="status">{t("Slower: the vocal is split into lead and backing once per song (about a minute), then the vocals model runs on each.")}</p>
+                  : <p className="model-plate-warning" role="status">{t(harmonies.reason)} {t("Generate makes Vocals only until then.")}</p>)}
+              </div>
             )}
 
             {showDifficulty && (
@@ -578,7 +616,10 @@ export default function Console({ project, parts = null }) {
                 }
                 onClick={
                   runningHere
-                    ? handleStopGenerate
+                    ? onVocals
+                      // A harmonies pair: stopping the lead run drops the backing run waiting behind it.
+                      ? () => { project.removeFromPartQueue(part); handleStopGenerate(); }
+                      : handleStopGenerate
                     : queued
                       ? () => project.removeFromPartQueue(part)
                       : inLibraryQueue
@@ -587,6 +628,8 @@ export default function Console({ project, parts = null }) {
                           ? () => (project.downloadModel ? project.downloadModel(modelDownload.packId) : downloadSelectedModel())
                           : multiCount
                             ? () => project.queueDifficulties(part)
+                            : voicesRun
+                            ? generateVoices
                             : anotherRunning
                               ? queuePart
                               : onPart
@@ -609,6 +652,7 @@ export default function Console({ project, parts = null }) {
                   || (modelDownload ? modelDownload.action
                     : queued || inLibraryQueue ? t("Remove from the queue")
                     : multiCount ? t("Each difficulty is generated in the Library queue, one after another")
+                    : voicesRun ? t("Runs the vocals model on the lead singer, then on the backing vocals")
                     : anotherRunning ? t("Add to the queue")
                     : t("Generate a chart"))}
               >
@@ -649,6 +693,10 @@ export default function Console({ project, parts = null }) {
                 ) : anotherRunning ? (
                   <>
                     <I.plus /> {t("Add to the queue")}
+                  </>
+                ) : voicesRun ? (
+                  <>
+                    <I.boltFill /> {harmonies.picks.includes("vocals") ? t("Generate vocals and harmonies") : t("Generate harmonies")}
                   </>
                 ) : pendingDownloadMb != null ? (
                   <>

@@ -88,7 +88,10 @@ export function separationUnavailable({ part, generator, status, picked = picked
   return picked === STEMHQ && takesSeparationChoice(generator) && !stemhqReady(status);
 }
 
-// The engine payload's separation for a run's generation settings.
+// The engine payload's separation for a run's generation settings: with the
+// part of the vocal a harmonies run hears (src/data/harmonies.js).
 export function separationPayload(generation) {
-  return generation?.separation === STEMHQ ? { backend: STEMHQ } : undefined;
+  if (generation?.separation !== STEMHQ) return undefined;
+  const vocalSource = ["lead", "backing"].includes(generation.vocalSource) ? generation.vocalSource : "";
+  return { backend: STEMHQ, ...(vocalSource ? { vocalSource } : {}) };
 }

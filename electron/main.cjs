@@ -1006,6 +1006,57 @@ function registerIpcHandlers() {
     }
     return outcome;
   });
+  // The lead/backing model for automatic harmonies (stemhqTool
+  // fetchVocalSplit / removeVocalSplit; importing goes through the same
+  // checked copy as the SW checkpoint). Each tells every window, so Generate
+  // reads whether harmonies can run again.
+  const announceStemhqChange = () => {
+    for (const other of BrowserWindow.getAllWindows()) {
+      if (!other.isDestroyed()) other.webContents.send("engine:stemhqSetupChange", { phase: "idle", status: null });
+    }
+  };
+  const stemhqBusy = () => engineManager.hasActiveJobs() || stemhqTool.setup.snapshot().phase === "running" || stemhqTool.importRunning();
+  ipcMain.handle("engine:stemhqFetchVocalSplit", async (event) => {
+    if (!BrowserWindow.fromWebContents(event.sender)) throw new Error("Unknown sender.");
+    try {
+      return await stemhqTool.fetchVocalSplit(await readAppSettings(), { isBusy: stemhqBusy });
+    } finally {
+      announceStemhqChange();
+    }
+  });
+  ipcMain.handle("engine:stemhqRemoveVocalSplit", async (event) => {
+    if (!BrowserWindow.fromWebContents(event.sender)) throw new Error("Unknown sender.");
+    try {
+      return await stemhqTool.removeVocalSplit(await readAppSettings(), { isBusy: () => engineManager.hasActiveJobs() || stemhqTool.setup.snapshot().phase === "running" });
+    } finally {
+      announceStemhqChange();
+    }
+  });
+  ipcMain.handle("engine:stemhqImportVocalSplit", async (event, labels) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win) throw new Error("Unknown sender.");
+    const isBusy = () => engineManager.hasActiveJobs() || stemhqTool.setup.snapshot().phase === "running" || stemhqTool.fetchVocalSplitRunning();
+    if (isBusy()) throw new Error("Wait for SW preparation, a download or generation to finish before using a model file.");
+    const text = dialogLabels(labels, "Choose the lead/backing checkpoint", "Use this file");
+    const result = await dialog.showOpenDialog(win, {
+      ...text,
+      properties: ["openFile"],
+      filters: [{ name: "Lead/backing checkpoint", extensions: ["ckpt"] }, { name: "All files", extensions: ["*"] }],
+    });
+    if (result.canceled || !result.filePaths[0]) return { canceled: true };
+    try {
+      const outcome = await stemhqTool.importModel(await readAppSettings(), result.filePaths[0], { isBusy });
+      // The tool takes either checkpoint by its size: this one asked for the split's.
+      if (outcome.model !== "vocal-split") {
+        const error = new Error("That file is the BS-RoFormer SW checkpoint, not the lead/backing one. It was put in place as the SW model.");
+        error.code = "model_invalid";
+        throw error;
+      }
+      return outcome;
+    } finally {
+      announceStemhqChange();
+    }
+  });
   ipcMain.handle("engine:stemhqCancelSetup", (event) => {
     if (!BrowserWindow.fromWebContents(event.sender)) throw new Error("Unknown sender.");
     return stemhqTool.setup.cancel();

@@ -391,6 +391,10 @@ function checkTool(toolDir, { timeoutMs = 120000, env = process.env } = {}) {
         cudaAvailable: report.packages ? Boolean(report.packages.cuda) : null,
         problemCode: report.problemCode || null,
         ffmpeg: report.ffmpeg || null,
+        // The lead/backing model (split-vocals, for automatic harmonies):
+        // optional, so it never makes the tool not ready.
+        vocalSplitState: report.vocalSplit?.state || null,
+        vocalSplitReady: report.ready === true && report.vocalSplit?.state === "ok",
       });
     });
   });

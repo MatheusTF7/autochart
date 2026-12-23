@@ -111,6 +111,7 @@ import {
 import { DEFAULT_DEMUCS_ID, importedTakeName, newSongId } from "../../services/songSchema.js";
 import { flushPendingSaves, registerPendingSave } from "../../services/pendingSaves.js";
 import { initialPartSlots, matchedLyricsTake, withLyrics } from "../../services/runInput.js";
+import { harmoniesAvailability, rememberVoicePicks, storedVoicePicks, toggleVoicePick, voiceRuns, withVoiceRun } from "../../data/harmonies.js";
 import { CONTROL_PARTS, controlsOfPart, partGenerationFromSaved, partGenerationToSave, projectRunGeneration, recipePart, validDifficultyPicks, withPartControls } from "../../services/projectRecipe.js";
 import { getQueue, queueJobFor, queueJobIdFor, queueProjectRecipe, queueRunByJob, queueSongRuns, stopQueue, stopQueuedSong, subscribeQueue, subscribeQueueRecords } from "../../services/generationQueue.js";
 import {
@@ -1084,6 +1085,9 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
   // (stems, the song record, the part's slots) are resolved when the run
   // starts. Memory only: closing the app clears it.
   const [partQueue, setPartQueue] = useState([]);
+  // The vocals console's Vocals / Harmonies picks (src/data/harmonies.js),
+  // remembered across songs like the separation picks.
+  const [voicePicks, setVoicePicks] = useState(storedVoicePicks);
   // Each part's final slots as shown, for a queued run to read when its turn
   // comes (parts.jsx keeps this current).
   const partSlotsRef = useRef({});
@@ -2907,6 +2911,8 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
         parentVersionId: partRun ? null : selectedSingleVersion?.id || null,
         // Where the vocals run's lyrics came from: a count field only.
         ...(runSettings.lyricsOrigin ? { lyricsOrigin: runSettings.lyricsOrigin } : {}),
+        // A harmonies run's voice destinations (src/data/harmonies.js).
+        ...(partRun && Array.isArray(runSettings.voiceTargets) ? { voiceTargets: runSettings.voiceTargets } : {}),
         ...(partRun ? { part, songId: runSongId } : {}),
       });
       if (result.status === "canceled") {
@@ -3399,6 +3405,48 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
     setPartQueue((current) => current.some((item) => item.part === part)
       ? current
       : [...current, { id: crypto.randomUUID(), part, settings, addedAt: Date.now() }]);
+  };
+
+  // ---- Vocals and harmonies (src/data/harmonies.js) ----
+  // Harmonies hear the SW vocal split into the lead singer and the backing
+  // vocals: one vocals run on each, back to back through the parts queue
+  // (the lead run first). Both carry this console's settings as they stand;
+  // each run's take fills the voice destinations it was made for.
+  const harmoniesFor = () => {
+    const availability = harmoniesAvailability({ separation: separationFor("vocals").value, status: stemhqStatus });
+    return { picks: voicePicks, ...availability, on: voicePicks.includes("harmonies") };
+  };
+  const toggleVoicePart = (id) => {
+    setVoicePicks((current) => {
+      const next = toggleVoicePick(current, id);
+      rememberVoicePicks(next);
+      return next;
+    });
+  };
+  // Resolves false when the harmonies runs couldn't be queued (the caller
+  // shows the reason), true once they wait in the parts queue.
+  const generateVoices = (lyrics = null) => {
+    if (partQueue.some((item) => item.part === "vocals") || runningPart === "vocals") return false;
+    if (stemhqStatusNow() === undefined) {
+      void loadStemhqStatus();
+      return false;
+    }
+    const availability = harmoniesAvailability({ separation: separationFor("vocals").value, status: stemhqStatusNow() });
+    if (!availability.available) {
+      setStatusMsg(t(availability.reason));
+      return false;
+    }
+    const base = withLyrics(buildRunSettings(null, partGenerators.vocals, "vocals"), partGenerators.vocals, lyrics);
+    if (base.generation?.separation !== STEMHQ) {
+      setStatusMsg(t("Harmonies need BS-RoFormer SW as the vocals separation."));
+      return false;
+    }
+    const now = Date.now();
+    const runs = voiceRuns(voicePicks).map((run) => ({
+      id: crypto.randomUUID(), part: "vocals", voiceRun: run.vocalSource, settings: withVoiceRun(base, run), addedAt: now,
+    }));
+    setPartQueue((current) => current.some((item) => item.part === "vocals") ? current : [...current, ...runs]);
+    return true;
   };
 
   const removeFromPartQueue = (part) => {
@@ -4651,6 +4699,10 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
     partQueuePlace,
     queuePartRun,
     removeFromPartQueue,
+    // vocals and harmonies
+    harmoniesFor,
+    toggleVoicePart,
+    generateVoices,
     // several difficulties at once, through the Library queue
     queueAvailable,
     difficultiesFor,
