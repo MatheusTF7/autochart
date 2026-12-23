@@ -14,7 +14,7 @@ export const VOICE_LABELS = Object.freeze({
   2: msg("Duet"),
   3: msg("3 singers"),
 });
-export const DUET_INFO = msg("Splits the vocals take by singer after it's made: H1, H2 (and H3) each sing one singer's phrases, the solo vocals sing them all. Adds a few seconds to the run. Phrases sung together, or that the model can't place, go to every singer. Similar voices can be mixed up: fix a phrase in the Edit tab.");
+export const DUET_INFO = msg("Splits the vocals take by singer after it's made: a take a singer, holding only that singer's lines, for H1, H2 (and H3); the solo vocals keep the whole take. Adds a few seconds to the run. Lines sung together, or that the model can't place, go to every singer. Similar voices can be mixed up: move a line to another singer in the Edit tab.");
 
 const pickKey = "autochart.vocals.singers";
 const listeners = new Set();

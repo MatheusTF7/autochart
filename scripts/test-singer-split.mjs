@@ -4,10 +4,10 @@
 // - Kaldi filterbanks against torchaudio's (fixtures/singer-split/fbank-reference.json)
 // - spectral clustering on made-up voices: two singers, a phrase between them
 //   marked for both, three singers, the same split every run
-// - the duet take: phrases from a take (its lead-in taken off), a line a
-//   singer, phrases for both on every line, assignments read back from the
-//   lines, a phrase moved, edits of the lead line followed, the voice
-//   destinations, the take's record
+// - the singer takes: phrases from a take (its lead-in taken off), a take a
+//   singer holding only that singer's phrases (and those sung together), the
+//   takes' records and deck group, the voice destinations, a line moved
+//   between singer takes
 // - the engine request the desktop sends (electron/engineManager.cjs)
 // - with speaker-embed-1 installed (local-models/, engine/models-onnx/ or
 //   AUTOCHART_MODELS_DIR): the model's embedding of the reference signal
@@ -166,80 +166,91 @@ const assignments = [
 const lineIds = (vocals) => vocals.lines.map((line) => line.id).join(",");
 const lineTexts = (vocals, id) => vocals.lines.find((line) => line.id === id).notes.map((note) => note[3]).join(" ");
 
-check("a line a singer, phrases for both on every line", () => {
+const leadTexts = (vocals) => vocals.lines[0].notes.map((note) => note[3]).join(" ");
+const made = () => {
   const source = take();
   const phrases = duet.duetPhrases(source.vocals);
-  const vocals = duet.duetVocals(source.vocals, phrases, assignments, 2);
-  assert.equal(lineIds(vocals), "lead,harm1,harm2");
-  assert.equal(lineTexts(vocals, "harm1"), "la0 lo0 la2 lo2 la3 lo3 la5 lo5");
-  assert.equal(lineTexts(vocals, "harm2"), "la1 lo1 la3 lo3 la4 lo4");
-  assert.equal(vocals.lines[0], source.vocals.lines[0], "the lead line stays as it is");
-  assert.equal(vocals.lines.find((line) => line.id === "harm2").phrases.length, 3);
-  assert.equal(duet.duetSingerCount(vocals), 2);
-  assert.equal(duet.duetSingerCount(source.vocals), 0);
+  return { source, phrases, takes: duet.singerTakes(source, phrases, assignments, { ids: ["s1", "s2"], groupId: "g1", now: 5, separation: "stemhq" }) };
+};
+
+check("a take a singer, phrases sung together in each", () => {
+  const { source, takes } = made();
+  assert.equal(takes.length, 2);
+  assert.equal(leadTexts(takes[0].vocals), "la0 lo0 la2 lo2 la3 lo3 la5 lo5");
+  assert.equal(leadTexts(takes[1].vocals), "la1 lo1 la3 lo3 la4 lo4");
+  assert.ok(takes.every((item) => item.vocals.lines.length === 1 && item.vocals.lines[0].id === "lead"), "one line each");
+  assert.equal(takes[1].vocals.lines[0].phrases.length, 3);
+  assert.equal(source.vocals.lines[0].notes.length, 12, "the source take stays whole");
 });
 
-check("a split of a duet take replaces its singer lines", () => {
-  const source = take();
-  const phrases = duet.duetPhrases(source.vocals);
-  const once = duet.duetVocals(source.vocals, phrases, assignments, 3);
-  const twice = duet.duetVocals(once, phrases, assignments, 2);
-  assert.equal(lineIds(twice), "lead,harm1,harm2");
+check("the singer takes' records: one deck group apart from the source", () => {
+  const { takes } = made();
+  assert.deepEqual(takes.map((item) => item.name), ["My take · Singer 1", "My take · Singer 2"]);
+  for (const [singer, item] of takes.entries()) {
+    assert.equal(item.part, "vocals");
+    assert.equal(item.parentId, "t1");
+    assert.equal(item.meta.edited, true);
+    assert.equal(item.meta.deckGroupId, "g1");
+    assert.equal(item.meta.customName, undefined);
+    assert.equal(item.settings.model, undefined, "the source's model (it had none)");
+    assert.deepEqual(item.meta.duet, { groupId: "g1", singer, singers: 2, fromId: "t1", alone: [3, 2][singer], both: 1, separation: "stemhq" });
+  }
+  assert.equal(takes[0].meta.noteCount, 8);
+  assert.equal(takes[1].meta.noteCount, 6);
+  const three = duet.singerTakes(take(), duet.duetPhrases(take().vocals), assignments, { ids: ["a", "b", "c"], groupId: "g" });
+  assert.equal(three.length, 3);
+  assert.equal(three[2].vocals.lines[0].notes.length, 2, "the third singer has only the phrase all sing");
 });
 
-check("assignments read back from the lines; a phrase moves", () => {
-  const source = take();
-  const phrases = duet.duetPhrases(source.vocals);
-  const vocals = duet.duetVocals(source.vocals, phrases, assignments, 2);
-  const read = duet.duetAssignmentsOf(vocals, phrases).map((item) => (item.both ? "*" : item.singer)).join("");
-  assert.equal(read, "010*10");
-  const moved = duet.assignDuetPhrase(vocals, 1, 0);
-  assert.equal(duet.duetAssignmentsOf(moved, phrases).map((item) => (item.both ? "*" : item.singer)).join(""), "000*10");
-  const both = duet.assignDuetPhrase(vocals, 0, "both");
-  assert.equal(duet.duetAssignmentsOf(both, phrases)[0].both, true);
-  assert.equal(duet.assignDuetPhrase(source.vocals, 0, 1), source.vocals, "a take that isn't a duet stays");
-});
-
-check("an edited lead line carries over to the singer lines", () => {
-  const source = take();
-  const phrases = duet.duetPhrases(source.vocals);
-  const vocals = duet.duetVocals(source.vocals, phrases, assignments, 2);
-  // The word of phrase 1's first note changes on the lead line.
-  const lead = { ...vocals.lines[0], notes: vocals.lines[0].notes.map((note) => (note[3] === "la1" ? [...note.slice(0, 3), "new"] : note)) };
-  const edited = { ...vocals, lines: [lead, ...vocals.lines.slice(1)] };
-  const refreshed = duet.refreshDuetLines(edited);
-  assert.equal(lineTexts(refreshed, "harm2"), "new lo1 la3 lo3 la4 lo4");
-  assert.equal(lineTexts(refreshed, "harm1"), "la0 lo0 la2 lo2 la3 lo3 la5 lo5");
-  assert.equal(duet.refreshDuetLines(source.vocals), source.vocals);
-});
-
-check("voice destinations: H1..Hn the duet take, the rest emptied, solo kept", () => {
+check("voice destinations: H1..Hn the singers' takes, the rest emptied, solo kept", () => {
   assert.deepEqual(
-    duet.duetVoiceSlots({ vocals: "v", harm1: "x", harm2: "", harm3: "old" }, "d", 2, "src"),
-    { vocals: "v", harm1: "d", harm2: "d", harm3: "" }
+    duet.singerVoiceSlots({ vocals: "v", harm1: "x", harm2: "", harm3: "old" }, ["a", "b"], "src"),
+    { vocals: "v", harm1: "a", harm2: "b", harm3: "" }
   );
   assert.deepEqual(
-    duet.duetVoiceSlots({}, "d", 3, "src"),
-    { vocals: "src", harm1: "d", harm2: "d", harm3: "d" }
+    duet.singerVoiceSlots({}, ["a", "b", "c"], "src"),
+    { vocals: "src", harm1: "a", harm2: "b", harm3: "c" }
   );
 });
 
-check("the duet take's record", () => {
-  const source = take();
-  const phrases = duet.duetPhrases(source.vocals);
-  const vocals = duet.duetVocals(source.vocals, phrases, assignments, 2);
-  const made = duet.duetTake(source, vocals, { id: "duet_1", now: 5, singers: 2, assignments, separation: "stemhq" });
-  assert.equal(made.id, "duet_1");
-  assert.equal(made.name, "My take · Duet");
-  assert.equal(made.parentId, "t1");
-  assert.equal(made.part, "vocals");
-  assert.equal(made.meta.edited, true);
-  assert.equal(made.meta.customName, undefined);
-  assert.equal(made.meta.deckGroupId, undefined);
-  assert.deepEqual(made.meta.duet, { singers: 2, fromId: "t1", alone: [3, 2], both: 1, separation: "stemhq" });
-  assert.equal(made.vocals, vocals);
-  assert.equal(made.settings.model, "Singer split");
-  assert.equal(duet.duetTake(source, vocals, { id: "x", singers: 3, assignments }).name, "My take · 3 singers");
+check("a group's takes in singer order", () => {
+  const { takes } = made();
+  const other = { id: "x", meta: {} };
+  assert.deepEqual(duet.singerGroup([takes[1], other, takes[0]], "g1").map((item) => item.id), ["s1", "s2"]);
+  assert.deepEqual(duet.singerGroup(takes, ""), []);
+});
+
+check("a line moves between singer takes", () => {
+  const { takes } = made();
+  const group = takes.map((item) => item.vocals);
+  // Phrase 1 (singer 2's, ticks 1152–1728) moves to singer 1.
+  const span = duet.lineSpan(group[1], 6 * RES, 6 * RES + RES);
+  assert.deepEqual(span, [6 * RES, 9 * RES]);
+  assert.deepEqual(duet.singersOfSpan(group, span), [1]);
+  const moved = duet.moveSingerLine(group, 1, span, [0]);
+  assert.equal(leadTexts(moved[0]), "la0 lo0 la1 lo1 la2 lo2 la3 lo3 la5 lo5");
+  assert.equal(leadTexts(moved[1]), "la3 lo3 la4 lo4");
+  assert.equal(moved[0].lines[0].phrases.length, 5);
+  assert.deepEqual(duet.singersOfSpan(moved, span), [0]);
+  // Back to both: singer 1 keeps it, singer 2 gets it again.
+  const both = duet.moveSingerLine(moved, 0, span, [0, 1]);
+  assert.equal(both[0], moved[0], "a take that keeps the line is unchanged");
+  assert.equal(leadTexts(both[1]), "la1 lo1 la3 lo3 la4 lo4");
+  // A line all sing, given to singer 2 alone.
+  const shared = duet.lineSpan(group[0], 14 * RES, 15 * RES);
+  assert.deepEqual(duet.singersOfSpan(group, shared), [0, 1]);
+  const alone = duet.moveSingerLine(group, 0, shared, [1]);
+  assert.equal(leadTexts(alone[0]), "la0 lo0 la2 lo2 la5 lo5");
+  assert.equal(alone[1], group[1]);
+});
+
+check("a line without a phrase moves by its notes", () => {
+  const vocals = { resolution: RES, lines: [{ id: "lead", notes: [[100, 50, 60, "a"], [300, 50, 60, "b"]], phrases: [] }] };
+  assert.deepEqual(duet.lineSpan(vocals, 100, 150), [100, 150]);
+  const empty = { resolution: RES, lines: [{ id: "lead", notes: [], phrases: [] }] };
+  const moved = duet.moveSingerLine([vocals, empty], 0, [100, 150], [1]);
+  assert.equal(leadTexts(moved[0]), "b");
+  assert.equal(leadTexts(moved[1]), "a");
 });
 
 // --- the desktop's engine request -----------------------------------------

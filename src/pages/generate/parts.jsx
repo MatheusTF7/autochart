@@ -5,7 +5,6 @@ import { buildVocalTrack, vocalNoteCount } from "../../lib/chart/vocals.js";
 import { applyLyricScript } from "../../../shared/jaLyrics.js";
 import { songSectionList, vocalSlotIds, vocalSlotLine, voiceSlotsWithTake, VOCAL_SLOT_ORDER } from "../../../shared/partTracks.js";
 import { versionLeadInMs } from "../../../shared/projectFile.js";
-import { refreshDuetLines } from "../../../shared/duet.js";
 import { DIFF } from "../../data/difficultyMetadata.js";
 import { GENERATION_DIFFICULTIES } from "../../data/generationSettings.js";
 import { t } from "../../i18n/index.js";
@@ -157,14 +156,21 @@ function usePartTakes(project, part, imported, importedLeadInMs = 0) {
     ...patch,
   });
 
-  const savePartEdit = (take, { noteCount, settings = {}, patch, extra = null }) => {
+  // others: { [takeId]: { noteCount, patch } } for more takes of the part,
+  // already edited ones, saved in place with this edit (a line moved between
+  // a duet's singer takes).
+  const savePartEdit = (take, { noteCount, settings = {}, patch, extra = null, others = null }) => {
     const now = Date.now();
     const own = generated.find((item) => item.id === take.id);
+    const patchOther = (item) => {
+      const other = others?.[item.id];
+      return other && item.meta?.edited ? { ...item, updatedAt: now, meta: { ...item.meta, noteCount: other.noteCount }, ...other.patch(item) } : item;
+    };
     if (own?.meta?.edited) {
       save({
         takes: generated.map((item) => (item.id === take.id
           ? { ...item, updatedAt: now, meta: { ...item.meta, noteCount }, ...patch(item) }
-          : item)),
+          : patchOther(item))),
         ...(extra || {}),
       });
       return take.id;
@@ -262,11 +268,15 @@ function usePartTakes(project, part, imported, importedLeadInMs = 0) {
     // came from stays as it was, as on guitar) and moves the final slots the
     // source held onto it; later ones change that copy. Returns the edited
     // take's id. `extra`: more of the part to save with it.
-    // A duet take's singer lines follow its edited lead line (shared/duet.js).
-    saveVocals: (take, edited, extra = null) => savePartEdit(take, {
-      noteCount: edited.lines?.[0]?.notes?.filter((note) => note[3] !== "+").length || 0,
-      patch: () => ({ vocals: refreshDuetLines(edited) }),
+    // otherVocals: { [takeId]: vocals } saved with it (a duet's other singer
+    // takes when a line moves between them).
+    saveVocals: (take, vocals, extra = null, otherVocals = null) => savePartEdit(take, {
+      noteCount: vocalsNoteCount(vocals),
+      patch: () => ({ vocals }),
       extra,
+      others: otherVocals
+        ? Object.fromEntries(Object.entries(otherVocals).map(([id, other]) => [id, { noteCount: vocalsNoteCount(other), patch: () => ({ vocals: other }) }]))
+        : null,
     }),
     // A drum or bass take's new `.chart` text (an imported take's copy holds
     // the whole imported chart), at the difficulty it was edited at. `extra`
@@ -305,6 +315,8 @@ function usePartTakes(project, part, imported, importedLeadInMs = 0) {
     },
   };
 }
+
+const vocalsNoteCount = (vocals) => vocals?.lines?.[0]?.notes?.filter((note) => note[3] !== "+").length || 0;
 
 // The part being worked on, and the other parts' takes (drums, bass).
 export default function useParts(project) {

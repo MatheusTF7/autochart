@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { buildVocalTrack } from "../../../lib/chart/vocals.js";
-import { assignDuetPhrase, duetAssignmentsOf, duetPhrases, duetSingerCount } from "../../../../shared/duet.js";
+import { lineSpan, moveSingerLine, singerGroup, singersOfSpan } from "../../../../shared/duet.js";
 import { stripRichTextTags } from "../../../lib/play/yarg/utility/richTextUtils.js";
 import { applyLyricScript, isJapaneseText } from "../../../../shared/jaLyrics.js";
 import {
@@ -181,7 +181,9 @@ export default function useVocalEditor(project, parts, highwayRef, active) {
   const saveVocals = vocals.saveVocals;
   // One step: run `op` on the doc; a change goes in the history and is saved.
   // Undo and redo aren't ops; every other applied step counts once.
-  const apply = useCallback((op, extra = null) => {
+  // others: { [takeId]: vocals } of more takes saved with this step (a line
+  // moved to a duet's other singer takes).
+  const apply = useCallback((op, extra = null, others = null) => {
     const current = sessionRef.current;
     if (!current.doc || !take) return false;
     const next = op(current.doc);
@@ -189,7 +191,7 @@ export default function useVocalEditor(project, parts, highwayRef, active) {
     // Notes added or taken out move the indices after them: a group pick
     // would point at other notes.
     if (leadOf(next).length !== leadOf(current.doc).length) setGroup([]);
-    const id = saveVocals(take, next, extra);
+    const id = saveVocals(take, next, extra, others);
     const updated = pushHistory(current, next, id || current.key);
     sessionRef.current = updated;
     setSession(updated);
@@ -202,31 +204,55 @@ export default function useVocalEditor(project, parts, highwayRef, active) {
     return true;
   }, [take, saveVocals, vocals.takes]);
 
-  // Duets: a take split by singer has a line a singer (shared/duet.js). Each
-  // of the editor's lines (by its first note) is found among the take's
-  // phrases, to say and change whose it is.
-  const duetSingers = duetSingerCount(doc);
-  const duetInfo = useMemo(() => {
-    if (!duetSingers) return null;
-    const list = duetPhrases(doc);
-    return { list, assignments: duetAssignmentsOf(doc, list) };
-  }, [doc, duetSingers]);
-  const duetIndexOf = useCallback((line) => {
-    if (!duetInfo || !line) return -1;
-    const tick = notes[line.first]?.[0];
-    return tick == null ? -1 : duetInfo.list.findIndex((phrase) => tick >= phrase.tick && tick < phrase.endTick);
-  }, [duetInfo, notes]);
-  const duet = duetInfo
+  // Duets: a singer's take of a split (shared/duet.js) knows its group, the
+  // other singers' takes. A line (by its notes) is said to be sung by the
+  // singers whose takes hold it, and can move to other singers: it leaves the
+  // takes not picked and is copied into the picked ones, in one step (undo
+  // takes it back out of this take only).
+  const duetMeta = take?.meta?.duet || null;
+  const singerTakesOf = useMemo(
+    () => (duetMeta ? singerGroup(vocals.takes, duetMeta.groupId) : []),
+    [duetMeta, vocals.takes]
+  );
+  const groupVocals = useCallback(
+    () => singerTakesOf.map((item) => (item.id === take?.id ? sessionRef.current.doc : item.vocals)),
+    [singerTakesOf, take]
+  );
+  const spanOf = useCallback((line) => {
+    if (!line || !doc) return null;
+    const first = notes[line.first];
+    const last = notes[line.last];
+    if (!first || !last) return null;
+    return lineSpan(doc, first[0], last[0] + last[1]);
+  }, [doc, notes]);
+  const duet = duetMeta && singerTakesOf.length > 1 && singerTakesOf.some((item) => item.id === take?.id)
     ? {
-      singers: duetSingers,
-      // { singer, both } of an editor line, or null.
-      singerOf: (line) => duetInfo.assignments[duetIndexOf(line)] || null,
-      assign: (line, singer) => {
-        const index = duetIndexOf(line);
-        return index >= 0 && apply((d) => assignDuetPhrase(d, index, singer));
+      singer: singerTakesOf.findIndex((item) => item.id === take.id),
+      singers: singerTakesOf.length,
+      takes: singerTakesOf,
+      // The singers who sing a line of this take.
+      singersOf: (line) => {
+        const span = spanOf(line);
+        return span ? singersOfSpan(groupVocals(), span) : [];
       },
-      alone: Array.from({ length: duetSingers }, (_, singer) => duetInfo.assignments.filter((item) => !item.both && item.singer === singer).length),
-      both: duetInfo.assignments.filter((item) => item.both).length,
+      // Moves a line of this take to `to` (singer indices).
+      move: (line, to) => {
+        const span = spanOf(line);
+        if (!span || !to.length) return false;
+        const from = singerTakesOf.findIndex((item) => item.id === take.id);
+        const moved = moveSingerLine(groupVocals(), from, span, to);
+        const others = Object.fromEntries(singerTakesOf
+          .map((item, singer) => [item.id, moved[singer], singer])
+          .filter(([id, next, singer]) => id !== take.id && next !== singerTakesOf[singer].vocals)
+          .map(([id, next]) => [id, next]));
+        const own = moved[from];
+        if (own === sessionRef.current.doc) {
+          if (!Object.keys(others).length) return false;
+          saveVocals(take, own, null, others);
+          return true;
+        }
+        return apply(() => own, null, others);
+      },
     }
     : null;
 

@@ -399,26 +399,29 @@ export function VocalEditRail({ project, ed }) {
   );
 }
 
-// Duets (shared/duet.js): on a take split by singer, whose the line is (H1,
-// H2, H3, or every singer) and a click to give it to another; on any other
-// take with notes, the split itself, which makes a duet take beside it.
+// Duets (shared/duet.js): on a singer's take of a split, who sings the line
+// (this singer, another, or all of them) and a click to give it to others:
+// it leaves the singers' takes not picked and goes into the picked ones. On
+// any other take with notes, the split itself, which makes a take a singer.
 function SingersCard({ project, ed, line }) {
   const [count, setCount] = useState(2);
   const run = project.singerSplitRun;
   if (!ed.take || !ed.notes.length) return null;
   if (ed.duet) {
-    const owner = line ? ed.duet.singerOf(line) : null;
-    const choices = [...Array.from({ length: ed.duet.singers }, (_, singer) => singer), "both"];
+    const singers = line ? ed.duet.singersOf(line) : [];
+    const all = Array.from({ length: ed.duet.singers }, (_, singer) => singer);
+    const choices = [...all, "all"];
     return (
       <section className="insp-card vedit-singers">
         <div className="insp-eyebrow">{t("SINGERS")}</div>
         <p className="vedit-singers-sum">
-          {ed.duet.alone.map((n, singer) => t("H{n}: {count}", { n: singer + 1, count: n })).join(" · ")}
-          {" · "}{t("All: {count}", { count: ed.duet.both })}
+          {t("This take is singer {n} of {count} (H{n}).", { n: ed.duet.singer + 1, count: ed.duet.singers })}
         </p>
         <div className="seed-mode vedit-singers-pick" role="radiogroup" aria-label={t("Who sings this line")}>
           {choices.map((choice) => {
-            const on = Boolean(owner) && (choice === "both" ? owner.both : !owner.both && owner.singer === choice);
+            const on = choice === "all"
+              ? singers.length === all.length
+              : singers.length === 1 && singers[0] === choice;
             return (
               <button
                 key={choice}
@@ -426,11 +429,13 @@ function SingersCard({ project, ed, line }) {
                 role="radio"
                 aria-checked={on}
                 className={on ? "active" : ""}
-                disabled={!line || !owner}
-                onClick={() => ed.duet.assign(line, choice)}
-                title={choice === "both" ? t("Every singer sings this line") : t("Only H{n} sings this line", { n: choice + 1 })}
+                disabled={!line || !singers.length}
+                onClick={() => ed.duet.move(line, choice === "all" ? all : [choice])}
+                title={choice === "all"
+                  ? t("Every singer sings this line: it goes into every singer's take")
+                  : t("Only singer {n} sings this line: it moves to that singer's take (H{n})", { n: choice + 1 })}
               >
-                {choice === "both" ? t("All") : `H${choice + 1}`}
+                {choice === "all" ? t("All") : t("Singer {n}", { n: choice + 1 })}
               </button>
             );
           })}
@@ -462,7 +467,7 @@ function SingersCard({ project, ed, line }) {
         className="settings-secondary vedit-rest-btn"
         onClick={() => (running ? project.cancelSingerSplit() : project.startSingerSplit({ take: ed.take, singers: count }))}
         disabled={!running && Boolean(blocked)}
-        title={blocked || t("Hear who sings each line and make a take with a line a singer (H1, H2, H3)")}
+        title={blocked || t("Hear who sings each line and make a take a singer, holding only that singer's lines (H1, H2, H3)")}
       >
         {running
           ? t("Splitting… {done} of {total} (stop)", { done: run.done, total: run.total })

@@ -140,7 +140,7 @@ import {
 } from "../../data/separationChoice.js";
 import { loadStemhqStatus, stemhqStatusNow } from "../../services/stemhqStatus.js";
 import { pickedVoices, rememberVoices, singerSplitPack, subscribeVoices, SINGER_SPLIT_PACK } from "../../data/duet.js";
-import { duetPhrases, duetSummary, duetTake, duetVocals, duetVoiceSlots } from "../../../shared/duet.js";
+import { duetPhrases, duetSummary, singerTakes, singerVoiceSlots } from "../../../shared/duet.js";
 import { useStemhqStatus } from "../../hooks/useStemhqStatus.js";
 import { msg, t, tn } from "../../i18n/index.js";
 import { modelLabel } from "../../data/humanLabels.js";
@@ -4385,27 +4385,26 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
     onSaved?.();
   };
 
-  // Duets: the take made from a split. Its lines are the source's (lead, the
-  // solo vocals) and one a singer (harm1–harm3); H1–H3 point at it, a voice
-  // past the singers is emptied, and the solo vocals keep their take (or
-  // take the source when they had none). Later edits change it in place.
-  const saveDuetTake = async (take, sourceId, singers, runSongId) => {
+  // Duets: the singer takes of a split, one a singer; H1–H3 point at them, a
+  // voice past the singers is emptied, and the solo vocals keep their take
+  // (or take the source when they had none). Later edits change them in place.
+  const saveSingerTakes = async (made, sourceId, runSongId) => {
     const record = runSongId ? await getSongRecord(runSongId) : null;
     if (runSongId && !record) return;
     const open = songIdRef.current === runSongId;
     const saved = (open ? songPartsRef.current?.vocals : null) || record?.parts?.vocals || {};
     const takes = Array.isArray(saved.takes) ? saved.takes : [];
     const baseSlots = saved.slots || initialPartSlots(record, "vocals") || {};
-    const voiceSlots = duetVoiceSlots(vocalSlotIds({ ...saved, slots: baseSlots }, saved.imported), take.id, singers, sourceId);
+    const voiceSlots = singerVoiceSlots(vocalSlotIds({ ...saved, slots: baseSlots }, saved.imported), made.map((take) => take.id), sourceId);
     const next = {
       ...saved,
-      takes: [...takes, take],
+      takes: [...takes, ...made],
       slots: Object.fromEntries(FINAL_SLOT_ORDER.map((difficulty) => [difficulty, voiceSlots.vocals])),
       voiceSlots,
     };
     if (open) {
       saveSongPart("vocals", next);
-      flashJustGenerated(take.id);
+      flashJustGenerated(made[0].id);
       return;
     }
     if (!runSongId) return;
@@ -4426,7 +4425,7 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
   };
 
   // Duets: splits a vocals take by singer (the speaker model hears each of its
-  // phrases on the song's vocal) and saves the duet take (saveDuetTake).
+  // phrases on the song's vocal) and saves a take a singer (saveSingerTakes).
   // Resolves with the take, or null when it didn't run.
   const startSingerSplit = async ({ take, singers = 2, runSongId = songId } = {}) => {
     const count = Math.max(2, Math.min(3, Number(singers) || 2));
@@ -4478,19 +4477,18 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
       const assignments = result.splitSingers?.assignments || [];
       if (assignments.length !== phrases.length) throw new Error(t("The singer split came back incomplete. Try again."));
       const summary = duetSummary(assignments, count);
-      const duet = duetTake(take, duetVocals(take.vocals, phrases, assignments, count), {
-        id: newVersionId("duet"),
-        singers: count,
-        assignments,
+      const made = singerTakes(take, phrases, assignments, {
+        ids: Array.from({ length: count }, () => newVersionId("singer")),
+        groupId: newVersionId("duet"),
         separation: separation === STEMHQ ? STEMHQ : MELSPLIT,
       });
-      await saveDuetTake(duet, take.id, count, runSongId);
+      await saveSingerTakes(made, take.id, runSongId);
       setStatusMsg(t("Split {take}: {counts}, {both} for all.", {
         take: take.name,
         counts: summary.alone.map((n, i) => `H${i + 1} ${n}`).join(", "),
         both: summary.both,
       }));
-      return duet;
+      return made;
     } catch (err) {
       setStatusMsg(engineFailureMessage(err, t("Splitting the singers failed. Try again.")));
       return null;

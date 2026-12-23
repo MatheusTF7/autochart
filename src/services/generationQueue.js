@@ -46,7 +46,7 @@ import { SEPARATIONS, runSeparation, separationUnavailable, takesSeparationChoic
 import { loadStemhqStatus, stemhqSetupRunning, stemhqStatusNow, whenStemhqSetupEnds } from "./stemhqStatus.js";
 import { NO_LEAD_IN, buildPartJobInput, buildTimedLyricsTake, initialPartSlots, leadInTransform } from "./runInput.js";
 import { recipeRunControls } from "./projectRecipe.js";
-import { DUET_LINES, duetPhrases, duetTake, duetVocals, duetVoiceSlots } from "../../shared/duet.js";
+import { DUET_LINES, duetPhrases, singerTakes, singerVoiceSlots } from "../../shared/duet.js";
 import { normalVoices, pickedVoices } from "../data/duet.js";
 import { versionLeadInMs } from "../../shared/projectFile.js";
 import { newVersionId } from "./songSchema.js";
@@ -1669,7 +1669,7 @@ function itemVoices(item) {
   return item?.recipe ? normalVoices(item.recipe.parts.vocals?.voices) : pickedVoices();
 }
 
-// Duets: the take a vocals run just made, split by singer, as its own take.
+// Duets: the take a vocals run just made, split by singer, a take a singer.
 // A project's run gives it H1–H3 (as a split on its page does); the panel's
 // only when the song's H1–H3 are empty, and a reviewed song keeps its final
 // chart: the take is only added.
@@ -1695,21 +1695,20 @@ async function splitQueueVocals(item, run, take, input) {
   const record = await getSongRecord(item.songId);
   if (!record) return;
   const saved = record.parts?.vocals || {};
-  const duet = duetTake(take, duetVocals(take.vocals, phrases, assignments, singers), {
-    id: newVersionId("duet"),
-    singers,
-    assignments,
+  const made = singerTakes(take, phrases, assignments, {
+    ids: Array.from({ length: singers }, () => newVersionId("singer")),
+    groupId: newVersionId("duet"),
     separation: separation || "melsplit",
   });
   const baseSlots = saved.slots || initialPartSlots(record, "vocals") || {};
   const voices = vocalSlotIds({ ...saved, slots: baseSlots }, saved.imported);
   const fills = !record.meta?.reviewedAt && (item.recipe || DUET_LINES.every((slot) => !voices[slot]));
-  const voiceSlots = fills ? duetVoiceSlots(voices, duet.id, singers, take.id) : null;
+  const voiceSlots = fills ? singerVoiceSlots(voices, made.map((item) => item.id), take.id) : null;
   await patchRecord(item.songId, {
     parts: {
       vocals: {
         ...saved,
-        takes: [...(Array.isArray(saved.takes) ? saved.takes : []), duet],
+        takes: [...(Array.isArray(saved.takes) ? saved.takes : []), ...made],
         ...(voiceSlots
           ? { voiceSlots, slots: Object.fromEntries(FINAL_SLOT_ORDER.map((difficulty) => [difficulty, voiceSlots.vocals])) }
           : {}),

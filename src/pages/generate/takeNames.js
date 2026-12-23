@@ -29,8 +29,17 @@ export function customTakeName(version) {
   return String(version?.meta?.customName || "").trim();
 }
 
+// A singer's take of a duet split (shared/duet.js): its name ends in
+// " · Singer N", shown in the current language.
+const SINGER_SUFFIX = /\s·\sSinger\s(\d+)$/;
+function withSinger(version, shown) {
+  const singer = version?.meta?.duet?.singer;
+  return Number.isInteger(singer) ? `${shown} · ${t("Singer {n}", { n: singer + 1 })}` : shown;
+}
+
 export function takeTitle(version, generators = []) {
   if (customTakeName(version)) return customTakeName(version);
+  if (version?.meta?.duet) return withSinger(version, takeTitle({ ...version, meta: { ...version.meta, duet: null } }, generators));
   const name = String(version?.name || "");
   // Names the app gave charts it didn't write show in the current language.
   if (madeElsewhere(version)) return IMPORTED_NAMES[name]?.() || name;
@@ -53,6 +62,10 @@ export function takeNumber(version, index) {
 // language. Other names show as they are.
 export function takeCardName(version, generators = []) {
   if (customTakeName(version)) return customTakeName(version);
+  if (version?.meta?.duet) {
+    const base = { ...version, name: String(version.name || "").replace(SINGER_SUFFIX, ""), meta: { ...version.meta, duet: null } };
+    return withSinger(version, takeCardName(base, generators));
+  }
   const name = String(version?.name || "");
   const edit = name.match(/^(.*?)\s+Edit\s+(\d+)$/i);
   const base = edit ? edit[1] : name;
