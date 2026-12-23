@@ -1,0 +1,16 @@
+WESPEAKER RESNET34 SPEAKER EMBEDDING (component speaker-embed-1, repository
+Wespeaker/wespeaker-voxceleb-resnet34-LM)
+Title: WeSpeaker ResNet34-TSTP-emb256 speaker embedding model, large-margin
+finetuned (voxceleb_resnet34_LM.onnx)
+Creator: the WeSpeaker project (wenet-e2e), https://github.com/wenet-e2e/wespeaker;
+paper: Hongji Wang et al., "Wespeaker: A Research and Production oriented
+Speaker Embedding Learning Toolkit", https://arxiv.org/abs/2210.17016
+Upstream: https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34-LM, file
+voxceleb_resnet34_LM.onnx at commit f0c48c298fd835726c27956a5d617bad7115627e
+Trained on the VoxCeleb2 dev set (5,994 speakers).
+License: Creative Commons Attribution 4.0 International (CC BY 4.0),
+licenses/cc-by-4.0.txt
+License URI: https://creativecommons.org/licenses/by/4.0/
+Not modified: downloaded as published. Autochart reads its voice embeddings
+to tell the singers of a song apart (duets: which singer sings each phrase).
+Covered files: every file under speaker-embed-1/.

@@ -11,7 +11,7 @@
 
 export const LEGACY_REPO = "legacy";
 export const HUB_URL = "https://huggingface.co";
-// A component published by its own authors on GitHub (Basic Pitch): its repo
+// A component published by its own authors on GitHub: its repo
 // names `github` (owner/name) and a pinned commit instead of a hub.
 export const GITHUB_RAW_URL = "https://raw.githubusercontent.com";
 
@@ -191,7 +191,7 @@ export function componentFolders(component) {
 // the components it requires, and the optional ones a newer model can use. An
 // old model lends its own optional components to nothing (a newer model that
 // requires one keeps it).
-// A component no other one uses (Basic Pitch) is a model of its own, kept
+// A component no other one uses (the speaker embedding model) is a model of its own, kept
 // until its own pack is removed, not a shared part left behind.
 export function componentsToKeep(catalog, presentIds, { byId = componentsById(catalog) } = {}) {
   const shared = sharedComponentIds(catalog);

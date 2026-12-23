@@ -154,82 +154,6 @@ assert.deepEqual(voiceSlotsWithTake({ harm2: "x" }, "new"), { vocals: "new", har
 assert.equal(voiceSlotsWithTake({ vocals: "old" }, "new").vocals, "old");
 assert.equal(voiceSlotsWithTake({ vocals: "old" }, "new", { replace: true }).vocals, "new");
 
-// Harmonies runs (src/data/harmonies.js): each take fills the destinations
-// it was made for. The lead run fills V and H1 (or H1 alone); the backing run
-// fills H2, and H3 only when its harm3 line sings, else H3 is cleared.
-{
-  const leadVocals = { ...unused.vocals, lines: [{ id: "lead", notes: [[192, 96, 62, "lead"]], phrases: [], star: [], percussion: [] }] };
-  const backingVocals = { ...unused.vocals, lines: [
-    { id: "lead", notes: [[192, 96, 66, "back"]], phrases: [], star: [], percussion: [] },
-    { id: "harm3", notes: [[192, 96, 62, "back"]], phrases: [], star: [], percussion: [] },
-  ] };
-  const oneVoice = { ...backingVocals, lines: [backingVocals.lines[0]] };
-  const leadRun = partTakeUpdate(record, { jobId: "lead-run", chartText, report: { vocals: leadVocals } }, { part: "vocals", voiceTargets: ["vocals", "harm1"] });
-  const leadId = leadRun.savedVersion.id;
-  assert.deepEqual(leadRun.patch.parts.vocals.voiceSlots, { vocals: leadId, harm1: leadId, harm2: "second", harm3: "" });
-  assert(Object.values(leadRun.patch.parts.vocals.slots).every((id) => id === leadId), "the difficulty slots mirror V");
-  const afterLead = { ...record, parts: leadRun.patch.parts };
-  const backRun = partTakeUpdate(afterLead, { jobId: "backing-run", chartText, report: { vocals: backingVocals } }, { part: "vocals", voiceTargets: ["harm2", "harm3"] });
-  const backId = backRun.savedVersion.id;
-  assert.deepEqual(backRun.patch.parts.vocals.voiceSlots, { vocals: leadId, harm1: leadId, harm2: backId, harm3: backId });
-  const withH3 = { ...record, parts: { vocals: { ...backRun.patch.parts.vocals } } };
-  const oneRun = partTakeUpdate(withH3, { jobId: "one-voice-run", chartText, report: { vocals: oneVoice } }, { part: "vocals", voiceTargets: ["harm2", "harm3"] });
-  assert.deepEqual(oneRun.patch.parts.vocals.voiceSlots, { vocals: leadId, harm1: leadId, harm2: oneRun.savedVersion.id, harm3: "" }, "a one-voice backing clears an older H3");
-  // Harmonies alone keep V.
-  const h1Only = partTakeUpdate(record, { jobId: "h1-run", chartText, report: { vocals: leadVocals } }, { part: "vocals", voiceTargets: ["harm1"] });
-  assert.equal(h1Only.patch.parts.vocals.voiceSlots.vocals, "solo");
-  assert.equal(h1Only.patch.parts.vocals.voiceSlots.harm1, h1Only.savedVersion.id);
-  // A take that heard no singing fills nothing.
-  const silent = partTakeUpdate(record, { jobId: "silent-run", chartText, report: { vocals: { ...leadVocals, lines: [{ id: "lead", notes: [] }] } } }, { part: "vocals", voiceTargets: ["harm2", "harm3"] });
-  assert.deepEqual(silent.patch.parts.vocals.voiceSlots, slots);
-  // From the Library queue's panel (voiceFillEmpty): only empty destinations,
-  // H3 only beside the H2 this take fills, an older H3 never cleared.
-  const panelRun = partTakeUpdate(record, { jobId: "panel-backing", chartText, report: { vocals: backingVocals } }, { part: "vocals", voiceTargets: ["harm2", "harm3"], voiceFillEmpty: true });
-  assert.deepEqual(panelRun.patch.parts.vocals.voiceSlots, { ...slots, harm3: "" }, "a filled H2 keeps its pick and no H3 is paired with it");
-  const emptyVoices = withSlots({ vocals: "solo", harm1: "", harm2: "", harm3: "" });
-  const panelEmpty = partTakeUpdate(emptyVoices, { jobId: "panel-backing-2", chartText, report: { vocals: backingVocals } }, { part: "vocals", voiceTargets: ["harm2", "harm3"], voiceFillEmpty: true });
-  assert.deepEqual(panelEmpty.patch.parts.vocals.voiceSlots, { vocals: "solo", harm1: "", harm2: panelEmpty.savedVersion.id, harm3: panelEmpty.savedVersion.id });
-  const keptH3 = withSlots({ vocals: "solo", harm1: "", harm2: "", harm3: "first" });
-  const panelOne = partTakeUpdate(keptH3, { jobId: "panel-one", chartText, report: { vocals: oneVoice } }, { part: "vocals", voiceTargets: ["harm2", "harm3"], voiceFillEmpty: true });
-  assert.deepEqual(panelOne.patch.parts.vocals.voiceSlots, { vocals: "solo", harm1: "", harm2: panelOne.savedVersion.id, harm3: "first" }, "an H3 picked before stays");
-  const panelLead = partTakeUpdate(record, { jobId: "panel-lead", chartText, report: { vocals: leadVocals } }, { part: "vocals", voiceTargets: ["vocals", "harm1"], voiceFillEmpty: true });
-  assert.deepEqual(panelLead.patch.parts.vocals.voiceSlots, slots, "a filled V and H1 stay");
-  // A reviewed song's queue run fills nothing.
-  const reviewedRun = partTakeUpdate({ ...emptyVoices, meta: { reviewedAt: 1 } }, { jobId: "reviewed-backing", chartText, report: { vocals: backingVocals } }, { part: "vocals", voiceTargets: ["harm2", "harm3"], voiceFillEmpty: true, keepReviewedSlots: true });
-  assert.deepEqual(reviewedRun.patch.parts.vocals.voiceSlots, { vocals: "solo", harm1: "", harm2: "", harm3: "" });
-  // The exported song: V and H1 from the lead take, H2/H3 from the backing take.
-  const song = { ...afterLead, parts: backRun.patch.parts };
-  const tracksOut = midiTracks(song);
-  assert.deepEqual([...tracksOut.keys()], ["PART VOCALS", "HARM1", "HARM2", "HARM3"]);
-  assert.deepEqual(sung(tracksOut.get("HARM3")).map((note) => note.key), [62]);
-}
-
-// The console's picks and runs (src/data/harmonies.js).
-{
-  const harmonies = await import("../src/data/harmonies.js");
-  assert.deepEqual(harmonies.normalVoicePicks([]), ["vocals"]);
-  assert.deepEqual(harmonies.normalVoicePicks(["harmonies", "vocals", "x"]), ["vocals", "harmonies"]);
-  assert.deepEqual(harmonies.toggleVoicePick(["vocals"], "vocals"), ["vocals"], "the last pick stays");
-  assert.deepEqual(harmonies.toggleVoicePick(["vocals"], "harmonies"), ["vocals", "harmonies"]);
-  assert.deepEqual(harmonies.voiceRuns(["vocals"]), [{ vocalSource: "", voiceTargets: null }]);
-  assert.deepEqual(harmonies.voiceRuns(["vocals", "harmonies"]).map((run) => [run.vocalSource, run.voiceTargets]), [["lead", ["vocals", "harm1"]], ["backing", ["harm2", "harm3"]]]);
-  assert.deepEqual(harmonies.voiceRuns(["harmonies"]).map((run) => run.voiceTargets), [["harm1"], ["harm2", "harm3"]]);
-  assert.deepEqual(harmonies.voiceRuns(["harmonies"], { available: false }), [{ vocalSource: "", voiceTargets: null }]);
-  assert.equal(harmonies.harmoniesAvailability({ separation: "melsplit", status: { vocalSplitReady: true } }).available, false);
-  assert.equal(harmonies.harmoniesAvailability({ separation: "stemhq", status: { vocalSplitReady: false } }).available, false);
-  assert.equal(harmonies.harmoniesAvailability({ separation: "stemhq", status: { vocalSplitReady: true } }).available, true);
-  const settings = { generation: { separation: "stemhq", generatorId: "v" } };
-  const run = harmonies.withVoiceRun(settings, { vocalSource: "backing", voiceTargets: ["harm2", "harm3"] });
-  assert.equal(run.generation.vocalSource, "backing");
-  assert.deepEqual(run.voiceTargets, ["harm2", "harm3"]);
-  assert.equal(harmonies.withVoiceRun(settings, { vocalSource: "" }), settings);
-  assert.throws(() => harmonies.withVoiceRun({ generation: {} }, { vocalSource: "lead" }), /BS-RoFormer SW/);
-  const { separationPayload } = await import("../src/data/separationChoice.js");
-  assert.deepEqual(separationPayload(run.generation), { backend: "stemhq", vocalSource: "backing" });
-  assert.deepEqual(separationPayload({ separation: "stemhq" }), { backend: "stemhq" });
-  assert.equal(separationPayload({ separation: "melsplit", vocalSource: "lead" }), undefined);
-}
-
 // A notes.chart (no MIDI) with only harmonies picked keeps the first
 // harmony's words rather than none.
 const harmonyChart = exportNotesFile(chartText, withSlots({ vocals: "", harm1: "", harm2: "second", harm3: "" }), 0, { midi: false });
@@ -241,19 +165,4 @@ const emptyHarm1 = exportNotesFile(chartText, withSlots({ vocals: "solo", harm1:
 const reread = readMidiVocals(emptyHarm1.data);
 assert(!reread.independentParts, "empty HARM1 isn't a part of its own");
 assert(!reread.lines.some((line) => line.id === "harm1"));
-// A backing take split into its voices (engine/lib/onnx/harmonyPitch.mjs):
-// its lead line (the upper voice) fills H2 and its harm3 line (the lower
-// voice, same times and syllables) fills H3 from the same take.
-{
-  const backing = makeTake("backing", [[192, 96, 67, "faz"], [576, 96, 69, "so-"], [768, 96, 69, "rrir"]]);
-  backing.vocals.lines.push({ id: "harm3", notes: [[576, 96, 65, "so-"], [768, 96, 64, "rrir"]], phrases: [], star: [], percussion: [] });
-  const song = { ...record, parts: { vocals: { ...record.parts.vocals, takes: [...record.parts.vocals.takes, backing],
-    voiceSlots: { vocals: "solo", harm1: "solo", harm2: "backing", harm3: "backing" } } } };
-  const harmonies = midiTracks(song);
-  assert.deepEqual([...harmonies.keys()], ["PART VOCALS", "HARM1", "HARM2", "HARM3"]);
-  assert.deepEqual(sung(harmonies.get("HARM2")).map((note) => [note.tick, note.key]), [[192, 67], [576, 69], [768, 69]], "H2: the backing take's upper voice");
-  assert.deepEqual(sung(harmonies.get("HARM3")).map((note) => [note.tick, note.key]), [[576, 65], [768, 64]], "H3: its lower voice");
-  assert(harmonies.get("HARM3").events.some((event) => event.text === "rrir"), "H3 sings the same syllables");
-}
-
 console.log("Vocal parts export, timing, assignments, generation and persistence passed");

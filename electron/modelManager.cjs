@@ -920,6 +920,9 @@ function requirementIdsForCommand(catalog = {}, generatorId, { command = "genera
   const ids = command === "generate"
     ? requirementIdsForGeneration(catalog, generatorId, generation, settings)
     : generatorRequirementIds(catalog, generatorId, settings);
+  // A singer split hears the vocal the generator's separation gives, with
+  // the speaker model (duets).
+  if (command === "split-singers") return [...new Set([...ids, "speaker-embed-1"])];
   if (command !== "prepare-demucs") return ids;
 
   const componentsById = catalogComponentsById(catalog);

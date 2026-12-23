@@ -24,9 +24,9 @@
       "hub": "Dvaro/autochart-vocals",
       "revision": "54930ec65d06fff5967f1e3873cd10aa3571f018"
     },
-    "basic-pitch": {
-      "github": "spotify/basic-pitch",
-      "revision": "9991303bba609a3b93089d13ec80d1d495083596"
+    "wespeaker": {
+      "hub": "Wespeaker/wespeaker-voxceleb-resnet34-LM",
+      "revision": "f0c48c298fd835726c27956a5d617bad7115627e"
     }
   },
   "components": [
@@ -1438,45 +1438,45 @@
       ]
     },
     {
-      "id": "basic-pitch-1",
-      "repo": "basic-pitch",
-      "kind": "pitch-model",
-      "label": "Basic Pitch",
-      "version": "0.4.0",
+      "id": "speaker-embed-1",
+      "repo": "wespeaker",
+      "kind": "speaker-embedding-model",
+      "label": "Singer split",
+      "version": "1.0.0",
       "channel": "experimental",
-      "license": "Apache-2.0",
+      "license": "CC-BY-4.0",
       "source": "upstream",
       "attribution": {
-        "title": "Basic Pitch polyphonic note transcription model (ONNX, icassp_2022)",
-        "creator": "Spotify AB",
-        "source": "https://github.com/spotify/basic-pitch, basic_pitch/saved_models/icassp_2022/nmp.onnx at v0.4.0",
-        "license": "Apache-2.0",
-        "licenseUri": "https://www.apache.org/licenses/LICENSE-2.0",
+        "title": "WeSpeaker ResNet34-TSTP-emb256 speaker embedding model (voxceleb_resnet34_LM.onnx)",
+        "creator": "The WeSpeaker project (wenet-e2e)",
+        "source": "https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34-LM, voxceleb_resnet34_LM.onnx at commit f0c48c29",
+        "license": "CC-BY-4.0",
+        "licenseUri": "https://creativecommons.org/licenses/by/4.0/",
         "modified": "Not modified."
       },
-      "licenseNotice": "engine/licenses/basic-pitch-notice.txt",
+      "licenseNotice": "engine/licenses/speaker-embed-notice.txt",
       "licenseFiles": [
-        "licenses/basic-pitch-notice.txt",
-        "licenses/apache-2.0.txt"
+        "licenses/speaker-embed-notice.txt",
+        "licenses/cc-by-4.0.txt"
       ],
       "files": [
         {
-          "path": "basic-pitch-1/nmp.onnx",
-          "remotePath": "basic_pitch/saved_models/icassp_2022/nmp.onnx",
-          "size": 230444,
-          "sha256": "2c3c1d144bfa61ad236e92e169c13535c880469a12a047d4e73451f2c059a0ec",
+          "path": "speaker-embed-1/voxceleb_resnet34_LM.onnx",
+          "remotePath": "voxceleb_resnet34_LM.onnx",
+          "size": 26530309,
+          "sha256": "7bb2f06e9df17cdf1ef14ee8a15ab08ed28e8d0ef5054ee135741560df2ec068",
           "source": "remote"
         },
         {
-          "path": "licenses/basic-pitch-notice.txt",
-          "size": 1844,
-          "sha256": "8489c2e0495e72330ca7d0ba08bdc41f97020c6e39276a3544a4c15a4471933e",
+          "path": "licenses/speaker-embed-notice.txt",
+          "size": 1021,
+          "sha256": "658d62a28f37a88cf68f89a7c1d29812b83b719be06e1ab6256b7ffebb034c66",
           "source": "bundled-license"
         },
         {
-          "path": "licenses/apache-2.0.txt",
-          "size": 11358,
-          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "path": "licenses/cc-by-4.0.txt",
+          "size": 18657,
+          "sha256": "9ba9550ad48438d0836ddab3da480b3b69ffa0aac7b7878b5a0039e7ab429411",
           "source": "bundled-license"
         }
       ]
@@ -1705,13 +1705,13 @@
       ]
     },
     {
-      "id": "basic-pitch",
-      "label": "Basic Pitch harmony voices",
+      "id": "singer-split",
+      "label": "Singer split",
       "channel": "experimental",
-      "downloadBytes": 230444,
+      "downloadBytes": 26530309,
       "downloadFileCount": 1,
       "components": [
-        "basic-pitch-1"
+        "speaker-embed-1"
       ]
     }
   ],

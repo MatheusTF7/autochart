@@ -223,6 +223,7 @@ contextBridge.exposeInMainWorld("autochart", {
     generateChart: (payload) => invoke("engine:generateChart", payload),
     inpaintChart: (payload) => invoke("engine:inpaintChart", payload),
     alignLyrics: (payload) => invoke("engine:alignLyrics", payload),
+    splitSingers: (payload) => invoke("engine:splitSingers", payload),
     cancelJob: (payload) => invoke("engine:cancelJob", payload),
     keepAwake: (on) => invoke("engine:keepAwake", Boolean(on)),
     prepareDemucs: (payload) => invoke("engine:prepareDemucs", payload),
@@ -238,9 +239,6 @@ contextBridge.exposeInMainWorld("autochart", {
     stemhqDetails: (options) => invoke("engine:stemhqDetails", options),
     stemhqRemoveModel: () => invoke("engine:stemhqRemoveModel"),
     stemhqImportModel: (labels) => invoke("engine:stemhqImportModel", labels),
-    stemhqFetchVocalSplit: () => invoke("engine:stemhqFetchVocalSplit"),
-    stemhqRemoveVocalSplit: () => invoke("engine:stemhqRemoveVocalSplit"),
-    stemhqImportVocalSplit: (labels) => invoke("engine:stemhqImportVocalSplit", labels),
     onStemhqSetupChange: (callback) => {
       const listener = (_event, payload) => callback(payload);
       ipcRenderer.on("engine:stemhqSetupChange", listener);

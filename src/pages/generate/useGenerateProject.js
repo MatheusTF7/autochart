@@ -75,6 +75,8 @@ import {
 } from "../../services/finalChart.js";
 import {
   alignLyrics,
+  canSplitSingers,
+  splitSingers,
   exportChart,
   cancelGeneration,
   canAlignLyrics,
@@ -108,10 +110,9 @@ import {
   saveSongRecord,
   updateSongRecord,
 } from "../../services/songLibrary.js";
-import { DEFAULT_DEMUCS_ID, importedTakeName, newSongId } from "../../services/songSchema.js";
+import { DEFAULT_DEMUCS_ID, importedTakeName, newSongId, newVersionId } from "../../services/songSchema.js";
 import { flushPendingSaves, registerPendingSave } from "../../services/pendingSaves.js";
 import { initialPartSlots, matchedLyricsTake, withLyrics } from "../../services/runInput.js";
-import { harmoniesAvailability, rememberVoicePicks, storedVoicePicks, toggleVoicePick, voiceRuns, withVoiceRun } from "../../data/harmonies.js";
 import { CONTROL_PARTS, controlsOfPart, partGenerationFromSaved, partGenerationToSave, projectRunGeneration, recipePart, validDifficultyPicks, withPartControls } from "../../services/projectRecipe.js";
 import { getQueue, queueJobFor, queueJobIdFor, queueProjectRecipe, queueRunByJob, queueSongRuns, stopQueue, stopQueuedSong, subscribeQueue, subscribeQueueRecords } from "../../services/generationQueue.js";
 import {
@@ -138,11 +139,13 @@ import {
   takesSeparationChoice,
 } from "../../data/separationChoice.js";
 import { loadStemhqStatus, stemhqStatusNow } from "../../services/stemhqStatus.js";
+import { pickedVoices, rememberVoices, singerSplitPack, subscribeVoices, SINGER_SPLIT_PACK } from "../../data/duet.js";
+import { duetPhrases, duetSummary, duetTake, duetVocals, duetVoiceSlots } from "../../../shared/duet.js";
 import { useStemhqStatus } from "../../hooks/useStemhqStatus.js";
 import { msg, t, tn } from "../../i18n/index.js";
 import { modelLabel } from "../../data/humanLabels.js";
 import { isGuitarTake, isImportedGuitarTake } from "../../../shared/finalSlots.js";
-import { exportsWithoutGuitar, hasVocalNotes, voiceSlotsWithTake } from "../../../shared/partTracks.js";
+import { exportsWithoutGuitar, hasVocalNotes, vocalSlotIds, voiceSlotsWithTake } from "../../../shared/partTracks.js";
 import { versionLeadInMs } from "../../../shared/projectFile.js";
 import { finalPhraseTracks, openingPartFor } from "./partTakes.js";
 import { separationLeadInName } from "./separationNames.js";
@@ -1085,9 +1088,6 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
   // (stems, the song record, the part's slots) are resolved when the run
   // starts. Memory only: closing the app clears it.
   const [partQueue, setPartQueue] = useState([]);
-  // The vocals console's Vocals / Harmonies picks (src/data/harmonies.js),
-  // remembered across songs like the separation picks.
-  const [voicePicks, setVoicePicks] = useState(storedVoicePicks);
   // Each part's final slots as shown, for a queued run to read when its turn
   // comes (parts.jsx keeps this current).
   const partSlotsRef = useRef({});
@@ -1125,6 +1125,12 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
   // that started it may be gone when the run ends.
   const lyricsAlignJobRef = useRef(null);
   const cancelLyricsAlign = () => lyricsAlignJobRef.current?.cancel();
+  // Duets: how many singers the vocals are split into (src/data/duet.js), and
+  // the split in flight ({ jobId, songId, takeId, done, total }).
+  const [voicesPick, setVoicesPick] = useState(() => pickedVoices());
+  useEffect(() => subscribeVoices(setVoicesPick), []);
+  const [singerSplitRun, setSingerSplitRun] = useState(null);
+  const singerSplitJobRef = useRef(null);
   // Whether the single-take preview is audibly playing right now. A ref, not
   // state: it's only read at generate time to decide whether the live board
   // may take over the stage — starting a generation must not interrupt a
@@ -2181,6 +2187,8 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
       sourceTransform,
       demucsSeparation: activeDemucsArtifact,
       ...(activeId ? { activeVersionId: activeId } : {}),
+      // Duets: the vocals take is split by singer after the run.
+      ...(part === "vocals" && voicesPick > 1 && !isWebApp() ? { voices: voicesPick } : {}),
     };
   };
 
@@ -2911,8 +2919,6 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
         parentVersionId: partRun ? null : selectedSingleVersion?.id || null,
         // Where the vocals run's lyrics came from: a count field only.
         ...(runSettings.lyricsOrigin ? { lyricsOrigin: runSettings.lyricsOrigin } : {}),
-        // A harmonies run's voice destinations (src/data/harmonies.js).
-        ...(partRun && Array.isArray(runSettings.voiceTargets) ? { voiceTargets: runSettings.voiceTargets } : {}),
         ...(partRun ? { part, songId: runSongId } : {}),
       });
       if (result.status === "canceled") {
@@ -2946,6 +2952,12 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
           ? t("{take} heard no singing, so it isn't in the final chart.", { take: result.savedVersion.name })
           : t("Generated {take} as a new take.", { take: result.savedVersion.name }));
         onSaved?.();
+        // Duet picked: the new take is split by singer once it's saved. The
+        // split is its own short job; the run is over either way.
+        const voices = runSettings.voices || 1;
+        if (part === "vocals" && voices > 1 && runSongId && hasVocalNotes(result.savedVersion.vocals)) {
+          void startSingerSplit({ take: result.savedVersion, singers: voices, runSongId });
+        }
       } else if (result.chartText) {
         const resultSeparation = result.sourceSeparation || runDemucsSeparation;
         const sourceArtifact = resultSeparation
@@ -3407,48 +3419,6 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
       : [...current, { id: crypto.randomUUID(), part, settings, addedAt: Date.now() }]);
   };
 
-  // ---- Vocals and harmonies (src/data/harmonies.js) ----
-  // Harmonies hear the SW vocal split into the lead singer and the backing
-  // vocals: one vocals run on each, back to back through the parts queue
-  // (the lead run first). Both carry this console's settings as they stand;
-  // each run's take fills the voice destinations it was made for.
-  const harmoniesFor = () => {
-    const availability = harmoniesAvailability({ separation: separationFor("vocals").value, status: stemhqStatus });
-    return { picks: voicePicks, ...availability, on: voicePicks.includes("harmonies") };
-  };
-  const toggleVoicePart = (id) => {
-    setVoicePicks((current) => {
-      const next = toggleVoicePick(current, id);
-      rememberVoicePicks(next);
-      return next;
-    });
-  };
-  // Resolves false when the harmonies runs couldn't be queued (the caller
-  // shows the reason), true once they wait in the parts queue.
-  const generateVoices = (lyrics = null) => {
-    if (partQueue.some((item) => item.part === "vocals") || runningPart === "vocals") return false;
-    if (stemhqStatusNow() === undefined) {
-      void loadStemhqStatus();
-      return false;
-    }
-    const availability = harmoniesAvailability({ separation: separationFor("vocals").value, status: stemhqStatusNow() });
-    if (!availability.available) {
-      setStatusMsg(t(availability.reason));
-      return false;
-    }
-    const base = withLyrics(buildRunSettings(null, partGenerators.vocals, "vocals"), partGenerators.vocals, lyrics);
-    if (base.generation?.separation !== STEMHQ) {
-      setStatusMsg(t("Harmonies need BS-RoFormer SW as the vocals separation."));
-      return false;
-    }
-    const now = Date.now();
-    const runs = voiceRuns(voicePicks).map((run) => ({
-      id: crypto.randomUUID(), part: "vocals", voiceRun: run.vocalSource, settings: withVoiceRun(base, run), addedAt: now,
-    }));
-    setPartQueue((current) => current.some((item) => item.part === "vocals") ? current : [...current, ...runs]);
-    return true;
-  };
-
   const removeFromPartQueue = (part) => {
     setPartQueue((current) => current.filter((item) => item.part !== part));
   };
@@ -3524,7 +3494,7 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
           controls: controlsFor(part),
           difficulties: difficultiesFor(part),
           separationPick: separationPicks[part],
-          ...(part === "vocals" ? { voices: voicePicks } : {}),
+          voices: part === "vocals" ? voicesFor().value : 1,
         }),
       },
     });
@@ -3623,8 +3593,7 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
         controls: controlsFor(row.part),
         difficulties: row.difficulties,
         separationPick: separationPicks[row.part],
-        // Vocals / Harmonies as the vocals console picks them.
-        ...(row.part === "vocals" ? { voices: voicePicks } : {}),
+        voices: row.part === "vocals" ? voicesFor().value : 1,
       })])),
       lyrics: String(lyricsText || "").trim() ? "auto" : "none",
     });
@@ -4416,6 +4385,143 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
     onSaved?.();
   };
 
+  // Duets: the take made from a split. Its lines are the source's (lead, the
+  // solo vocals) and one a singer (harm1–harm3); H1–H3 point at it, a voice
+  // past the singers is emptied, and the solo vocals keep their take (or
+  // take the source when they had none). Later edits change it in place.
+  const saveDuetTake = async (take, sourceId, singers, runSongId) => {
+    const record = runSongId ? await getSongRecord(runSongId) : null;
+    if (runSongId && !record) return;
+    const open = songIdRef.current === runSongId;
+    const saved = (open ? songPartsRef.current?.vocals : null) || record?.parts?.vocals || {};
+    const takes = Array.isArray(saved.takes) ? saved.takes : [];
+    const baseSlots = saved.slots || initialPartSlots(record, "vocals") || {};
+    const voiceSlots = duetVoiceSlots(vocalSlotIds({ ...saved, slots: baseSlots }, saved.imported), take.id, singers, sourceId);
+    const next = {
+      ...saved,
+      takes: [...takes, take],
+      slots: Object.fromEntries(FINAL_SLOT_ORDER.map((difficulty) => [difficulty, voiceSlots.vocals])),
+      voiceSlots,
+    };
+    if (open) {
+      saveSongPart("vocals", next);
+      flashJustGenerated(take.id);
+      return;
+    }
+    if (!runSongId) return;
+    await updateSongRecord(runSongId, { parts: { vocals: next } });
+    onSaved?.();
+  };
+
+  // Duets: what keeps a singer split from running here, or "".
+  const singerSplitBlocked = () => {
+    const vocalsGenerator = partGenerators.vocals;
+    const pack = singerSplitPack(setupStatus?.scan);
+    if (modelsLoading) return t("Checking models…");
+    if (!canSplitSingers()) return t("Splitting singers needs the desktop app.");
+    if (!pack?.ready) return t("Download the singer split model in Settings → Models.");
+    if (!vocalsGenerator || (vocalsGenerator.setup && !vocalsGenerator.setup.ready)) return t("Needs Vocals Small or Large. Get it in Settings.");
+    if (!importedSong?.audioSource && !importedSong?.audioFile) return t("Choose a media file first.");
+    return "";
+  };
+
+  // Duets: splits a vocals take by singer (the speaker model hears each of its
+  // phrases on the song's vocal) and saves the duet take (saveDuetTake).
+  // Resolves with the take, or null when it didn't run.
+  const startSingerSplit = async ({ take, singers = 2, runSongId = songId } = {}) => {
+    const count = Math.max(2, Math.min(3, Number(singers) || 2));
+    const blocked = singerSplitBlocked();
+    if (blocked) {
+      setStatusMsg(blocked);
+      return null;
+    }
+    const phrases = duetPhrases(take?.vocals, { leadInMs: versionLeadInMs(take) });
+    if (phrases.length < 2) {
+      setStatusMsg(t("{take} has too few phrases to split.", { take: take?.name || "" }));
+      return null;
+    }
+    const jobId = crypto.randomUUID();
+    // The vocal the take was made from: SW's when the take used it and the
+    // tool is still ready, else what the vocals console would run now.
+    const status = stemhqStatusNow();
+    const separation = stemhqReady(status) && take?.settings?.generation?.separation === STEMHQ
+      ? STEMHQ
+      : runSeparation({ part: "vocals", generator: partGenerators.vocals, status, picked: separationPicks.vocals });
+    setSingerSplitRun({ jobId, songId: runSongId, takeId: take.id, done: 0, total: phrases.length });
+    setStatusMsg(t("Splitting {take} by singer…", { take: take.name }));
+    const unsubscribe = subscribeGenerationEvents((event) => {
+      if (event?.jobId !== jobId || event.type !== "split_progress") return;
+      setSingerSplitRun((run) => (run?.jobId === jobId ? { ...run, done: event.done, total: event.total } : run));
+    });
+    let canceled = false;
+    singerSplitJobRef.current = {
+      jobId,
+      cancel: () => {
+        canceled = true;
+        void cancelGeneration(jobId);
+      },
+    };
+    try {
+      const result = await splitSingers({
+        jobId,
+        generatorId: partGenerators.vocals.id,
+        audioSource: importedSong.audioSource,
+        audioFile: importedSong.audioFile,
+        separation: separation === STEMHQ ? { backend: STEMHQ } : undefined,
+        metadata: { title: details.title, artist: details.artist },
+        splitSingers: { spans: phrases.map(({ start, end }) => ({ start, end })), singers: count },
+      });
+      if (canceled || result.status === "canceled") {
+        setStatusMsg(t("Stopped."));
+        return null;
+      }
+      const assignments = result.splitSingers?.assignments || [];
+      if (assignments.length !== phrases.length) throw new Error(t("The singer split came back incomplete. Try again."));
+      const summary = duetSummary(assignments, count);
+      const duet = duetTake(take, duetVocals(take.vocals, phrases, assignments, count), {
+        id: newVersionId("duet"),
+        singers: count,
+        assignments,
+        separation: separation === STEMHQ ? STEMHQ : MELSPLIT,
+      });
+      await saveDuetTake(duet, take.id, count, runSongId);
+      setStatusMsg(t("Split {take}: {counts}, {both} for all.", {
+        take: take.name,
+        counts: summary.alone.map((n, i) => `H${i + 1} ${n}`).join(", "),
+        both: summary.both,
+      }));
+      return duet;
+    } catch (err) {
+      setStatusMsg(engineFailureMessage(err, t("Splitting the singers failed. Try again.")));
+      return null;
+    } finally {
+      unsubscribe();
+      if (singerSplitJobRef.current?.jobId === jobId) singerSplitJobRef.current = null;
+      setSingerSplitRun((run) => (run?.jobId === jobId ? null : run));
+    }
+  };
+  const cancelSingerSplit = () => singerSplitJobRef.current?.cancel();
+  // The vocals console's singer pick, and what it can do here.
+  const voicesFor = () => {
+    const pack = singerSplitPack(setupStatus?.scan);
+    const offered = !isWebApp() && canSplitSingers() && Boolean(pack);
+    return {
+      offered,
+      value: offered ? voicesPick : 1,
+      ready: Boolean(pack?.ready),
+      download: offered && !pack.ready
+        ? {
+          packId: SINGER_SPLIT_PACK,
+          size: pack.bytes ? formatSize(pack.bytes) : "",
+          downloadable: pack.downloadable,
+          installing: installingPacks.includes(SINGER_SPLIT_PACK),
+          error: modelDownloadErrors[SINGER_SPLIT_PACK] || "",
+        }
+        : null,
+    };
+  };
+  const selectVoices = (value) => rememberVoices(value);
+
   // Word by word: the picked lyrics' timed lines aligned to the vocal
   // with the vocals model's aligner. onProgress gets { separating: true } or
   // { done, total } while it runs. When it ends, the hook builds the take
@@ -4702,10 +4808,6 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
     partQueuePlace,
     queuePartRun,
     removeFromPartQueue,
-    // vocals and harmonies
-    harmoniesFor,
-    toggleVoicePart,
-    generateVoices,
     // several difficulties at once, through the Library queue
     queueAvailable,
     difficultiesFor,
@@ -4815,6 +4917,12 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
     partGeneratorChoicesFor,
     selectPartGenerator,
     separationFor,
+    voicesFor,
+    selectVoices,
+    startSingerSplit,
+    singerSplitRun,
+    cancelSingerSplit,
+    singerSplitBlocked,
     selectSeparation,
     stemhqStatus,
     partInpaints: (part) => partCanInpaint(generators, part),

@@ -296,8 +296,8 @@ function failedEngineResult(job, jobPath, error, failedStage = "audio") {
 
 async function main() {
   const [command, ...args] = process.argv.slice(2);
-  if (!["generate", "prepare-demucs", "align-lyrics"].includes(command)) {
-    throw new Error("Usage: autochart-engine <generate|prepare-demucs|align-lyrics> --job <job.json>");
+  if (!["generate", "prepare-demucs", "align-lyrics", "split-singers"].includes(command)) {
+    throw new Error("Usage: autochart-engine <generate|prepare-demucs|align-lyrics|split-singers> --job <job.json>");
   }
   const jobIndex = args.indexOf("--job");
   if (jobIndex === -1 || !args[jobIndex + 1]) {
@@ -322,6 +322,9 @@ async function main() {
       // matching an LRC's words to the singing (the vocals rail's Lyrics tab)
       : command === "align-lyrics"
         ? await alignLyricsOnnx(job, jobPath, { lifecycle })
+        // which singer sings each phrase of a vocals take (duets)
+        : command === "split-singers"
+          ? await splitSingersOnnx(job, jobPath, { lifecycle })
         // the fill-in command carries chartText/regions; a beat-diffusion
         // inpaint carries tokensPath/holes and runs as a generate
         : job.inpaint && !job.inpaint.tokensPath
@@ -756,7 +759,6 @@ async function stemhqSeparate(onnxLib, manifest, job, config, ctx) {
   } else {
     log(`stemhq: reusing the stored separation (${separation.model?.name}, ${separation.createdAt})`);
   }
-  const vocalPart = await stemhqVocalPart(manifest, config, separation, { log, running });
 
   const spec = onnxLib.melTableSpec(manifest);
   const key = stemhq.tablesKey(separation, config.adapter, spec.recipe);
@@ -772,7 +774,14 @@ async function stemhqSeparate(onnxLib, manifest, job, config, ctx) {
     const fullMono = onnxLib.averageMono(mix.left, mix.right);
     const stemMonos = {};
     for (const name of stemhq.STEMS) {
-      stemMonos[name] = await swStemMono(onnxLib, separation.files[name], separation.gain, fullMono.length, name);
+      const decoded = await onnxLib.decodeStereoF32(separation.files[name], { sampleRate: onnxLib.TRANSCRIBER_RATE });
+      const mono = onnxLib.averageMono(decoded.left, decoded.right);
+      const undo = 1 / separation.gain;
+      if (undo !== 1) for (let i = 0; i < mono.length; i += 1) mono[i] *= undo;
+      if (Math.abs(mono.length - fullMono.length) > 64) {
+        throw new Error(`stemhq: ${name} is ${mono.length} samples at 22.05 kHz, the mix ${fullMono.length}: not the audio this job separates`);
+      }
+      stemMonos[name] = mono;
     }
     melTables = await onnxLib.makeMelTables({
       manifest, fullMono, stemMonos, clampToMix: config.adapter === "clamp", log,
@@ -793,9 +802,6 @@ async function stemhqSeparate(onnxLib, manifest, job, config, ctx) {
     log(`stemhq: mel tables (${config.adapter}) made in ${((Date.now() - t0) / 1000).toFixed(1)}s, ${(bytes.byteLength / 1e6).toFixed(1)} MB`);
   }
   await logTablesVsMelsplit(onnxLib, manifest, melTables, ctx.melsplitTablesPath, log);
-  if (vocalPart.split) {
-    melTables = await vocalPartTables(onnxLib, manifest, { audioPath, separation, config, key, vocalPart, cacheDir, log, running });
-  }
 
   const stems = {};
   if (keepStems) {
@@ -832,12 +838,8 @@ async function stemhqSeparate(onnxLib, manifest, job, config, ctx) {
     stemhq: {
       adapter: config.adapter,
       vocals: config.vocals,
-      vocalSource: vocalPart.vocalSource,
-      vocalsPath: vocalPart.vocalsPath,
-      gain: vocalPart.gain,
-      ...(vocalPart.vocalSourceAsked ? { vocalSourceAsked: vocalPart.vocalSourceAsked } : {}),
-      // The other side of the split, taken out of the mix the vocals model hears.
-      ...(vocalPart.split ? { otherVocalPath: vocalPart.otherPath, backingActivity: vocalPart.backingActivity } : {}),
+      vocalsPath: separation.files.vocals,
+      gain: separation.gain,
     },
   };
 }
@@ -970,151 +972,6 @@ async function stemhqSongMap(onnxLib, manifest, mix, fullMono, melTables) {
 }
 
 // The vocal of a stemhq separation at 16 kHz mono, at the separation's own level.
-// The part of the SW vocal the vocals model hears (config.vocalSource): the
-// whole stem, or the lead singer or the backing vocals from the tool's
-// lead/backing split (main.py split-vocals), made once and kept beside the
-// separation (<song>/vocal_split/). Without the split's model, a job that
-// asked for the lead hears the whole vocal (vocalSourceAsked says so); one
-// that asked for the backing fails: the whole vocal is no backing take.
-async function stemhqVocalPart(manifest, config, separation, { log, running }) {
-  const whole = { vocalSource: "vocals", vocalsPath: separation.files.vocals, gain: separation.gain };
-  const asked = config.vocalSource || "vocals";
-  if (asked === "vocals" || !manifest?.stages?.vocalLm) return whole;
-  let split = stemhq.readVocalSplit(path.join(separation.dir, stemhq.SPLIT_SUBDIR), separation);
-  if (split) {
-    log(`stemhq: reusing the stored lead/backing split (${split.model?.name}, ${split.createdAt})`);
-  } else {
-    const t0 = Date.now();
-    log("stemhq: splitting the vocal into lead and backing");
-    running({ progress: 0.9, detail: "vocal-split" });
-    try {
-      split = await stemhq.runVocalSplit(config, separation, {
-        onLog: (line) => log(`stemhq: ${line}`),
-        onEvent: (event) => {
-          if (event.type === "stage") log(`stemhq: vocal split: ${event.stage}${event.device ? ` on ${event.device}` : ""}`);
-          else if (event.type === "progress") running({ progress: 0.9 + 0.08 * Number(event.fraction || 0), detail: "vocal-split" });
-        },
-      });
-    } catch (err) {
-      if (asked === "backing") throw err;
-      log(`stemhq: ${err.message}; the vocals model hears the whole vocal`);
-      return { ...whole, vocalSourceAsked: asked };
-    }
-    log(`stemhq: split in ${((Date.now() - t0) / 1000).toFixed(1)}s (peak VRAM ${split.peakVramMb ?? "?"} MB)`);
-  }
-  const backing = split.backing || {};
-  log(`stemhq: backing vocals in ${Math.round(100 * Number(backing.active || 0))}% of the song (${Math.round(100 * Number(backing.withLead || 0))}% with the lead)`);
-  const other = asked === "lead" ? "backing" : "lead";
-  return { vocalSource: asked, vocalsPath: split.files[asked], otherPath: split.files[other], gain: split.gain, backingActivity: backing, split };
-}
-
-// One SW stem file as the transcriber's mono (22.05 kHz), at the separation's
-// own levels (the file holds stem × gain).
-async function swStemMono(onnxLib, file, gain, length, name) {
-  const decoded = await onnxLib.decodeStereoF32(file, { sampleRate: onnxLib.TRANSCRIBER_RATE });
-  const mono = onnxLib.averageMono(decoded.left, decoded.right);
-  const undo = 1 / gain;
-  if (undo !== 1) for (let i = 0; i < mono.length; i += 1) mono[i] *= undo;
-  if (Math.abs(mono.length - length) > 64) {
-    throw new Error(`stemhq: ${name} is ${mono.length} samples at 22.05 kHz, the mix ${length}: not the audio this job separates`);
-  }
-  return mono;
-}
-
-// The mix with the other side of the split taken out (in place): the song as
-// if only the heard part sang.
-function withoutOtherVocal(fullMono, otherMono) {
-  const n = Math.min(fullMono.length, otherMono.length);
-  for (let i = 0; i < n; i += 1) fullMono[i] -= otherMono[i];
-  return fullMono;
-}
-
-// The tables the vocals model reads when it hears one side of the split: the
-// song as if only that part sang. Its vocals channel is the part, the mix it
-// is held under (and the model's full channel, see stemhqHeardMix) the mix
-// without the other part; the other stems are the separation's. Kept in the
-// split's folder (vocal_split/tables_<part>/), made again when the
-// separation, the split or the recipe changes.
-async function vocalPartTables(onnxLib, manifest, { audioPath, separation, config, key, vocalPart, cacheDir, log, running }) {
-  const { split, vocalSource } = vocalPart;
-  const dir = await demucsWorkspaceSafety.ensureContainedDirectory(cacheDir, path.join(split.dir, `tables_${vocalSource}_${config.adapter}`));
-  const tablesPath = path.join(dir, onnxLib.MEL_TABLES_FILE);
-  const partKey = { ...key, vocalSource, splitModel: split.model?.name || null, splitCheckpointSha256: split.model?.checkpointSha256 || null, splitCreatedAt: split.createdAt || null };
-  if (stemhq.sameKey(stemhq.readTablesInfo(dir), partKey)) {
-    const stored = await readMelTables(onnxLib, manifest, tablesPath);
-    if (stored) {
-      log(`stemhq: reusing the ${vocalSource} vocal's mel tables`);
-      return stored;
-    }
-  }
-  running({ progress: 0.98, detail: "vocal-split" });
-  const t0 = Date.now();
-  const mix = await onnxLib.decodeStereoF32(audioPath, { sampleRate: onnxLib.TRANSCRIBER_RATE });
-  const fullMono = onnxLib.averageMono(mix.left, mix.right);
-  const stemMonos = {};
-  for (const name of stemhq.STEMS) {
-    if (name === "vocals") continue;
-    stemMonos[name] = await swStemMono(onnxLib, separation.files[name], separation.gain, fullMono.length, name);
-  }
-  stemMonos.vocals = await swStemMono(onnxLib, vocalPart.vocalsPath, split.gain, fullMono.length, vocalSource);
-  withoutOtherVocal(fullMono, await swStemMono(onnxLib, vocalPart.otherPath, split.gain, fullMono.length, "other vocal"));
-  const tables = await onnxLib.makeMelTables({ manifest, fullMono, stemMonos, clampToMix: config.adapter === "clamp", log });
-  const bytes = await onnxLib.encodeMelTables(tables);
-  await demucsWorkspaceSafety.assertSafeLeaf(dir, tablesPath);
-  await writeVerifiedAtomic(tablesPath, Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), { rootDirectory: cacheDir, label: "Vocal part mel tables" });
-  await writeVerifiedAtomic(path.join(dir, stemhq.TABLES_INFO_FILE), `${JSON.stringify(partKey, null, 2)}\n`, { rootDirectory: cacheDir, label: "Vocal part tables provenance" });
-  log(`stemhq: the ${vocalSource} vocal's mel tables made in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
-  return tables;
-}
-
-// The mix the vocals model hears as its full channel: with the other side of
-// the split taken out when it hears one part (see vocalPartTables).
-async function stemhqHeardMix(onnxLib, fullMono, info) {
-  if (!info?.otherVocalPath) return fullMono;
-  const other = await swStemMono(onnxLib, info.otherVocalPath, info.gain, fullMono.length, "other vocal");
-  return withoutOtherVocal(Float32Array.from(fullMono), other);
-}
-
-// The backing's voices (engine/lib/onnx/harmonyPitch.mjs): for a take that
-// heard the backing vocals, Basic Pitch (the basic-pitch-1 component, found
-// in the job's model roots) hears which notes sound at once, and the take's
-// line splits into its upper voice (lead) and lower voice (harm3). Without
-// the component the take keeps one voice; harmony.missing says so.
-const PITCH_COMPONENT = "basic-pitch-1";
-const PITCH_GRAPH = "nmp.onnx";
-async function harmonyVoices(onnxLib, job, info, vocals, log) {
-  if (!vocals || info?.vocalSource !== "backing" || !info.vocalsPath) return { vocals, harmony: null };
-  // The catalog's basic-pitch-1 holds Spotify's graph as published
-  // (nmp.onnx); a local build may name another in a manifest.json.
-  let graph = null;
-  for (const root of onnxLib.modelRoots(ENGINE_ROOT, job)) {
-    const folder = path.join(root, PITCH_COMPONENT);
-    const manifestFile = path.join(folder, "manifest.json");
-    const named = fsSync.existsSync(manifestFile)
-      ? path.basename(String(JSON.parse(fsSync.readFileSync(manifestFile, "utf8")).graphs?.pitch?.file || ""))
-      : "";
-    const candidate = path.join(folder, named || PITCH_GRAPH);
-    if (fsSync.existsSync(candidate)) {
-      graph = candidate;
-      break;
-    }
-  }
-  if (!graph) {
-    log(`harmonies: no ${PITCH_COMPONENT} model: the backing take keeps one voice`);
-    return { vocals, harmony: { notes: 0, harm3: 0, raised: 0, missing: PITCH_COMPONENT } };
-  }
-  const t0 = Date.now();
-  const decoded = await onnxLib.decodeStereoF32(info.vocalsPath, { sampleRate: onnxLib.PITCH_RATE });
-  const mono = onnxLib.averageMono(decoded.left, decoded.right);
-  const undo = 1 / info.gain;
-  if (undo !== 1) for (let i = 0; i < mono.length; i += 1) mono[i] *= undo;
-  const session = await onnxLib.loadPitchSession(graph);
-  const act = await onnxLib.pitchActivations(session, mono);
-  const { vocals: split, stats } = onnxLib.splitHarmonyVoices(vocals, act);
-  log(`harmonies: ${stats.harm3} of ${stats.notes} backing notes sing two voices (${stats.raised} moved to the upper voice), in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
-  return { vocals: split, harmony: stats };
-}
-
 async function stemhqVocalY16(onnxLib, info) {
   const decoded = await onnxLib.decodeStereoF32(info.vocalsPath, { sampleRate: 16000 });
   const mono = onnxLib.averageMono(decoded.left, decoded.right);
@@ -1818,7 +1675,7 @@ async function generateOnnx(job, jobPath, { lifecycle = createGenerationLifecycl
       device: transcriberDevice,
       settings,
       knobNames: descriptorKnobNames(generator),
-      fullMono: demucsStage?.stemhq?.otherVocalPath ? await stemhqHeardMix(onnxLib, fullMono, demucsStage.stemhq) : fullMono,
+      fullMono,
       stemMonos: {},
       melTables: demucsStage.melTables || null,
       loadVocalY16: demucsStage.stemhq?.vocals === "audio" ? () => stemhqVocalY16(onnxLib, demucsStage.stemhq) : null,
@@ -1889,11 +1746,7 @@ async function generateOnnx(job, jobPath, { lifecycle = createGenerationLifecycl
       tokenFormat: onnxLib.drumTokenFormatOf(manifest),
       vocalTake: transcription.vocalTake || null,
     });
-    const { text: chartText, noteLineCount, events, issues } = chart;
-    // A backing take sings the backing's two voices where it has two
-    // (engine/lib/onnx/harmonyPitch.mjs): its lead line and a harm3 line.
-    const { vocals, harmony } = await harmonyVoices(onnxLib, job, demucsStage?.stemhq, chart.vocals,
-      (message) => emit({ type: "log", stage: "chart", stream: "stdout", message }));
+    const { text: chartText, noteLineCount, events, issues, vocals } = chart;
     await writeVerifiedAtomic(chartPath, chartText, {
       rootDirectory: outputDir,
       label: "Chart output",
@@ -1954,7 +1807,6 @@ async function generateOnnx(job, jobPath, { lifecycle = createGenerationLifecycl
         // A model that writes words: whether lyrics were pasted, the language
         // and the lines it wrote.
         ...(transcription.lyrics ? { lyrics: transcription.lyrics } : {}),
-        ...(harmony ? { harmonies: harmony } : {}),
       },
     });
     fullReport.generatedStats = await chartTimingStats(chartPath);
@@ -1967,17 +1819,7 @@ async function generateOnnx(job, jobPath, { lifecycle = createGenerationLifecycl
     // The take keeps the separation it was made from, as this run did it, so
     // its name and "Use settings" say so.
     const ranStemhq = onnxLib.usesMelStems(manifest) && stemhq.stemhqConfig(ENGINE_ROOT, job)?.backend === "stemhq";
-    // The part of the vocal heard (lead or backing), and what was asked
-    // when the split couldn't be made.
-    const heard = ranStemhq ? demucsStage?.stemhq : null;
-    const generation = {
-      ...effectiveTranscriberGeneration(job, settings),
-      ...(ranStemhq ? { separation: "stemhq" } : {}),
-      ...(heard?.vocalSource && heard.vocalSource !== "vocals" ? { vocalSource: heard.vocalSource } : {}),
-      ...(heard?.vocalSourceAsked ? { vocalSourceAsked: heard.vocalSourceAsked } : {}),
-      // How many voices a backing take sings (2: its harm3 line has notes).
-      ...(harmony ? { harmonyVoices: harmony.harm3 > 0 ? 2 : 1 } : {}),
-    };
+    const generation = { ...effectiveTranscriberGeneration(job, settings), ...(ranStemhq ? { separation: "stemhq" } : {}) };
     const chartResult = {
       schemaVersion: 1,
       jobId: job.jobId,
@@ -2249,31 +2091,7 @@ async function alignLyricsOnnx(job, jobPath, { lifecycle = createGenerationLifec
         message: `align: sessions requested on ${runtime.device}${runtime.note ? ` (${runtime.note})` : ""}`,
       });
       const t0 = Date.now();
-      const fullMono = await decodeFullMono(onnxLib, audioPath);
-      const vocalTable = demucsStage.melTables?.mels?.vocals || null;
-      if (!vocalTable) throw new Error("align: the separation holds no vocal stem");
-      // The stored tables can hold more frames than the mix's own mel (they
-      // were made from padded stems): both are cut to the shorter one, so a
-      // band's row lines up in each.
-      const melSession = await onnxLib.loadMelSession(manifest, "cpu");
-      const fullMel = await onnxLib.runMelGraph(melSession, fullMono);
-      const nMels = fullMel.nMels;
-      const nFrames = Math.min(fullMel.nFrames, vocalTable.nFrames);
-      const restride = (mel, from) => {
-        if (from === nFrames) return mel;
-        const out = new Float32Array(nMels * nFrames);
-        for (let m = 0; m < nMels; m += 1) out.set(mel.subarray(m * from, m * from + nFrames), m * nFrames);
-        return out;
-      };
-      const y16 = demucsStage.stemhq?.vocals === "audio"
-        ? await stemhqVocalY16(onnxLib, demucsStage.stemhq)
-        : onnxLib.vocalWave16({
-          mono: fullMono,
-          vocalDb: restride(vocalTable.mel, vocalTable.nFrames),
-          fullDb: restride(fullMel.mel, fullMel.nFrames),
-          nMels,
-          nFrames,
-        });
+      const y16 = await songVocalY16(onnxLib, manifest, demucsStage, audioPath, "align");
       const separated = Math.round((Date.now() - t0) / 100) / 10;
       emit({ type: "log", stage: "transcription", stream: "stdout", message: `align: vocal ${(y16.length / 16000).toFixed(1)}s in ${separated}s` });
       const session = await onnxLib.loadAligner(manifest, runtime.device);
@@ -2335,6 +2153,121 @@ async function alignLyricsOnnx(job, jobPath, { lifecycle = createGenerationLifec
   } catch (err) {
     const failure = lifecycle.fail(err, activeStage);
     return { ...failedEngineResult(job, jobPath, err, failure.stage), executionProvider };
+  }
+}
+
+// The song's vocal at 16 kHz mono, on the song's clock: SW's vocal stem when
+// the run separated with SW, else the mix through the Melsplit vocal table's
+// mask (the vocals models' aligner hears it this way).
+async function songVocalY16(onnxLib, manifest, demucsStage, audioPath, label) {
+  if (demucsStage.stemhq?.vocals === "audio") return stemhqVocalY16(onnxLib, demucsStage.stemhq);
+  const fullMono = await decodeFullMono(onnxLib, audioPath);
+  const vocalTable = demucsStage.melTables?.mels?.vocals || null;
+  if (!vocalTable) throw new Error(`${label}: the separation holds no vocal stem`);
+  // The stored tables can hold more frames than the mix's own mel (they
+  // were made from padded stems): both are cut to the shorter one, so a
+  // band's row lines up in each.
+  const melSession = await onnxLib.loadMelSession(manifest, "cpu");
+  const fullMel = await onnxLib.runMelGraph(melSession, fullMono);
+  const nMels = fullMel.nMels;
+  const nFrames = Math.min(fullMel.nFrames, vocalTable.nFrames);
+  const restride = (mel, from) => {
+    if (from === nFrames) return mel;
+    const out = new Float32Array(nMels * nFrames);
+    for (let m = 0; m < nMels; m += 1) out.set(mel.subarray(m * from, m * from + nFrames), m * nFrames);
+    return out;
+  };
+  return onnxLib.vocalWave16({
+    mono: fullMono,
+    vocalDb: restride(vocalTable.mel, vocalTable.nFrames),
+    fullDb: restride(fullMel.mel, fullMel.nFrames),
+    nMels,
+    nFrames,
+  });
+}
+
+// Duets: which singer sings each phrase of a vocals take
+// (engine/lib/onnx/singerSplit.mjs). job.splitSingers: { spans: [{ start,
+// end }] (seconds on the song's clock, one a phrase), singers (2 or 3) }.
+// Needs the speaker-embed-1 component. Returns { assignments: [{ singer,
+// both, margin }] } in span order.
+const SPEAKER_COMPONENT = "speaker-embed-1";
+function findSpeakerGraph(onnxLib, job) {
+  for (const root of onnxLib.modelRoots(ENGINE_ROOT, job)) {
+    const file = path.join(root, SPEAKER_COMPONENT, onnxLib.SPEAKER_GRAPH);
+    if (fsSync.existsSync(file)) return file;
+  }
+  return null;
+}
+
+async function splitSingersOnnx(job, jobPath, { lifecycle = createGenerationLifecycle({ emit }) } = {}) {
+  const onnxLib = loadOnnxLibrary();
+  const generator = await resolveGeneratorConfig(job.generatorId, job);
+  const outputDir = path.resolve(job.outputDir);
+  const request = plainObject(job.splitSingers);
+  const singers = Math.max(2, Math.min(3, Math.round(Number(request.singers) || 2)));
+  const spans = (Array.isArray(request.spans) ? request.spans : [])
+    .map((span) => ({ start: Number(span?.start), end: Number(span?.end) }))
+    .filter((span) => Number.isFinite(span.start) && Number.isFinite(span.end) && span.end >= span.start);
+  const audioPath = path.resolve(job.audioPath);
+  let activeStage = "audio";
+  try {
+    if (spans.length < 2) throw new Error("The take has too few phrases to split.");
+    const graph = findSpeakerGraph(onnxLib, job);
+    if (!graph) throw new Error("The singer split model isn't installed. Download it in Settings → Models.");
+    await lifecycle.runStage("audio", async () => {
+      emit({ type: "stage", stage: "audio", status: "running", backend: "onnxruntime-node" });
+      await assertFileExists(audioPath, "Audio for the singer split");
+      emit({ type: "stage", stage: "audio", status: "completed", backend: "onnxruntime-node" });
+    });
+    activeStage = "demucs";
+    const demucsStage = await lifecycle.runStage("demucs", () =>
+      onnxSeparate(job, jobPath, { command: "generate", generator })
+    );
+    activeStage = "transcription";
+    return await lifecycle.runStage("transcription", async () => {
+      emit({ type: "stage", stage: "transcription", status: "running", backend: "onnxruntime-node", phase: "separating" });
+      const manifest = await onnxLib.loadModelsManifest(ENGINE_ROOT, job);
+      const t0 = Date.now();
+      const y16 = await songVocalY16(onnxLib, manifest, demucsStage, audioPath, "singers");
+      const source = demucsStage.stemhq?.vocals === "audio" ? "SW vocal stem" : "Melsplit vocal mask";
+      emit({ type: "log", stage: "transcription", stream: "stdout", message: `singers: vocal ${(y16.length / 16000).toFixed(1)}s (${source}) in ${((Date.now() - t0) / 1000).toFixed(1)}s` });
+      const session = await onnxLib.loadSpeakerSession(graph);
+      const t1 = Date.now();
+      const assignments = await onnxLib.splitSingers({
+        session,
+        wave16: y16,
+        spans,
+        singers,
+        onProgress: (done, total) => emit({ type: "split_progress", done, total }),
+      });
+      const both = assignments.filter((item) => item.both).length;
+      emit({ type: "log", stage: "transcription", stream: "stdout", message: `singers: ${spans.length} phrases, ${singers} singers, ${both} for all, in ${((Date.now() - t1) / 1000).toFixed(1)}s` });
+      emit({ type: "stage", stage: "transcription", status: "completed", backend: "onnxruntime-node", device: "cpu" });
+      return {
+        schemaVersion: 1,
+        jobId: job.jobId,
+        status: "completed",
+        generatorId: job.generatorId,
+        generatorLabel: generator.label,
+        engineVersion: job.engineVersion || ENGINE_VERSION,
+        outputDir,
+        chartPath: null,
+        reportPath: null,
+        logPath: path.join(outputDir, "engine.log"),
+        splitSingers: { singers, assignments },
+        provenance: {
+          kind: "autochart-engine-onnx-split-singers",
+          jobPath,
+          generatorId: job.generatorId,
+          runtime: { platform: CURRENT_PLATFORM, backend: "onnxruntime-node", executionProvider: "cpu", cachedStages: demucsStage.cacheHit ? ["demucs"] : [] },
+        },
+        createdAt: Date.now(),
+      };
+    });
+  } catch (err) {
+    const failure = lifecycle.fail(err, activeStage);
+    return { ...failedEngineResult(job, jobPath, err, failure.stage), executionProvider: "cpu" };
   }
 }
 

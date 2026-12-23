@@ -124,6 +124,22 @@ export const MODEL_GENERATIONS = Object.freeze([
         line("vocals-small", msg("Small"), "S", "autochart.fretformer.v3-vocals-small-onnx", { label: "Vocals Small", about: msg("Faster, smaller"), packId: "vocals-small", downloadMb: 1950 }),
         line("vocals-large", msg("Large"), "L", "autochart.fretformer.v3-vocals-large-onnx", { label: "Vocals Large", about: msg("More accurate"), packId: "vocals-large", downloadMb: 2930, desktopOnly: true }),
       ]),
+    }), Object.freeze({
+      // Duets: not a chart model but a tool on the vocals takes (a line with
+      // no generator: Settings reads its pack's status). Desktop only.
+      id: "singer-split",
+      lines: Object.freeze([
+        line("singer-split", msg("Singer split"), "2", "", {
+          label: "Singer split",
+          about: msg("Splits a vocals take by singer, for duets (H1–H3)"),
+          packId: "singer-split",
+          downloadMb: 27,
+          fixed: true,
+          tool: true,
+          experimental: true,
+          desktopOnly: true,
+        }),
+      ]),
     })]),
   }),
 ]);

@@ -18,13 +18,6 @@
 //   AUTOCHART_STEMHQ_VOCALS   audio (default: the vocals model hears the SW
 //                             vocal itself) | mask (the vocal mel as a mask on
 //                             the mix, as with Melsplit)
-//   AUTOCHART_STEMHQ_VOCAL_SOURCE
-//                             vocals (default: the whole SW vocals stem) | lead
-//                             (the lead singer) | backing (the backing vocals):
-//                             the vocals model hears that part of the vocal,
-//                             from the tool's lead/backing split (split-vocals,
-//                             kept beside the separation in vocal_split/).
-//                             A job asks with job.separation.vocalSource.
 //   AUTOCHART_STEMHQ_DIR      the tool's folder (default <repo>/tools/autochart-stemhq)
 //   AUTOCHART_STEMHQ_PYTHON   its Python (default the folder's .venv)
 //
@@ -44,15 +37,6 @@ const TABLES_INFO_FILE = "tables.json";
 const MANIFEST_FORMAT = "autochart-stemhq";
 const MANIFEST_VERSION = 1;
 const EXIT_NOT_SET_UP = 3;
-// The lead/backing split of a separation's vocals stem (main.py split-vocals).
-const SPLIT_SUBDIR = "vocal_split";
-const SPLIT_MANIFEST_FILE = "vocalsplit.json";
-const SPLIT_FORMAT = "autochart-vocalsplit";
-const SPLIT_VERSION = 1;
-const SPLIT_STEMS = Object.freeze(["lead", "backing"]);
-// What the vocals model hears of an SW separation's vocal: all of it, or one
-// side of the split.
-const VOCAL_PARTS = Object.freeze(["vocals", "lead", "backing"]);
 
 function choice(env, key, allowed) {
   const raw = String(env[key] || "").trim().toLowerCase();
@@ -79,7 +63,7 @@ function toolPython(toolDir) {
   return path.join(toolDir, ".venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
 }
 
-function toolConfig(toolDir, env, adapter, vocals, vocalSource = "vocals") {
+function toolConfig(toolDir, env, adapter, vocals) {
   return {
     backend: "stemhq",
     toolDir,
@@ -87,17 +71,7 @@ function toolConfig(toolDir, env, adapter, vocals, vocalSource = "vocals") {
     python: path.resolve(env.AUTOCHART_STEMHQ_PYTHON || toolPython(toolDir)),
     adapter,
     vocals,
-    vocalSource,
   };
-}
-
-// The part of the vocal a job's vocals model hears (VOCAL_PARTS); the
-// environment, when it names one, overrides the job.
-function vocalSourceOf(job, env) {
-  const raw = String(env.AUTOCHART_STEMHQ_VOCAL_SOURCE || job?.separation?.vocalSource || "").trim().toLowerCase();
-  if (!raw) return "vocals";
-  if (!VOCAL_PARTS.includes(raw)) throw new Error(`The vocal source must be one of ${VOCAL_PARTS.join(", ")} (got ${raw})`);
-  return raw;
 }
 
 // The separation a job runs with, or null for the model's own (Melsplit).
@@ -111,14 +85,14 @@ function stemhqConfig(engineRoot, job = null, env = process.env) {
     }
     if (backend !== "stemhq") throw new Error(`AUTOCHART_SEPARATION must be melsplit, stemhq or roundtrip (got ${backend})`);
     const toolDir = path.resolve(env.AUTOCHART_STEMHQ_DIR || job?.separation?.toolDir || defaultToolDir(engineRoot));
-    return toolConfig(toolDir, env, choice(env, "AUTOCHART_STEMHQ_ADAPTER", ADAPTERS), choice(env, "AUTOCHART_STEMHQ_VOCALS", VOCAL_SOURCES), vocalSourceOf(job, env));
+    return toolConfig(toolDir, env, choice(env, "AUTOCHART_STEMHQ_ADAPTER", ADAPTERS), choice(env, "AUTOCHART_STEMHQ_VOCALS", VOCAL_SOURCES));
   }
   const requested = job?.separation && typeof job.separation === "object" ? job.separation : null;
   const jobBackend = String(requested?.backend || "").trim().toLowerCase();
   if (!jobBackend || jobBackend === "melsplit") return null;
   if (jobBackend !== "stemhq") throw new Error(`Unknown separation: ${jobBackend} (expected ${BACKENDS.join(" or ")})`);
   const toolDir = path.resolve(String(requested.toolDir || "") || env.AUTOCHART_STEMHQ_DIR || defaultToolDir(engineRoot));
-  return toolConfig(toolDir, env, APP_ADAPTER, APP_VOCALS, vocalSourceOf(job, env));
+  return toolConfig(toolDir, env, APP_ADAPTER, APP_VOCALS);
 }
 
 // Tools before 3.1.0 let audio-separator turn down any stem whose peak passed
@@ -167,37 +141,6 @@ function readSeparation(dir) {
   return { ...manifest, dir, files };
 }
 
-// A finished lead/backing split in dir, of this separation (same song, same
-// separation checkpoint, same vocals file and length), or null.
-function readVocalSplit(dir, separation) {
-  let manifest;
-  try {
-    manifest = JSON.parse(fs.readFileSync(path.join(dir, SPLIT_MANIFEST_FILE), "utf8"));
-  } catch {
-    return null;
-  }
-  if (manifest?.format !== SPLIT_FORMAT || manifest.version !== SPLIT_VERSION) return null;
-  if (!(Number(manifest.gain) > 0) || Number(manifest.frames) !== Number(separation.frames)) return null;
-  const source = manifest.source || {};
-  if (source.sha256 !== separation.source?.sha256) return null;
-  if (source.separationCheckpointSha256 !== (separation.model?.checkpointSha256 ?? null)) return null;
-  const vocals = separation.files?.vocals;
-  try {
-    if (!vocals || source.vocalsFile !== path.basename(vocals) || source.vocalsBytes !== fs.statSync(vocals).size) return null;
-  } catch {
-    return null;
-  }
-  const files = {};
-  for (const name of SPLIT_STEMS) {
-    const file = manifest.stems?.[name]?.file;
-    if (typeof file !== "string" || path.basename(file) !== file) return null;
-    const full = path.join(dir, file);
-    if (!fs.existsSync(full)) return null;
-    files[name] = full;
-  }
-  return { ...manifest, dir, files };
-}
-
 // What the stored tables were made from: tables made otherwise are made again.
 function tablesKey(separation, adapter, recipe) {
   return {
@@ -232,34 +175,6 @@ const PROGRESS_BAR = /\d+%\|/;
 // not kill children with their parent.
 // Resolves with the separation (readSeparation); rejects with the tool's error.
 function runSeparation(config, { input, outputDir, ffmpeg = null, onEvent = null, onLog = null }) {
-  outputDir = path.resolve(outputDir);
-  const args = ["separate", "--input", path.resolve(input), "--output-dir", outputDir];
-  if (ffmpeg) args.push("--ffmpeg", ffmpeg);
-  return runTool(config, args, {
-    what: "separation",
-    onEvent,
-    onLog,
-    result: () => readSeparation(outputDir),
-    missing: `${path.join(outputDir, MANIFEST_FILE)} is missing or invalid`,
-  });
-}
-
-// Runs `main.py split-vocals` on a finished separation: lead.flac and
-// backing.flac in <separation>/vocal_split/. Resolves with the split
-// (readVocalSplit); rejects with the tool's error (no lead/backing model:
-// "... is not in ...", code model_missing).
-function runVocalSplit(config, separation, { onEvent = null, onLog = null } = {}) {
-  const outputDir = path.join(separation.dir, SPLIT_SUBDIR);
-  return runTool(config, ["split-vocals", "--separation-dir", path.resolve(separation.dir)], {
-    what: "lead/backing split",
-    onEvent,
-    onLog,
-    result: () => readVocalSplit(outputDir, separation),
-    missing: `${path.join(outputDir, SPLIT_MANIFEST_FILE)} is missing or invalid`,
-  });
-}
-
-function runTool(config, commandArgs, { what, onEvent, onLog, result, missing }) {
   return new Promise((resolve, reject) => {
     if (!fs.existsSync(config.script)) {
       reject(new Error(`stemhq: ${config.script} not found: the BS-RoFormer SW tool is not in ${config.toolDir}`));
@@ -269,7 +184,9 @@ function runTool(config, commandArgs, { what, onEvent, onLog, result, missing })
       reject(new Error(`stemhq: no Python at ${config.python}. Run "python main.py setup" in ${config.toolDir} first.`));
       return;
     }
-    const args = [config.script, ...commandArgs, "--parent-pid", String(process.pid)];
+    outputDir = path.resolve(outputDir);
+    const args = [config.script, "separate", "--input", path.resolve(input), "--output-dir", outputDir, "--parent-pid", String(process.pid)];
+    if (ffmpeg) args.push("--ffmpeg", ffmpeg);
     const child = spawn(config.python, args, {
       cwd: config.toolDir,
       stdio: ["ignore", "pipe", "pipe"],
@@ -315,16 +232,14 @@ function runTool(config, commandArgs, { what, onEvent, onLog, result, missing })
     child.on("close", (code) => {
       if (stderrRest) logLine(stderrRest);
       if (code === 0 && done) {
-        const value = result();
-        if (value) resolve(value);
-        else reject(new Error(`stemhq: the tool finished but ${missing}`));
+        const separation = readSeparation(outputDir);
+        if (separation) resolve(separation);
+        else reject(new Error(`stemhq: the tool finished but ${path.join(outputDir, MANIFEST_FILE)} is missing or invalid`));
         return;
       }
       const hint = code === EXIT_NOT_SET_UP ? ` Run "python main.py setup" in ${config.toolDir}.` : "";
       const reason = lastError?.message || tail.slice(-3).join(" | ") || `exit code ${code}`;
-      const err = new Error(`stemhq: ${what} failed: ${reason}${hint}`);
-      err.code = lastError?.code || null;
-      reject(err);
+      reject(new Error(`stemhq: separation failed: ${reason}${hint}`));
     });
   });
 }
@@ -391,10 +306,6 @@ function checkTool(toolDir, { timeoutMs = 120000, env = process.env } = {}) {
         cudaAvailable: report.packages ? Boolean(report.packages.cuda) : null,
         problemCode: report.problemCode || null,
         ffmpeg: report.ffmpeg || null,
-        // The lead/backing model (split-vocals, for automatic harmonies):
-        // optional, so it never makes the tool not ready.
-        vocalSplitState: report.vocalSplit?.state || null,
-        vocalSplitReady: report.ready === true && report.vocalSplit?.state === "ok",
       });
     });
   });
@@ -410,12 +321,6 @@ module.exports = {
   STEM_SET_ID,
   STEM_CACHE_SUBDIR,
   BACKENDS,
-  VOCAL_PARTS,
-  SPLIT_SUBDIR,
-  SPLIT_MANIFEST_FILE,
-  SPLIT_STEMS,
-  readVocalSplit,
-  runVocalSplit,
   defaultToolDir,
   stemhqConfig,
   checkTool,

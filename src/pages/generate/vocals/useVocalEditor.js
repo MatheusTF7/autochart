@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { buildVocalTrack } from "../../../lib/chart/vocals.js";
+import { assignDuetPhrase, duetAssignmentsOf, duetPhrases, duetSingerCount } from "../../../../shared/duet.js";
 import { stripRichTextTags } from "../../../lib/play/yarg/utility/richTextUtils.js";
 import { applyLyricScript, isJapaneseText } from "../../../../shared/jaLyrics.js";
 import {
@@ -200,6 +201,34 @@ export default function useVocalEditor(project, parts, highwayRef, active) {
     });
     return true;
   }, [take, saveVocals, vocals.takes]);
+
+  // Duets: a take split by singer has a line a singer (shared/duet.js). Each
+  // of the editor's lines (by its first note) is found among the take's
+  // phrases, to say and change whose it is.
+  const duetSingers = duetSingerCount(doc);
+  const duetInfo = useMemo(() => {
+    if (!duetSingers) return null;
+    const list = duetPhrases(doc);
+    return { list, assignments: duetAssignmentsOf(doc, list) };
+  }, [doc, duetSingers]);
+  const duetIndexOf = useCallback((line) => {
+    if (!duetInfo || !line) return -1;
+    const tick = notes[line.first]?.[0];
+    return tick == null ? -1 : duetInfo.list.findIndex((phrase) => tick >= phrase.tick && tick < phrase.endTick);
+  }, [duetInfo, notes]);
+  const duet = duetInfo
+    ? {
+      singers: duetSingers,
+      // { singer, both } of an editor line, or null.
+      singerOf: (line) => duetInfo.assignments[duetIndexOf(line)] || null,
+      assign: (line, singer) => {
+        const index = duetIndexOf(line);
+        return index >= 0 && apply((d) => assignDuetPhrase(d, index, singer));
+      },
+      alone: Array.from({ length: duetSingers }, (_, singer) => duetInfo.assignments.filter((item) => !item.both && item.singer === singer).length),
+      both: duetInfo.assignments.filter((item) => item.both).length,
+    }
+    : null;
 
   useEffect(() => {
     if (active) return undefined;
@@ -1049,6 +1078,7 @@ export default function useVocalEditor(project, parts, highwayRef, active) {
     seek,
     seconds,
     ticks,
+    duet,
     canUndo: session.past.length > 0 && session.key === take?.id,
     canRedo: session.future.length > 0 && session.key === take?.id,
     undo: () => travel(true),

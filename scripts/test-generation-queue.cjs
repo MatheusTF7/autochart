@@ -49,7 +49,6 @@ async function main() {
   // Lookups for the song a project sends to sing without lyrics.
   let deltaLyricsRequests = 0;
   let stemhqReadyNow = false;
-  let vocalSplitReadyNow = false;
   // The SW setup (Settings) as main reports it: idle until step 16 runs one.
   let swSetupPhase = "idle";
   let win;
@@ -156,7 +155,7 @@ async function main() {
       ],
     }));
     // The BS-RoFormer SW tool: not set up until step 15 says it is.
-    ipcMain.handle("engine:stemhqStatus", () => ({ ready: stemhqReadyNow, vocalSplitReady: stemhqReadyNow && vocalSplitReadyNow }));
+    ipcMain.handle("engine:stemhqStatus", () => ({ ready: stemhqReadyNow }));
     ipcMain.handle("engine:stemhqSetupStatus", () => ({ phase: swSetupPhase, log: "" }));
     ipcMain.handle("engine:keepAwake", (_event, on) => {
       awake.push(on);
@@ -826,68 +825,6 @@ async function main() {
     await evaluate(`[...document.querySelectorAll(".separation-field [role=radio]")].find(b => b.textContent.trim() === "Melsplit").click()`);
     await evaluate('document.querySelector(".rail-item[title=Library]").click()');
     console.log("SW setup: a queued SW run waits for it and starts on SW passed");
-
-    // 17. Harmonies from a project (src/data/harmonies.js): a recipe with
-    // Vocals and Harmonies makes a lead run (V and H1) and a backing run (H2,
-    // H3), each hearing its part of the SW vocal, and fills those voices as
-    // the project page would. Without the lead/backing model the song makes
-    // Vocals alone. The panel's vocals settings pick them too.
-    vocalSplitReadyNow = true;
-    await evaluate(`window.__queueTest.loadStemhqStatus({ refresh: true }).then(() => true)`);
-    const sendHarmonies = () => evaluate(`(async () => {
-      const { queueProjectRecipe, getSongRecord } = window.__queueTest;
-      return queueProjectRecipe(await getSongRecord("delta"), {
-        parts: { vocals: { generatorId: "autochart.fretformer.v3-vocals-large-onnx", difficulties: ["expert"], controls: {}, separation: "stemhq", voices: ["vocals", "harmonies"] } },
-        lyrics: "none",
-      });
-    })()`);
-    const jobsBeforeHarmonies = jobs.length;
-    assert.deepEqual(await sendHarmonies(), { ok: true }, "the harmonies recipe wasn't taken");
-    await expectJobs(jobsBeforeHarmonies + 1, "the lead run");
-    const leadJob = jobs[jobsBeforeHarmonies].payload;
-    assert.equal(leadJob.part, "vocals");
-    assert.deepEqual(leadJob.separation, { backend: "stemhq", vocalSource: "lead" }, "the lead run hears the lead vocal");
-    assert.deepEqual(leadJob.voiceTargets, ["vocals", "harm1"], "the lead run's voices");
-    assert.equal(leadJob.voiceFillEmpty, undefined, "a project's harmonies fill only empty voices");
-    assert.equal(leadJob.generation.vocalSource, "lead", "the lead take's settings");
-    const storedVoices = await evaluate(`JSON.parse(localStorage.getItem("autochart.generationQueue.v2")).items.find(i => i.songId === "delta").runs.map(r => r.voice || "")`);
-    assert.deepEqual(storedVoices, ["lead", "backing"], "the queue keeps each run's voice");
-    finish(jobs[jobsBeforeHarmonies]);
-    await expectJobs(jobsBeforeHarmonies + 2, "the backing run");
-    const backingJob = jobs[jobsBeforeHarmonies + 1].payload;
-    assert.deepEqual(backingJob.separation, { backend: "stemhq", vocalSource: "backing" }, "the backing run hears the backing vocals");
-    assert.deepEqual(backingJob.voiceTargets, ["harm2", "harm3"], "the backing run's voices");
-    finish(jobs[jobsBeforeHarmonies + 1]);
-    await waitFor(() => evaluate(`!window.__queueTest.getQueue().running`), "the harmonies runs done");
-    const harmonized = (await song("delta")).parts.vocals;
-    const takeOf = (jobId) => harmonized.takes.find((take) => take.id === `gen_${jobId.replaceAll("-", "")}`)?.id || harmonized.takes.find((take) => String(take.id).includes(jobId.replaceAll("-", "")))?.id;
-    const leadTake = takeOf(leadJob.jobId);
-    const backingTake = takeOf(backingJob.jobId);
-    assert.ok(leadTake && backingTake, "the harmonies takes");
-    // The sample take sings one voice: no H3.
-    assert.deepEqual(harmonized.voiceSlots, { vocals: leadTake, harm1: leadTake, harm2: backingTake, harm3: "" }, "the voices the runs filled");
-    // Without the lead/backing model: Vocals alone.
-    vocalSplitReadyNow = false;
-    await evaluate(`window.__queueTest.loadStemhqStatus({ refresh: true }).then(() => true)`);
-    const jobsWithoutSplit = jobs.length;
-    assert.deepEqual(await sendHarmonies(), { ok: true }, "the recipe without the model wasn't taken");
-    await expectJobs(jobsWithoutSplit + 1, "the vocals run without the model");
-    assert.deepEqual(jobs[jobsWithoutSplit].payload.separation, { backend: "stemhq" }, "Vocals alone hear the whole vocal");
-    assert.equal(jobs[jobsWithoutSplit].payload.voiceTargets, undefined, "Vocals alone fill the usual slots");
-    finish(jobs[jobsWithoutSplit]);
-    await waitFor(() => evaluate(`!window.__queueTest.getQueue().running`), "the vocals run done");
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    assert.equal(jobs.length, jobsWithoutSplit + 1, "a harmonies run ran without the model");
-    // The panel's vocals settings.
-    await waitFor(() => evaluate(`Boolean(${gearOf("vocals")}) && !${gearOf("vocals")}.disabled`), "the vocals gear for the voices");
-    await evaluate(`${gearOf("vocals")}.click()`);
-    await waitFor(() => evaluate(`Boolean(document.querySelector(".q-part-pop .queue-voices"))`), "the voices in vocals' settings");
-    await evaluate(`[...document.querySelectorAll(".q-part-pop .queue-voices button")].find(b => b.textContent.trim() === "Harmonies").click()`);
-    await waitFor(() => evaluate(`JSON.stringify(window.__queueTest.getQueue().settings.parts.vocals.voices) === '["vocals","harmonies"]'`), "Harmonies picked in the panel");
-    assert.match(await evaluate(`document.querySelector(".q-part-pop .queue-voices small")?.textContent || ""`), /lead\/backing model/, "the panel says why harmonies can't run");
-    await evaluate(`[...document.querySelectorAll(".q-part-pop .queue-voices button")].find(b => b.textContent.trim() === "Harmonies").click()`);
-    await evaluate(`document.querySelector(".q-part-pop .q-pop-close").click()`);
-    console.log("harmonies: a project's lead and backing runs, their voices, Vocals alone without the model, the panel's pick passed");
 
     stemhqReadyNow = false;
     await evaluate(`window.__queueTest.loadStemhqStatus({ refresh: true }).then(() => true)`);

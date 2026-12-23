@@ -211,9 +211,6 @@ async function startChart(input) {
     versionName: input.versionName,
     parentVersionId: input.parentVersionId,
     replaceFinal: Boolean(input.replaceFinal),
-    // A harmonies run: the voice destinations its vocals take fills
-    // (src/data/harmonies.js, shared/partTake.js).
-    ...(Array.isArray(input.voiceTargets) ? { voiceTargets: input.voiceTargets, ...(input.voiceFillEmpty ? { voiceFillEmpty: true } : {}) } : {}),
     // A queue run: a song marked reviewed keeps its slots (electron/generatedTake.cjs).
     ...(input.keepReviewedSlots ? { keepReviewedSlots: true } : {}),
     // "drums", "bass" or "vocals": the take is saved in that part of the song
@@ -297,6 +294,49 @@ export async function alignLyrics(input) {
       title: input.metadata?.title,
       alignLyrics: input.alignLyrics,
     });
+  });
+}
+
+export function canSplitSingers() {
+  return Boolean(hasElectronEngine() && electronEngine()?.splitSingers);
+}
+
+/**
+ * Duets: which singer sings each phrase of a vocals take, heard on the
+ * song's vocal by the speaker model. Nothing is saved; the project page
+ * makes the duet take (shared/duet.js).
+ * @param {{ audioSource: object, audioFile?: Blob, generatorId: string, separation?: object, splitSingers: { spans: { start: number, end: number }[], singers: number }, jobId?: string }} input
+ * @returns {Promise<{ jobId: string, status: string, splitSingers?: { singers: number, assignments: { singer: number, both: boolean, margin: number }[] } }>}
+ */
+export async function splitSingers(input) {
+  if (!canSplitSingers()) throw new Error("Splitting singers requires the Electron app.");
+  return projectTurn(input.jobId, () => startSingerSplit(input));
+}
+
+// The Library queue's split of the take its vocals run just made: the queue's
+// own turn, as its chart runs are (generateQueueChart).
+export function splitQueueSingers(input) {
+  if (!canSplitSingers()) return Promise.reject(new Error("Splitting singers requires the Electron app."));
+  const run = startSingerSplit(input);
+  const held = run.catch(() => {}).then(() => {
+    if (queueSong === held) queueSong = null;
+  });
+  queueSong = held;
+  return run;
+}
+
+async function startSingerSplit(input) {
+  const audio = await audioPayloadFromInput(input);
+  return electronEngine().splitSingers({
+    jobId: input.jobId,
+    generatorId: input.generatorId,
+    audio,
+    // The phrases are on the song's own clock: no lead-in.
+    sourceTransform: null,
+    ...(input.separation ? { separation: input.separation } : {}),
+    metadata: input.metadata,
+    title: input.metadata?.title,
+    splitSingers: input.splitSingers,
   });
 }
 

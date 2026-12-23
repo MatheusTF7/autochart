@@ -2037,6 +2037,7 @@ button.q-pt:hover { background: color-mix(in srgb, var(--text) 15%, transparent)
 .model-badge.fretformer-3-drums { background: linear-gradient(135deg, var(--fret-r), var(--fret-y)); }
 .model-badge.vocals-large,
 .model-badge.vocals-small { background: linear-gradient(135deg, var(--purple-bri), var(--fret-r)); }
+.model-badge.singer-split { background: linear-gradient(135deg, var(--purple-bri), var(--fret-g)); }
 .model-badge.stemhq { background: var(--purple-bri); }
 .model-row-name { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
 .model-row-name b { min-width: 0; font-size: var(--fs-base); font-weight: 700; color: var(--text); }
@@ -4885,6 +4886,25 @@ video.bg-layer {
   font-size: var(--fs-xs);
   font-weight: 700;
   line-height: 1.35;
+}
+
+/* Duets: the vocals console's singer pick and its model download. */
+.voices-field .field-line .ms-info {
+  margin-right: auto;
+}
+.voices-field .model-plate-warning .voices-download {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.voices-field .model-plate-warning .voices-download:disabled {
+  cursor: default;
+  text-decoration: none;
+  opacity: .7;
 }
 
 .variant-field {
@@ -9142,6 +9162,11 @@ html.is-dragging-take * { cursor: grabbing !important; }
 .vedit-tools .insp-note-delete { grid-column: auto; }
 .vedit-rest-btn { width: 100%; justify-content: center; }
 .vedit-rest-btn svg { width: 14px; height: 14px; }
+/* Duets: the singers card (who sings the line, or the split). */
+.vedit-singers { display: flex; flex-direction: column; gap: 8px; }
+.vedit-singers-sum { margin: 0; color: var(--text-dim); font-size: var(--fs-xs); font-weight: 600; }
+.vedit-singers-pick { width: 100%; }
+.vedit-singers-note { color: var(--text-faint); font-size: var(--fs-xs); line-height: 1.35; }
 .vedit-lyrics-row { display: flex; align-items: center; gap: 12px; }
 .vedit-lyrics-count { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .vedit-lyrics-count b { font: 700 var(--fs-lg) var(--font-display); color: var(--text); line-height: 1.1; }
@@ -9796,11 +9821,7 @@ html.is-dragging-take * { cursor: grabbing !important; }
 .queue-separation { display: flex; flex-direction: column; gap: 6px; }
 .queue-separation .field-line { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .queue-separation .field-line small { color: var(--text-dim); font-size: var(--fs-xs); }
-.queue-voices { display: flex; flex-direction: column; gap: 6px; }
-.queue-voices .field-line { display: flex; align-items: center; gap: 6px; }
-.queue-voices small { color: var(--text-dim); font-size: var(--fs-xs); }
-.queue-voices small.warn { color: var(--amber-fg); }
-.queue-separation .seed-mode, .queue-voices .seed-mode { margin: 0; }
+.queue-separation .seed-mode { margin: 0; }
 /* Rock Band pack picker */
 .rb-pack-sheet { width: min(520px, calc(100vw - 24px)); }
 .rb-pack-sheet .ms-head > div { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }

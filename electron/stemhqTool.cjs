@@ -115,106 +115,6 @@ function modelInventory(dir, sizes = MODEL_SIZES) {
   return { downloaded, partial: !downloaded && bytes > 0, bytes, files };
 }
 
-// The lead/backing model (tools/autochart-stemhq KARAOKE_FILES; keep both in
-// step): the karaoke checkpoint split-vocals runs, for automatic harmonies.
-// Its config ships with the tool.
-const KARAOKE_SIZES = Object.freeze({ "bs_roformer_karaoke_frazer_becruily.ckpt": 204436907 });
-const KARAOKE_FILES = Object.freeze(Object.keys(KARAOKE_SIZES));
-function vocalSplitInventory(dir, sizes = KARAOKE_SIZES) {
-  const name = KARAOKE_FILES[0];
-  let bytes = 0;
-  try {
-    const stat = fs.statSync(path.join(dir, "models", name));
-    if (stat.isFile()) bytes = stat.size;
-  } catch { /* missing */ }
-  const downloaded = bytes === sizes[name];
-  return { name, bytes, expectedBytes: sizes[name], downloaded, partial: !downloaded && bytes > 0 };
-}
-
-// Downloads the lead/backing model (main.py fetch-vocal-split, in the
-// tool's environment: the library fetches it from its own sources, the tool
-// checks it by sha256 and loads it once on the GPU). One at a time, never
-// during an SW setup. onLine gets the tool's log, a line at a time. Resolves
-// { fetched: true }; rejects with the tool's error (code: download,
-// model_invalid, cuda...).
-let fetchingSplit = false;
-function fetchVocalSplitRunning() {
-  return fetchingSplit;
-}
-async function fetchVocalSplit(settings = {}, { isBusy = () => setup.snapshot().phase === "running", launch = spawn, onLine = null } = {}) {
-  if (fetchingSplit) throw new Error("The lead/backing model is already downloading.");
-  if (isBusy()) throw new Error("Wait for SW preparation or generation to finish before downloading the lead/backing model.");
-  const dir = toolDir(settings);
-  const script = path.join(dir, "main.py");
-  const python = path.join(dir, ".venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
-  if (!fs.existsSync(script) || !fs.existsSync(python)) {
-    const error = new Error("Prepare the SW environment first: the lead/backing model runs in it.");
-    error.code = "not-set-up";
-    throw error;
-  }
-  fetchingSplit = true;
-  try {
-    return await new Promise((resolve, reject) => {
-      const child = launch(python, [script, "fetch-vocal-split", "--parent-pid", String(process.pid)], {
-        cwd: dir,
-        windowsHide: true,
-        stdio: ["ignore", "pipe", "pipe"],
-        env: { ...process.env, PYTHONUNBUFFERED: "1", PYTHONIOENCODING: "utf-8" },
-      });
-      let rest = "";
-      let failure = null;
-      let tail = "";
-      child.stdout.on("data", (chunk) => {
-        const lines = (rest + chunk).split(/\r?\n/);
-        rest = lines.pop();
-        for (const line of lines) {
-          try {
-            const event = JSON.parse(line);
-            if (event?.type === "error") failure = event;
-          } catch { /* not an event */ }
-        }
-      });
-      child.stderr.on("data", (chunk) => {
-        tail = (tail + chunk).slice(-4000);
-        for (const line of String(chunk).split(/[\r\n]+/)) if (line.trim() && !/\d+%\|/.test(line)) onLine?.(line.trim());
-      });
-      child.once("error", reject);
-      child.once("close", (code) => {
-        if (code === 0) {
-          resolve({ fetched: true });
-          return;
-        }
-        const error = new Error(failure?.message || tail.trim().split(/\r?\n/).pop() || `The lead/backing model download exited with code ${code}.`);
-        error.code = failure?.code || "download";
-        reject(error);
-      });
-    });
-  } finally {
-    fetchingSplit = false;
-    forgetStatus();
-  }
-}
-
-// The lead/backing checkpoint only (its config is the tool's own): links are
-// refused, the SW model, the environment and song caches stay.
-async function removeVocalSplit(settings = {}, { isBusy = () => setup.snapshot().phase === "running" } = {}) {
-  if (isBusy() || fetchingSplit) throw new Error("Wait for SW preparation, a download or generation to finish before removing the lead/backing model.");
-  const dir = toolDir(settings);
-  const models = path.join(dir, "models");
-  for (const target of [dir, models, ...KARAOKE_FILES.map((name) => path.join(models, name))]) {
-    try {
-      const stat = fs.lstatSync(target);
-      if (stat.isSymbolicLink()) throw new Error(`Refusing to remove the lead/backing model through a link: ${target}`);
-    } catch (error) { if (error.code !== "ENOENT") throw error; }
-  }
-  for (const name of KARAOKE_FILES) {
-    try { fs.unlinkSync(path.join(models, name)); }
-    catch (error) { if (error.code !== "ENOENT") throw error; }
-  }
-  forgetStatus();
-  return { removed: true };
-}
-
 // Settings' view of the tool. Opening the page reads the kept answer (the
 // check imports torch); refresh (Check again, Diagnostics) asks again. A
 // folder without the tool that nobody configured is a packaged build or a
@@ -230,8 +130,6 @@ async function inspectTool(settings = {}, { refresh = false, runFile, check = st
     installed ? hardware(settings) : {},
   ]);
   const model = modelInventory(dir, modelSizes);
-  // The lead/backing model: its file, and the tool's check of it.
-  const vocalSplit = { ...vocalSplitInventory(dir), state: status.vocalSplitState || null, ready: status.vocalSplitReady === true, fetching: fetchingSplit };
   const environmentPresent = fs.existsSync(path.join(dir, ".venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python"));
   let freeBytes = null;
   let writable = false;
@@ -246,7 +144,7 @@ async function inspectTool(settings = {}, { refresh = false, runFile, check = st
   const nvidia = Boolean(device.nvidia?.detected);
   const enoughSpace = freeBytes == null ? null : freeBytes >= requiredBytes;
   return {
-    ...status, toolDir: dir, configured, model, vocalSplit, environmentPresent, python, freeBytes, requiredBytes, writable, platformSupported, nvidia,
+    ...status, toolDir: dir, configured, model, environmentPresent, python, freeBytes, requiredBytes, writable, platformSupported, nvidia,
     gpu: status.gpu || device.nvidia?.gpus?.map((gpu) => gpu.name).join(", ") || null,
     enoughSpace,
     // No GPU detected and little free space are warnings, not locks: the
@@ -282,8 +180,7 @@ async function removeModel(settings = {}, { isBusy = () => setup.snapshot().phas
 // is the way in. `main.py import` checks the file by size and sha256 while it
 // copies it into models/ under the name the library loads, and writes the
 // tool's own config. The path comes from main's file dialog, never from the
-// renderer. Resolves { imported: true, model } (model: "sw", or "vocal-split"
-// for the lead/backing checkpoint, which the tool also takes); rejects with the tool's error code
+// renderer. Resolves { imported: true }; rejects with the tool's error code
 // (model_invalid: not the SW checkpoint; python: no interpreter found).
 let importing = false;
 function importRunning() {
@@ -321,7 +218,6 @@ async function importModel(settings = {}, checkpoint, {
       let rest = "";
       let stderr = "";
       let failure = null;
-      let imported = "sw";
       child.stdout.on("data", (chunk) => {
         const lines = (rest + chunk).split(/\r?\n/);
         rest = lines.pop();
@@ -329,7 +225,6 @@ async function importModel(settings = {}, checkpoint, {
           try {
             const event = JSON.parse(line);
             if (event?.type === "error") failure = event;
-            if (event?.type === "done" && event.model) imported = event.model;
           } catch { /* not an event */ }
         }
       });
@@ -337,7 +232,7 @@ async function importModel(settings = {}, checkpoint, {
       child.once("error", reject);
       child.once("close", (code) => {
         if (code === 0) {
-          resolve({ imported: true, model: imported });
+          resolve({ imported: true });
           return;
         }
         const lastLine = stderr.trim().split(/\r?\n/).pop() || "";
@@ -361,13 +256,7 @@ function jobSeparation(requested, settings = {}) {
     throw new Error(`Unknown separation: ${backend} (expected ${stemhq.BACKENDS.join(" or ")}).`);
   }
   if (setup.snapshot().phase === "running") throw new Error("Wait for SW preparation to finish before separating.");
-  // The part of the vocal a vocals run hears: the lead singer or the backing
-  // vocals, from the tool's lead/backing split (engine/lib/stemhq.cjs).
-  const vocalSource = String(requested?.vocalSource || "").trim().toLowerCase();
-  if (vocalSource && !stemhq.VOCAL_PARTS.includes(vocalSource)) {
-    throw new Error(`Unknown vocal source: ${vocalSource} (expected ${stemhq.VOCAL_PARTS.join(", ")}).`);
-  }
-  return { backend, toolDir: toolDir(settings), ...(vocalSource && vocalSource !== "vocals" ? { vocalSource } : {}) };
+  return { backend, toolDir: toolDir(settings) };
 }
 
 // A finished SW separation in dir (a stem set's stemDir): its stem files and
@@ -511,4 +400,4 @@ function setupChangePayload(snapshot) {
 }
 
 const setup = createSetupController();
-module.exports = { toolDir, stemhqStatus, forgetStatus, forgetEnvironment, jobSeparation, separatedStems, STEM_SET, setup, createSetupController, setupChangePayload, inspectTool, removeModel, importModel, importRunning, modelInventory, MODEL_SIZES, vocalSplitInventory, KARAOKE_SIZES, fetchVocalSplit, fetchVocalSplitRunning, removeVocalSplit };
+module.exports = { toolDir, stemhqStatus, forgetStatus, forgetEnvironment, jobSeparation, separatedStems, STEM_SET, setup, createSetupController, setupChangePayload, inspectTool, removeModel, importModel, importRunning, modelInventory, MODEL_SIZES };

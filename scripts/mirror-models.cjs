@@ -40,7 +40,7 @@ function parseArgs(argv) {
 function repoBaseUrl(catalog, repoName) {
   const repo = catalog.repos?.[repoName];
   if (!repo?.revision) return null;
-  // An upstream's GitHub repo (Basic Pitch), at its pinned commit.
+  // An upstream's GitHub repo, at its pinned commit.
   if (repo.github) return `${GITHUB_RAW_URL}/${repo.github}/${repo.revision}`;
   if (!repo.hub) return null;
   return `${HUB_URL}/${repo.hub}/resolve/${repo.revision}`;

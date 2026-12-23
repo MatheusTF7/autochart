@@ -25,6 +25,6 @@ module.exports = {
   ...require("./lyricsAlign.mjs"),
   ...require("./resample.mjs"),
   ...require("./songMap.mjs"),
-  ...require("./harmonyPitch.mjs"),
+  ...require("./singerSplit.mjs"),
   ...require("./pipeline.mjs"),
 };

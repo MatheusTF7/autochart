@@ -11,10 +11,12 @@ import {
   takesSeparationChoice,
 } from "../../data/separationChoice.js";
 import { useStemhqStatus } from "../../hooks/useStemhqStatus.js";
+import { DUET_INFO, VOICE_COUNTS, VOICE_LABELS, pickedVoices, rememberVoices, singerSplitPack, subscribeVoices } from "../../data/duet.js";
+import { scanModelSetup } from "../../services/modelSetup.js";
+import { canSplitSingers } from "../../services/generation.js";
 import { PART_BY_ID } from "../../data/modelFamilies.js";
 import { I } from "../../icons.jsx";
 import { t } from "../../i18n/index.js";
-import { HARMONIES_HELP, VOICE_PARTS, harmoniesAvailability, normalVoicePicks, toggleVoicePick } from "../../data/harmonies.js";
 import {
   queuePartGenerator,
   queuePartStyle,
@@ -44,6 +46,23 @@ export function useSeparationPick(part) {
   return pick;
 }
 
+// Duets: the vocals singer pick, shared with the vocals console, and whether
+// the singer split model is on this computer (null while that's checked).
+function useVoicesPick(on) {
+  const [pick, setPick] = useState(() => pickedVoices());
+  const [ready, setReady] = useState(null);
+  useEffect(() => subscribeVoices(setPick), []);
+  useEffect(() => {
+    if (!on) return undefined;
+    let live = true;
+    scanModelSetup()
+      .then((scan) => { if (live) setReady(Boolean(singerSplitPack(scan?.scan || scan)?.ready)); })
+      .catch(() => { if (live) setReady(false); });
+    return () => { live = false; };
+  }, [on]);
+  return { pick, ready };
+}
+
 export default function PartSettingsPopover({ part, queue, anchor = null, onClose }) {
   const ref = useRef(null);
   const cfg = queue.settings.parts[part];
@@ -54,15 +73,10 @@ export default function PartSettingsPopover({ part, queue, anchor = null, onClos
   const stemhqStatus = useStemhqStatus();
   const separationOffered = queuePartSeparationOffered(part, queue, stemhqStatus);
   const separation = useSeparationPick(part);
+  const voicesOffered = part === "vocals" && canSplitSingers();
+  const voices = useVoicesPick(voicesOffered);
   const style = queuePartStyle(part, queue);
   const allAuto = style.every(({ value }) => value === "auto");
-  // Vocals / Harmonies, as in the vocals console (src/data/harmonies.js): a
-  // model's vocals only (timed lyrics have none).
-  const voicesOffered = part === "vocals" && cfg.mode !== "timed" && Boolean(generator);
-  const voices = normalVoicePicks(cfg.voices);
-  const harmonies = voicesOffered && voices.includes("harmonies")
-    ? harmoniesAvailability({ separation: separationOffered ? separation : "", status: stemhqStatus })
-    : null;
 
   useEffect(() => {
     const onKey = (event) => {
@@ -124,31 +138,34 @@ export default function PartSettingsPopover({ part, queue, anchor = null, onClos
         )}
 
         {voicesOffered && (
-          <div className="queue-voices">
+          <div className="queue-separation queue-voices">
             <div className="field-line">
-              <span className="queue-style-label" id="q-voices">{t("Voices")}</span>
-              <i className="ms-info" role="img" aria-label={t(HARMONIES_HELP)} title={t(HARMONIES_HELP)}><I.info /></i>
+              <span className="queue-style-label" id="q-voices">{t("Singers")}</span>
+              <i className="ms-info" role="img" aria-label={t(DUET_INFO)} title={t(DUET_INFO)}>
+                <I.info />
+              </i>
+              <small>{voices.pick > 1 ? t("Split by singer after the run") : t("One vocal line")}</small>
             </div>
-            <div className="seed-mode" role="group" aria-labelledby="q-voices">
-              {VOICE_PARTS.map((option) => {
-                const on = voices.includes(option.id);
-                return (
-                  <button
-                    key={option.id}
-                    type="button"
-                    aria-pressed={on}
-                    className={on ? "active" : ""}
-                    onClick={() => setQueuePartSettings(part, { voices: toggleVoicePick(voices, option.id) })}
-                    disabled={running}
-                  >
-                    {t(option.name)}
-                  </button>
-                );
-              })}
+            <div className="seed-mode" role="radiogroup" aria-labelledby="q-voices">
+              {VOICE_COUNTS.map((count) => (
+                <button
+                  key={count}
+                  type="button"
+                  role="radio"
+                  aria-checked={voices.pick === count}
+                  className={voices.pick === count ? "active" : ""}
+                  onClick={() => rememberVoices(count)}
+                  disabled={running}
+                >
+                  {t(VOICE_LABELS[count])}
+                </button>
+              ))}
             </div>
-            {harmonies && (harmonies.available
-              ? <small>{t("Slower: the vocal is split into lead and backing once per song (about a minute), then the vocals model runs on each.")}</small>
-              : <small className="warn">{t(harmonies.reason)} {t("Songs make Vocals only until then.")}</small>)}
+            {voices.pick > 1 && voices.ready === false && (
+              <p className="model-plate-warning" role="status">
+                {t("The singer split needs its model. Download it in Settings → Models.")}
+              </p>
+            )}
           </div>
         )}
 

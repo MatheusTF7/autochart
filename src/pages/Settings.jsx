@@ -44,7 +44,6 @@ import { SITE_LINKS } from "../data/siteLinks.js";
 import { electronPlatform, isWebApp } from "../services/runtimeBridge.js";
 import { useStemhqManagement } from "../hooks/useStemhqManagement.js";
 import { StemhqModel, StemhqDiagnostics } from "../components/StemhqModels.jsx";
-import { PITCH_PACK_ID } from "../data/harmonies.js";
 import StorageSettings from "../components/StorageSettings.jsx";
 import { playCountInPreview, stopCountInPreview } from "../services/countInPreview.js";
 
@@ -677,8 +676,11 @@ export default function Settings() {
   const messageTone = typeof message === "object" ? message.tone : "success";
 
   const familyAction = (family) => {
-    const status = (web ? webFamilyStatus : familyStatus)(family, generatorsById, manifestLoaded);
     const pack = (setup?.packs || []).find((item) => item.id === family.packId);
+    // A tool line (the singer split) has no generator: its pack says.
+    const status = family.tool
+      ? !setup ? "checking" : pack?.status === "ready" ? "ready" : pack?.status === "corrupt" || pack?.status === "partial" ? "repair" : "missing"
+      : (web ? webFamilyStatus : familyStatus)(family, generatorsById, manifestLoaded);
     const downloadable = web || Boolean(pack && pack.downloadable !== false);
     const size = web
       ? webDownloadSize(family, generatorsById)
@@ -750,7 +752,7 @@ export default function Settings() {
 
   // Without a manifest to ask (loading, or no engine) every desktop model is listed.
   const listedLine = (line) => !(web && line.desktopOnly)
-    && (generators.length ? generatorsById.has(line.generatorId) : !web);
+    && (line.tool || (generators.length ? generatorsById.has(line.generatorId) : !web));
   const lineName = (line) => (line.name ? t(line.name) : line.shortLabel);
   const vocalsGeneratorId = partGeneratorFrom(generators, "vocals", settings.defaultVocalsGeneratorId)?.id;
 
@@ -998,13 +1000,7 @@ export default function Settings() {
 
             <div className="model-list">
               {MODEL_GENERATIONS.map(modelGroup)}
-              {!web && <StemhqModel management={stemhq} settings={settings} busy={Boolean(busy)} onChange={(patch) => void updateModelPreference(patch)} pitch={{
-                pack: (setup?.packs || []).find((item) => item.id === PITCH_PACK_ID) || null,
-                installing: busy === `installing-${PITCH_PACK_ID}`,
-                removing: busy === `removing-${PITCH_PACK_ID}`,
-                install: () => void installModels({ id: PITCH_PACK_ID, packId: PITCH_PACK_ID }),
-                remove: () => void removeDownloads({ packId: PITCH_PACK_ID }, t("Remove Basic Pitch? Harmonies then keep the backing vocals in one voice (H2, no H3). Your charts stay.")),
-              }} />}
+              {!web && <StemhqModel management={stemhq} settings={settings} busy={Boolean(busy)} onChange={(patch) => void updateModelPreference(patch)} />}
             </div>
 
             {(busy.startsWith("installing-") || installProgress) && <InstallProgress progress={installProgress} />}

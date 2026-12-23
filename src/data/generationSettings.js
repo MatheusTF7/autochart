@@ -715,9 +715,6 @@ function generationDisplayParts(generation, { compact = false, generator = null 
   if (difficulty) parts.push(t(getGenerationDifficulty(difficulty).name));
   // Stems from the BS-RoFormer SW tool (a proper name, the same in every language).
   if (generation.separation === "stemhq") parts.push(compact ? "SW" : "BS-RoFormer SW");
-  // A harmonies run's part of the vocal (src/data/harmonies.js).
-  if (generation.vocalSource === "lead") parts.push(t("Lead vocal"));
-  if (generation.vocalSource === "backing") parts.push(t("Backing vocals"));
   if (allowsSampling && (generation.presetName !== "Standard" || preset.id !== "standard")) {
     parts.push(t(generation.presetName || preset.name));
   }

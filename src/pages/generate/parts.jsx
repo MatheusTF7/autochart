@@ -5,6 +5,7 @@ import { buildVocalTrack, vocalNoteCount } from "../../lib/chart/vocals.js";
 import { applyLyricScript } from "../../../shared/jaLyrics.js";
 import { songSectionList, vocalSlotIds, vocalSlotLine, voiceSlotsWithTake, VOCAL_SLOT_ORDER } from "../../../shared/partTracks.js";
 import { versionLeadInMs } from "../../../shared/projectFile.js";
+import { refreshDuetLines } from "../../../shared/duet.js";
 import { DIFF } from "../../data/difficultyMetadata.js";
 import { GENERATION_DIFFICULTIES } from "../../data/generationSettings.js";
 import { t } from "../../i18n/index.js";
@@ -261,9 +262,10 @@ function usePartTakes(project, part, imported, importedLeadInMs = 0) {
     // came from stays as it was, as on guitar) and moves the final slots the
     // source held onto it; later ones change that copy. Returns the edited
     // take's id. `extra`: more of the part to save with it.
-    saveVocals: (take, vocals, extra = null) => savePartEdit(take, {
-      noteCount: vocals.lines?.[0]?.notes?.filter((note) => note[3] !== "+").length || 0,
-      patch: () => ({ vocals }),
+    // A duet take's singer lines follow its edited lead line (shared/duet.js).
+    saveVocals: (take, edited, extra = null) => savePartEdit(take, {
+      noteCount: edited.lines?.[0]?.notes?.filter((note) => note[3] !== "+").length || 0,
+      patch: () => ({ vocals: refreshDuetLines(edited) }),
       extra,
     }),
     // A drum or bass take's new `.chart` text (an imported take's copy holds

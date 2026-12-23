@@ -141,8 +141,7 @@ export function recipeRunControls(recipePart, { part = "guitar", generator = nul
 
 // One part of a recipe: the console's controls as plain values (a recipe is
 // kept with the queue, in localStorage), its difficulties in slot order.
-// voices: the vocals console's Vocals / Harmonies picks (src/data/harmonies.js).
-export function recipePart({ generator, controls, difficulties, separationPick = "", voices = null }) {
+export function recipePart({ generator, controls, difficulties, separationPick = "", voices = 1 }) {
   const plain = {};
   for (const [key, value] of Object.entries(controls || {})) {
     if (value == null || ["string", "number", "boolean"].includes(typeof value)) plain[key] = value;
@@ -154,6 +153,7 @@ export function recipePart({ generator, controls, difficulties, separationPick =
     difficulties: FINAL_SLOT_ORDER.filter((difficulty) => asked.includes(difficulty) && supported.includes(difficulty)),
     controls: plain,
     separation: separationPick || "",
-    ...(Array.isArray(voices) && voices.length ? { voices: [...voices] } : {}),
+    // Vocals: how many singers the take is split into (src/data/duet.js).
+    ...(voices > 1 ? { voices } : {}),
   };
 }

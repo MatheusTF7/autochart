@@ -1965,6 +1965,45 @@ async function alignLyrics(userDataPath, sender, payload, options = {}) {
   });
 }
 
+// Duets: which singer sings each phrase of a vocals take. The renderer sends
+// the take's phrases (seconds on the song's clock) and the number of singers;
+// nothing is saved here, the project page makes the duet take.
+function splitSingersRequest(value, plainObject) {
+  const request = plainObject(value);
+  const spans = (Array.isArray(request.spans) ? request.spans : []).slice(0, 8192).map((span) => ({
+    start: Number(span?.start),
+    end: Number(span?.end),
+  })).filter((span) => Number.isFinite(span.start) && Number.isFinite(span.end) && span.start >= 0 && span.end >= span.start);
+  if (spans.length < 2) throw new Error("The take has too few phrases to split.");
+  const singers = Math.max(2, Math.min(3, Math.round(Number(request.singers) || 2)));
+  return { spans, singers };
+}
+
+async function splitSingers(userDataPath, sender, payload, options = {}) {
+  const ts = await loadTranscriberSettings();
+  return runEngineJob(userDataPath, sender, payload, options, {
+    commandName: "split-singers",
+    jobLabel: "Singer split",
+    failureLabel: "Singer split",
+    missingAudioMessage: "Choose path-backed audio before splitting singers.",
+    returnCanceled: true,
+    resolveSettings: (_jobPayload, jobOptions) => jobOptions.settings || {},
+    buildJob: async ({ baseJob, cachedAudio, settings }) => ({
+      job: {
+        ...baseJob,
+        demucsWorkspace: await demucsWorkspaceForId(
+          userDataPath,
+          cachedAudio.sha256,
+          DEFAULT_DEMUCS_ID,
+          settings
+        ),
+        splitSingers: splitSingersRequest(payload.splitSingers, ts.plainObject),
+      },
+    }),
+    finalize: async () => {},
+  });
+}
+
 // Stores mel tables brought in with a song (an exported project) as that
 // audio's default separation, so its takes regenerate without separating.
 // tables: [{ stemSet, bytes }]. Tables already stored for the audio stay.
@@ -2162,9 +2201,10 @@ module.exports = {
   loadManifest,
   hasActiveJobs,
   cancelAllJobs,
-  __test: { registerActiveJob, deregisterActiveJob, waitForModelRemoval, alignLyricsRequest, separationStemSets },
+  __test: { registerActiveJob, deregisterActiveJob, waitForModelRemoval, alignLyricsRequest, splitSingersRequest, separationStemSets },
   generateChart,
   alignLyrics,
+  splitSingers,
   cancelJob,
   prepareDemucs,
   readDemucsStem,

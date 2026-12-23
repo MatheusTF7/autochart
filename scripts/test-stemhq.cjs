@@ -55,14 +55,6 @@ function configChecks() {
   assert.equal(stemhqTool.jobSeparation({ backend: "melsplit" }, {}), undefined);
   assert.deepEqual(stemhqTool.jobSeparation({ backend: "stemhq" }, { stemhqFolder: "/x/y" }), { backend: "stemhq", toolDir: path.resolve("/x/y") });
   assert.throws(() => stemhqTool.jobSeparation({ backend: "nope" }, {}), /Unknown separation/);
-  // The part of the vocal a vocals run hears (the lead/backing split).
-  assert.equal(fromJob.vocalSource, "vocals", "the whole vocal by default");
-  assert.equal(stemhq.stemhqConfig(ENGINE_ROOT, { separation: { backend: "stemhq", vocalSource: "lead" } }, noEnv).vocalSource, "lead");
-  assert.equal(stemhq.stemhqConfig(ENGINE_ROOT, { separation: { backend: "stemhq", vocalSource: "lead" } }, { AUTOCHART_STEMHQ_VOCAL_SOURCE: "backing" }).vocalSource, "backing", "the variable overrides the job (A/B)");
-  assert.throws(() => stemhq.stemhqConfig(ENGINE_ROOT, { separation: { backend: "stemhq", vocalSource: "alto" } }, noEnv), /vocal source/);
-  assert.deepEqual(stemhqTool.jobSeparation({ backend: "stemhq", vocalSource: "backing" }, { stemhqFolder: "/x/y" }), { backend: "stemhq", toolDir: path.resolve("/x/y"), vocalSource: "backing" });
-  assert.deepEqual(stemhqTool.jobSeparation({ backend: "stemhq", vocalSource: "vocals" }, { stemhqFolder: "/x/y" }), { backend: "stemhq", toolDir: path.resolve("/x/y") });
-  assert.throws(() => stemhqTool.jobSeparation({ backend: "stemhq", vocalSource: "alto" }, {}), /Unknown vocal source/);
   assert.equal(stemhqTool.STEM_SET.id, "stemhq_sw");
   assert.ok(/^stems_[a-z0-9_]{1,48}$/.test(stemhqTool.STEM_SET.cacheSubdir), "the cache folder passes the stem set check");
   console.log("[stemhq] config: ok");
@@ -186,31 +178,6 @@ async function engineRun(status) {
     assert.doesNotMatch(second.log, /stemhq: mel tables \(clamp\) made/, "the stored tables are reused");
     console.log("[stemhq] engine run: ok (job separation, workspace stem set, app listing, reuse)");
 
-    // The lead/backing split of that separation's vocals (main.py
-    // split-vocals, the fake split): lead + backing beside it in vocal_split/,
-    // read back only for the same separation.
-    const fakeBefore = process.env.AUTOCHART_STEMHQ_FAKE;
-    process.env.AUTOCHART_STEMHQ_FAKE = "1";
-    try {
-      const config = stemhq.stemhqConfig(ENGINE_ROOT, job, {});
-      const split = await stemhq.runVocalSplit(config, separation);
-      assert.equal(path.resolve(split.dir), path.resolve(dir, stemhq.SPLIT_SUBDIR));
-      assert.deepEqual(Object.keys(split.files).sort(), ["backing", "lead"]);
-      assert.equal(split.frames, separation.frames, "sample-aligned with the separation");
-      assert.ok(split.backing && typeof split.backing.active === "number", "it says how much of the song has backing vocals");
-      assert.ok(stemhq.readVocalSplit(split.dir, separation), "read back for its separation");
-      assert.equal(stemhq.readVocalSplit(split.dir, { ...separation, source: { sha256: "other" } }), null, "not for another song's");
-      assert.equal(stemhq.readVocalSplit(split.dir, { ...separation, frames: separation.frames + 1 }), null, "not for another length");
-      assert.equal(stemhq.readVocalSplit(split.dir, { ...separation, model: { checkpointSha256: "other" } }), null, "not for another separation model");
-      // The split doesn't make the folder look like another stem set.
-      const listed = await engineManager.__test.separationStemSets(workspace, manifest);
-      assert.deepEqual(Object.keys(listed.stemSets.stemhq_sw.stems).sort(), [...stemhq.STEMS].sort());
-    } finally {
-      if (fakeBefore === undefined) delete process.env.AUTOCHART_STEMHQ_FAKE;
-      else process.env.AUTOCHART_STEMHQ_FAKE = fakeBefore;
-    }
-    console.log("[stemhq] lead/backing split: ok (fake split, kept beside the separation, checked against it)");
-
     // A separation kept where the A/B runs used to keep it
     // (<cacheDir>/stemhq/<song>/) moves into the workspace instead of
     // separating again.
@@ -255,100 +222,6 @@ async function engineRun(status) {
     assert.deepEqual(Object.keys(prepFound.stemSets), ["stemhq_sw"], "separating alone makes the SW stem set only");
     assert.equal(fs.existsSync(path.join(prepOutput, "chart", "notes.chart")), false, "and no chart");
     console.log("[stemhq] prepare-demucs: ok (the SW stem set alone)");
-  } finally {
-    if (keep) console.log(`[stemhq] kept ${work}`);
-    else fs.rmSync(work, { recursive: true, force: true });
-  }
-}
-
-// A vocals run that hears one side of the lead/backing split
-// (job.separation.vocalSource): the split made beside the separation, the
-// part's own tables (its vocal, the mix without the other part), the take
-// saying what it heard; a second run reuses both. The fake tool's split
-// (lead 0.8, backing 0.2 of the vocal) and Vocals Small on the demo; skipped
-// without that model.
-async function vocalPartRun(status) {
-  const VOCALS_ID = "autochart.fretformer.v3-vocals-small-onnx";
-  const modelsFolder = path.resolve(process.env.AUTOCHART_MODELS_FOLDER || path.join(ROOT, "local-models"));
-  const manifest = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, "manifest.json"), "utf8"));
-  const generator = manifest.generators.find((entry) => entry.id === VOCALS_ID);
-  if (!status.installed || status.problem === "not-set-up") {
-    console.log("[stemhq] vocal part run: skipped (tools/autochart-stemhq is not set up)");
-    return;
-  }
-  if (!generator || !fs.existsSync(path.join(modelsFolder, generator.models.onnxFolder, "manifest.json"))) {
-    console.log(`[stemhq] vocal part run: skipped (${VOCALS_ID} is not in ${modelsFolder})`);
-    return;
-  }
-  const work = fs.mkdtempSync(path.join(os.tmpdir(), "autochart-stemhq-vocal-part-"));
-  try {
-    const cacheDir = path.join(work, "cache");
-    const outputDir = path.join(work, "output");
-    fs.mkdirSync(cacheDir, { recursive: true });
-    const crypto = require("crypto");
-    const audioSha256 = crypto.createHash("sha256").update(fs.readFileSync(DEMO)).digest("hex");
-    const workspace = await demucsWorkspace.resolveDemucsWorkspace(cacheDir, audioSha256, "demucs_default");
-    const settings = await import("../src/data/generationSettings.js");
-    const controls = { ...settings.DEFAULT_GENERATION_CONTROLS, seedMode: "fixed", seed: "7", difficulty: "expert" };
-    const job = {
-      schemaVersion: 1,
-      jobId: "stemhq-vocal-part",
-      generatorId: generator.id,
-      generatorLabel: generator.label,
-      generator,
-      audioPath: DEMO,
-      audioSha256,
-      originalAudioSha256: audioSha256,
-      sourceTransform: { kind: "original", leadInSilenceSeconds: 0, leadInSilenceMs: 0, key: "lead-in:0", label: "No lead-in" },
-      outputDir,
-      cacheDir,
-      demucsWorkspace: workspace,
-      title: "Demo",
-      metadata: { title: "Demo", artist: "Autochart" },
-      difficulty: "expert",
-      generation: { generatorId: generator.id, presetId: controls.presetId, modified: false, controls, resolved: settings.resolveGenerationSettings(controls, generator, "vocals") },
-      separation: stemhqTool.jobSeparation({ backend: "stemhq", vocalSource: "backing" }, {}),
-      engine: { platform: process.platform, runtime: generator.runtime || null, modelsFolder, modelRoots: [modelsFolder] },
-      createdAt: Date.now(),
-    };
-    const jobPath = path.join(work, "job.json");
-    fs.writeFileSync(jobPath, JSON.stringify(job, null, 2));
-    const env = { ...process.env, AUTOCHART_ENGINE_ROOT: ENGINE_ROOT, AUTOCHART_STEMHQ_FAKE: "1" };
-    for (const name of ["AUTOCHART_SEPARATION", "AUTOCHART_STEMHQ_ADAPTER", "AUTOCHART_STEMHQ_VOCALS", "AUTOCHART_STEMHQ_VOCAL_SOURCE"]) delete env[name];
-    const first = await runEngine(jobPath, env);
-    fs.writeFileSync(path.join(work, "engine-1.log"), first.log);
-    assert.equal(first.code, 0, `the vocal part run failed:\n${first.log.slice(-3000)}`);
-    assert.match(first.log, /stemhq: splitting the vocal into lead and backing/);
-    assert.match(first.log, /stemhq: the backing vocal's mel tables made/);
-    const result = JSON.parse(fs.readFileSync(path.join(outputDir, "result.json"), "utf8"));
-    assert.equal(result.generation?.separation, "stemhq");
-    assert.equal(result.generation?.vocalSource, "backing", "the take says which part it heard");
-    assert.equal(result.generation?.vocalSourceAsked, undefined);
-    // A backing take is split into its voices (Basic Pitch), or keeps one
-    // without the basic-pitch-1 component.
-    // Basic Pitch as the catalog installs it (basic-pitch-1/nmp.onnx, no manifest) is found and run.
-    const pitchInstalled = fs.existsSync(path.join(modelsFolder, "basic-pitch-1", "nmp.onnx"));
-    assert.match(first.log, pitchInstalled ? /harmonies: \d+ of \d+ backing notes sing two voices/ : /harmonies: no basic-pitch-1 model/);
-    assert.ok([1, 2].includes(result.generation?.harmonyVoices), "the take says how many voices it sings");
-    const report = JSON.parse(fs.readFileSync(path.join(outputDir, "chart", "full_song_report.json"), "utf8"));
-    assert.ok(report.harmonies && typeof report.harmonies.harm3 === "number");
-    assert.equal(report.vocals.lines[0].id, "lead");
-    const songDir = path.join(workspace, stemhq.STEM_CACHE_SUBDIR);
-    const dir = path.join(songDir, fs.readdirSync(songDir)[0]);
-    const separation = stemhq.readSeparation(dir);
-    const split = stemhq.readVocalSplit(path.join(dir, stemhq.SPLIT_SUBDIR), separation);
-    assert.ok(split, "the split is kept beside the separation");
-    assert.ok(fs.existsSync(path.join(split.dir, "tables_backing_clamp", "mel-tables.bin")), "the part's own tables, in the split's folder");
-    // The separation's own tables stay the whole vocal's.
-    assert.ok(fs.existsSync(path.join(dir, "mel-tables.bin")));
-
-    fs.rmSync(outputDir, { recursive: true, force: true });
-    const second = await runEngine(jobPath, env);
-    fs.writeFileSync(path.join(work, "engine-2.log"), second.log);
-    assert.equal(second.code, 0, `the second vocal part run failed:\n${second.log.slice(-3000)}`);
-    assert.match(second.log, /stemhq: reusing the stored lead\/backing split/);
-    assert.match(second.log, /stemhq: reusing the backing vocal's mel tables/);
-    console.log("[stemhq] vocal part run: ok (split beside the separation, the part's tables, take's vocalSource, reuse)");
   } finally {
     if (keep) console.log(`[stemhq] kept ${work}`);
     else fs.rmSync(work, { recursive: true, force: true });
@@ -593,7 +466,6 @@ function levelChecks() {
   await exportChecks();
   const status = await toolChecks();
   await engineRun(status);
-  await vocalPartRun(status);
   console.log("[stemhq] passed");
 })().catch((err) => {
   console.error(err);

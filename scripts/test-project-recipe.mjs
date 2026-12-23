@@ -24,9 +24,7 @@ import {
   validDifficultyPicks,
   withPartControls,
 } from "../src/services/projectRecipe.js";
-import { buildPartJobInput, buildPartRunSettings, leadInTransform } from "../src/services/runInput.js";
-import { voiceRuns, withVoiceRun } from "../src/data/harmonies.js";
-import { t } from "../src/i18n/index.js";
+import { buildPartRunSettings, leadInTransform } from "../src/services/runInput.js";
 
 const manifest = JSON.parse(await readFile(new URL("../engine/manifest.json", import.meta.url), "utf8"));
 // The Inpaint model only regenerates bars; it's never a console's model.
@@ -140,40 +138,6 @@ assert.deepEqual(
   "recipe part"
 );
 assert.deepEqual(recipePart({ generator: vocals, controls: {}, difficulties: ["hard", "expert"] }).difficulties, ["expert"], "a model's own difficulties");
-
-// Vocals / Harmonies: a recipe carries the console's picks, and the queue's
-// lead and backing runs resolve as the page's (withVoiceRun over the same
-// settings), each with the voice destinations it fills. From the panel they
-// fill only empty ones; a project's replace them, as on its page.
-{
-  assert.deepEqual(recipePart({ generator: vocals, controls: {}, difficulties: ["expert"], voices: ["vocals", "harmonies"] }).voices, ["vocals", "harmonies"], "a recipe's voices");
-  assert.equal("voices" in recipePart({ generator: vocals, controls: {}, difficulties: ["expert"] }), false, "no voices unless picked");
-  const controls = { ...DEFAULT_GENERATION_CONTROLS, difficulty: "expert" };
-  for (const run of voiceRuns(["vocals", "harmonies"])) {
-    const page = pageRun({ record: records.plain, generator: vocals, part: "vocals", controls, separation: "stemhq" });
-    const pageSettings = withVoiceRun(page.settings, run);
-    const queued = queueRun({ record: records.plain, generator: vocals, part: "vocals", controls, difficulty: "expert", separation: "stemhq" });
-    const queuedSettings = withVoiceRun(queued, run);
-    for (const field of [...comparedFields, "vocalSource"]) {
-      assert.deepEqual(queuedSettings.generation[field], pageSettings.generation[field], `${run.vocalSource}: generation.${field}`);
-    }
-    assert.deepEqual(queuedSettings.voiceTargets, pageSettings.voiceTargets, `${run.vocalSource}: voice targets`);
-    for (const fromPanel of [true, false]) {
-      const job = buildPartJobInput({
-        record: records.plain, audioSource: { kind: "project-asset", name: "song.ogg" }, generator: vocals, controls, part: "vocals",
-        separation: "stemhq", jobId: "j", voiceRun: run, voiceFillEmpty: fromPanel,
-      });
-      assert.equal(job.generation.vocalSource, run.vocalSource, "the job hears its part of the vocal");
-      assert.deepEqual(job.voiceTargets, run.voiceTargets, "the job's voice destinations");
-      assert.equal(Boolean(job.voiceFillEmpty), fromPanel, "only empty destinations from the panel");
-      assert.ok(job.versionName.includes(t(run.vocalSource === "lead" ? "Lead vocal" : "Backing vocals")), "the take's name says which");
-    }
-  }
-  const whole = buildPartJobInput({ record: records.plain, audioSource: { kind: "project-asset", name: "song.ogg" }, generator: vocals, controls, part: "vocals", separation: "stemhq", jobId: "j" });
-  assert.equal(whole.generation.vocalSource, undefined, "Vocals alone hear the whole vocal");
-  assert.equal("voiceTargets" in whole, false, "Vocals alone fill the usual slots");
-  assert.throws(() => buildPartJobInput({ record: records.plain, audioSource: {}, generator: vocals, controls, part: "vocals", separation: "", jobId: "j", voiceRun: { vocalSource: "lead", voiceTargets: ["harm1"] } }), /BS-RoFormer SW/);
-}
 
 // Each part's console: its own controls, the song's shared, kept and read back.
 {

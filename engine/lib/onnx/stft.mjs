@@ -70,13 +70,14 @@ function createFft(m) {
 
 // Power spectrum of one periodic-Hann-windowed frame, unscaled (torch.stft's
 // |X|^2): power(src, offset, out) reads src[offset .. offset + nfft) and
-// fills out[0 .. nfft/2] (Float64Array).
-export function createPowerSpectrum(nfft) {
+// fills out[0 .. nfft/2] (Float64Array). { window: false } leaves the frame
+// as it is (a caller that windowed and zero-padded it itself: Kaldi fbank).
+export function createPowerSpectrum(nfft, { window: windowed = true } = {}) {
   const m = nfft / 2;
   const fft = createFft(m);
   const rev = fft.rev;
   const window = new Float64Array(nfft);
-  for (let n = 0; n < nfft; n += 1) window[n] = 0.5 - 0.5 * Math.cos((2 * Math.PI * n) / nfft);
+  for (let n = 0; n < nfft; n += 1) window[n] = windowed ? 0.5 - 0.5 * Math.cos((2 * Math.PI * n) / nfft) : 1;
   const tc = new Float64Array(m);
   const ts = new Float64Array(m);
   for (let k = 0; k < m; k += 1) {

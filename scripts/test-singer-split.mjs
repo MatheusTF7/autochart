@@ -1,0 +1,323 @@
+// Duets: the singer split (engine/lib/onnx/singerSplit.mjs) and the duet take
+// built from it (shared/duet.js).
+//
+// - Kaldi filterbanks against torchaudio's (fixtures/singer-split/fbank-reference.json)
+// - spectral clustering on made-up voices: two singers, a phrase between them
+//   marked for both, three singers, the same split every run
+// - the duet take: phrases from a take (its lead-in taken off), a line a
+//   singer, phrases for both on every line, assignments read back from the
+//   lines, a phrase moved, edits of the lead line followed, the voice
+//   destinations, the take's record
+// - the engine request the desktop sends (electron/engineManager.cjs)
+// - with speaker-embed-1 installed (local-models/, engine/models-onnx/ or
+//   AUTOCHART_MODELS_DIR): the model's embedding of the reference signal
+// - SINGER_SPLIT_SAMPLE=/path/song.json SINGER_SPLIT_VOCALS=/path/vocals.flac
+//   [SINGER_SPLIT_EXPECT=aabb*...]: a real take split on its vocal stem
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { createRequire } from "node:module";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const require = createRequire(import.meta.url);
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const onnx = require(path.join(root, "engine/lib/onnx/index.cjs"));
+const duet = await import(pathToFileURL(path.join(root, "shared/duet.js")).href);
+const { __test: manager } = require(path.join(root, "electron/engineManager.cjs"));
+
+let checks = 0;
+const check = (name, fn) => {
+  fn();
+  checks += 1;
+  console.log(`ok - ${name}`);
+};
+
+// --- filterbanks ---------------------------------------------------------
+const reference = JSON.parse(fs.readFileSync(path.join(root, "fixtures/singer-split/fbank-reference.json"), "utf8"));
+function referenceSignal() {
+  const n = Math.floor(16000 * 1.3);
+  const signal = new Float32Array(n);
+  for (let i = 0; i < n; i += 1) {
+    signal[i] = 0.3 * Math.sin((2 * Math.PI * 220 * i) / 16000)
+      + 0.2 * Math.sin((2 * Math.PI * (300 + (400 * i) / n) * i) / 16000)
+      + 0.05 * Math.sin((2 * Math.PI * 3100 * i) / 16000);
+  }
+  return signal;
+}
+const signal = referenceSignal();
+
+check("filterbanks match torchaudio's Kaldi fbank", () => {
+  const { feats, nFrames } = onnx.kaldiFbank(signal);
+  assert.equal(nFrames, reference.frames);
+  let worst = 0;
+  for (const [row, values] of Object.entries(reference.rows)) {
+    values.forEach((value, bin) => { worst = Math.max(worst, Math.abs(feats[Number(row) * 80 + bin] - value)); });
+  }
+  assert.ok(worst < 2e-3, `largest difference ${worst}`);
+});
+
+check("a clip shorter than a frame has no frames", () => {
+  assert.equal(onnx.kaldiFbank(new Float32Array(399)).nFrames, 0);
+  assert.equal(onnx.kaldiFbank(new Float32Array(400)).nFrames, 1);
+  assert.equal(onnx.kaldiFbank(new Float32Array(16000)).nFrames, 98);
+});
+
+// --- clustering ------------------------------------------------------------
+// Made-up voices: a direction a singer, each phrase that direction plus a
+// little noise (seeded).
+function seeded(seed) {
+  let state = seed;
+  return () => {
+    state = (state * 1103515245 + 12345) % 2147483648;
+    return state / 2147483648 - 0.5;
+  };
+}
+const unit = (v) => {
+  const norm = Math.hypot(...v) || 1;
+  return Float32Array.from(v, (x) => x / norm);
+};
+function voices(centers, labels, noise = 0.25, seed = 3) {
+  const rand = seeded(seed);
+  return labels.map((label) => unit(centers[label].map((x) => x + noise * rand())));
+}
+const dims = 32;
+const axis = (i) => Array.from({ length: dims }, (_, d) => (d === i ? 1 : 0.05));
+
+check("two singers come apart, a phrase between them goes to both", () => {
+  const labels = [0, 0, 1, 1, 0, 1, 1, 0, 0, 1];
+  const embeddings = voices([axis(0), axis(1)], labels);
+  embeddings.push(unit(axis(0).map((x, d) => x + axis(1)[d])));
+  const { labels: found, margins } = onnx.clusterVoices(embeddings, 2);
+  const same = labels.every((label, i) => (found[i] === found[0]) === (label === labels[0]));
+  assert.ok(same, `labels ${found.join("")}`);
+  assert.ok(margins.slice(0, labels.length).every((margin) => margin > onnx.BOTH_MARGIN), `margins ${margins.map((m) => m.toFixed(2))}`);
+  assert.ok(margins[labels.length] < onnx.BOTH_MARGIN, `the in-between phrase's margin ${margins[labels.length]}`);
+});
+
+check("three singers come apart", () => {
+  const labels = [0, 1, 2, 0, 1, 2, 2, 1, 0, 0, 2];
+  const { labels: found } = onnx.clusterVoices(voices([axis(0), axis(1), axis(2)], labels), 3);
+  for (let i = 0; i < labels.length; i += 1) {
+    for (let j = 0; j < labels.length; j += 1) {
+      assert.equal(found[i] === found[j], labels[i] === labels[j], `phrases ${i} and ${j}`);
+    }
+  }
+});
+
+check("the same voices split the same way every time", () => {
+  const embeddings = voices([axis(0), axis(1)], [0, 1, 0, 1, 1, 0, 0, 1], 0.6, 11);
+  const first = onnx.clusterVoices(embeddings, 2).labels.join("");
+  for (let i = 0; i < 5; i += 1) assert.equal(onnx.clusterVoices(embeddings, 2).labels.join(""), first);
+});
+
+// --- the duet take ---------------------------------------------------------
+// A take at 120 BPM (a beat = 0.5 s, 192 ticks), its lead-in 1 s: six
+// phrases of two notes.
+const RES = 192;
+function take(leadInMs = 1000) {
+  const notes = [];
+  const phrases = [];
+  for (let p = 0; p < 6; p += 1) {
+    const tick = (p * 4 + 2) * RES;
+    phrases.push([tick, 3 * RES]);
+    notes.push([tick, RES / 2, 60 + p, `la${p}`], [tick + RES, RES / 2, 62 + p, `lo${p}`]);
+  }
+  return {
+    id: "t1",
+    name: "Vocals Large 1",
+    settings: { generation: { sourceTransform: { leadInSilenceMs: leadInMs } } },
+    meta: { noteCount: notes.length, customName: "My take", deckGroupId: "g" },
+    vocals: {
+      format: "autochart-vocals",
+      resolution: RES,
+      offset: 0,
+      sync: { bpms: [{ tick: 0, bpm: 120 }] },
+      lines: [{ id: "lead", notes, phrases, star: [], percussion: [] }],
+    },
+  };
+}
+
+check("phrases are timed on the song's clock (lead-in off)", () => {
+  const source = take();
+  const phrases = duet.duetPhrases(source.vocals, { leadInMs: 1000 });
+  assert.equal(phrases.length, 6);
+  // First phrase: tick 384 = 1 s, minus the lead-in; ends 1.25 s after.
+  assert.ok(Math.abs(phrases[0].start - 0) < 1e-9, `start ${phrases[0].start}`);
+  assert.ok(Math.abs(phrases[0].end - 0.75) < 1e-9, `end ${phrases[0].end}`);
+  assert.deepEqual(phrases[2].notes, [4, 5]);
+});
+
+check("notes outside every phrase make phrases where they pause", () => {
+  const source = take();
+  source.vocals.lines[0].phrases = [];
+  const phrases = duet.duetPhrases(source.vocals);
+  assert.equal(phrases.length, 6);
+  assert.ok(phrases.every((phrase) => phrase.notes.length === 2));
+});
+
+const assignments = [
+  { singer: 0, both: false },
+  { singer: 1, both: false },
+  { singer: 0, both: false },
+  { singer: 1, both: true },
+  { singer: 1, both: false },
+  { singer: 0, both: false },
+];
+const lineIds = (vocals) => vocals.lines.map((line) => line.id).join(",");
+const lineTexts = (vocals, id) => vocals.lines.find((line) => line.id === id).notes.map((note) => note[3]).join(" ");
+
+check("a line a singer, phrases for both on every line", () => {
+  const source = take();
+  const phrases = duet.duetPhrases(source.vocals);
+  const vocals = duet.duetVocals(source.vocals, phrases, assignments, 2);
+  assert.equal(lineIds(vocals), "lead,harm1,harm2");
+  assert.equal(lineTexts(vocals, "harm1"), "la0 lo0 la2 lo2 la3 lo3 la5 lo5");
+  assert.equal(lineTexts(vocals, "harm2"), "la1 lo1 la3 lo3 la4 lo4");
+  assert.equal(vocals.lines[0], source.vocals.lines[0], "the lead line stays as it is");
+  assert.equal(vocals.lines.find((line) => line.id === "harm2").phrases.length, 3);
+  assert.equal(duet.duetSingerCount(vocals), 2);
+  assert.equal(duet.duetSingerCount(source.vocals), 0);
+});
+
+check("a split of a duet take replaces its singer lines", () => {
+  const source = take();
+  const phrases = duet.duetPhrases(source.vocals);
+  const once = duet.duetVocals(source.vocals, phrases, assignments, 3);
+  const twice = duet.duetVocals(once, phrases, assignments, 2);
+  assert.equal(lineIds(twice), "lead,harm1,harm2");
+});
+
+check("assignments read back from the lines; a phrase moves", () => {
+  const source = take();
+  const phrases = duet.duetPhrases(source.vocals);
+  const vocals = duet.duetVocals(source.vocals, phrases, assignments, 2);
+  const read = duet.duetAssignmentsOf(vocals, phrases).map((item) => (item.both ? "*" : item.singer)).join("");
+  assert.equal(read, "010*10");
+  const moved = duet.assignDuetPhrase(vocals, 1, 0);
+  assert.equal(duet.duetAssignmentsOf(moved, phrases).map((item) => (item.both ? "*" : item.singer)).join(""), "000*10");
+  const both = duet.assignDuetPhrase(vocals, 0, "both");
+  assert.equal(duet.duetAssignmentsOf(both, phrases)[0].both, true);
+  assert.equal(duet.assignDuetPhrase(source.vocals, 0, 1), source.vocals, "a take that isn't a duet stays");
+});
+
+check("an edited lead line carries over to the singer lines", () => {
+  const source = take();
+  const phrases = duet.duetPhrases(source.vocals);
+  const vocals = duet.duetVocals(source.vocals, phrases, assignments, 2);
+  // The word of phrase 1's first note changes on the lead line.
+  const lead = { ...vocals.lines[0], notes: vocals.lines[0].notes.map((note) => (note[3] === "la1" ? [...note.slice(0, 3), "new"] : note)) };
+  const edited = { ...vocals, lines: [lead, ...vocals.lines.slice(1)] };
+  const refreshed = duet.refreshDuetLines(edited);
+  assert.equal(lineTexts(refreshed, "harm2"), "new lo1 la3 lo3 la4 lo4");
+  assert.equal(lineTexts(refreshed, "harm1"), "la0 lo0 la2 lo2 la3 lo3 la5 lo5");
+  assert.equal(duet.refreshDuetLines(source.vocals), source.vocals);
+});
+
+check("voice destinations: H1..Hn the duet take, the rest emptied, solo kept", () => {
+  assert.deepEqual(
+    duet.duetVoiceSlots({ vocals: "v", harm1: "x", harm2: "", harm3: "old" }, "d", 2, "src"),
+    { vocals: "v", harm1: "d", harm2: "d", harm3: "" }
+  );
+  assert.deepEqual(
+    duet.duetVoiceSlots({}, "d", 3, "src"),
+    { vocals: "src", harm1: "d", harm2: "d", harm3: "d" }
+  );
+});
+
+check("the duet take's record", () => {
+  const source = take();
+  const phrases = duet.duetPhrases(source.vocals);
+  const vocals = duet.duetVocals(source.vocals, phrases, assignments, 2);
+  const made = duet.duetTake(source, vocals, { id: "duet_1", now: 5, singers: 2, assignments, separation: "stemhq" });
+  assert.equal(made.id, "duet_1");
+  assert.equal(made.name, "My take · Duet");
+  assert.equal(made.parentId, "t1");
+  assert.equal(made.part, "vocals");
+  assert.equal(made.meta.edited, true);
+  assert.equal(made.meta.customName, undefined);
+  assert.equal(made.meta.deckGroupId, undefined);
+  assert.deepEqual(made.meta.duet, { singers: 2, fromId: "t1", alone: [3, 2], both: 1, separation: "stemhq" });
+  assert.equal(made.vocals, vocals);
+  assert.equal(made.settings.model, "Singer split");
+  assert.equal(duet.duetTake(source, vocals, { id: "x", singers: 3, assignments }).name, "My take · 3 singers");
+});
+
+// --- the desktop's engine request -----------------------------------------
+const plainObject = (value) => (value && typeof value === "object" && !Array.isArray(value) ? value : {});
+check("the engine request keeps good spans and 2–3 singers", () => {
+  const request = manager.splitSingersRequest({
+    spans: [{ start: 0, end: 1 }, { start: 2, end: 1 }, { start: "3", end: "4" }, { start: -1, end: 2 }, { start: 5, end: 6 }],
+    singers: 9,
+  }, plainObject);
+  assert.deepEqual(request.spans, [{ start: 0, end: 1 }, { start: 3, end: 4 }, { start: 5, end: 6 }]);
+  assert.equal(request.singers, 3);
+  assert.equal(manager.splitSingersRequest({ spans: [{ start: 0, end: 1 }, { start: 1, end: 2 }] }, plainObject).singers, 2);
+  assert.throws(() => manager.splitSingersRequest({ spans: [{ start: 0, end: 1 }] }, plainObject), /too few phrases/);
+});
+
+// --- the real model --------------------------------------------------------
+function speakerGraph() {
+  const roots = [process.env.AUTOCHART_MODELS_DIR, path.join(root, "local-models"), path.join(root, "engine/models-onnx")].filter(Boolean);
+  for (const dir of roots) {
+    const file = path.join(dir, "speaker-embed-1", onnx.SPEAKER_GRAPH);
+    if (fs.existsSync(file)) return file;
+  }
+  return null;
+}
+const graph = speakerGraph();
+if (!graph) {
+  console.log("skip - speaker-embed-1 isn't installed (npm run models:mirror -- --only speaker-embed-1)");
+} else {
+  const session = await onnx.loadSpeakerSession(graph);
+  const embedding = await onnx.speakerEmbedding(session, signal, 0, 1.3);
+  const ref = reference.embedding;
+  let dot = 0;
+  let a = 0;
+  let b = 0;
+  for (let i = 0; i < ref.length; i += 1) {
+    dot += embedding[i] * ref[i];
+    a += embedding[i] ** 2;
+    b += ref[i] ** 2;
+  }
+  const cosine = dot / Math.sqrt(a * b);
+  assert.ok(cosine > 0.999, `embedding cosine ${cosine}`);
+  assert.equal(embedding.length, 256);
+  assert.ok(Math.abs(Math.hypot(...embedding) - 1) < 1e-4, "the embedding is a unit vector");
+  // A short phrase is padded to half a second.
+  const short = await onnx.speakerEmbedding(session, signal, 0, 0.1);
+  assert.equal(short.length, 256);
+  checks += 1;
+  console.log("ok - the model's embedding matches the reference");
+
+  const sample = process.env.SINGER_SPLIT_SAMPLE;
+  const stem = process.env.SINGER_SPLIT_VOCALS;
+  if (sample && stem) {
+    const song = JSON.parse(fs.readFileSync(sample, "utf8"));
+    const source = song.parts.vocals.takes.find((item) => item.id === process.env.SINGER_SPLIT_TAKE) || song.parts.vocals.takes[0];
+    const phrases = duet.duetPhrases(source.vocals);
+    const decoded = await onnx.decodeStereoF32(stem, { sampleRate: onnx.SPEAKER_RATE });
+    const wave16 = onnx.averageMono(decoded.left, decoded.right);
+    const found = await onnx.splitSingers({ session, wave16, spans: phrases, singers: Number(process.env.SINGER_SPLIT_SINGERS) || 2 });
+    const letters = found.map((item) => (item.both ? "*" : "abc"[item.singer])).join("");
+    console.log(`  ${source.name}: ${letters}`);
+    const expect = process.env.SINGER_SPLIT_EXPECT;
+    if (expect) {
+      // Phrases marked for both don't count; the rest must agree, up to the
+      // singers' names.
+      const map = new Map();
+      let agree = 0;
+      let counted = 0;
+      for (let i = 0; i < expect.length; i += 1) {
+        if (expect[i] === "*" || letters[i] === "*") continue;
+        counted += 1;
+        if (!map.has(expect[i])) map.set(expect[i], letters[i]);
+        if (map.get(expect[i]) === letters[i]) agree += 1;
+      }
+      assert.ok(agree / Math.max(1, counted) >= 0.9, `${agree} of ${counted} phrases agree`);
+    }
+    checks += 1;
+    console.log("ok - the sample's take splits");
+  }
+}
+
+console.log(`singer split checks passed (${checks})`);

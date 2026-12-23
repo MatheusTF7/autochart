@@ -40,7 +40,7 @@
     "fretformer-2-onnx",
     "fretformer-2-fill-in-onnx",
     "fretformer-2-lite-onnx",
-    "basic-pitch-1"
+    "speaker-embed-1"
   ],
   "components": [
     {

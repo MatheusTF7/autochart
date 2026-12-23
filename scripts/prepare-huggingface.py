@@ -604,10 +604,12 @@ def build_catalog(source, cache, revisions):
     for name, repo in spec["repos"].items():
         revision = revisions.get(name, (old_repos.get(name) or {}).get("revision", ""))
         repos[name] = {"hub": repo["hub"], "revision": revision}
-    # Upstream repos the hand-kept components download from (Basic Pitch on
-    # GitHub) aren't published here: they stay as they are.
+    # Upstream repos the hand-kept components download from (the speaker
+    # embedding model's own Hugging Face repo, a GitHub repo) aren't published
+    # here: they stay as they are while a kept component names them.
+    kept_repos = {c.get("repo") for c in kept}
     for name, repo in old_repos.items():
-        if name not in repos and repo.get("github"):
+        if name not in repos and name in kept_repos:
             repos[name] = repo
     generated_packs = []
     for pack in spec["packs"]:

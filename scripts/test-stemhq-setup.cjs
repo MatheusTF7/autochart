@@ -4,8 +4,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
-const { createSetupController, setupChangePayload, inspectTool, removeModel, importModel, importRunning, modelInventory, stemhqStatus, vocalSplitInventory, fetchVocalSplit, fetchVocalSplitRunning, removeVocalSplit } = require("../electron/stemhqTool.cjs");
-const { EventEmitter } = require("events");
+const { createSetupController, setupChangePayload, inspectTool, removeModel, importModel, importRunning, modelInventory, stemhqStatus } = require("../electron/stemhqTool.cjs");
 // Fixture checkpoints are 7 bytes ("fixture"); the real sizes are pinned.
 const FIXTURE_SIZES = { "BS-Roformer-SW.ckpt": 7, "BS-Roformer-SW.yaml": 7 };
 
@@ -15,67 +14,6 @@ async function waitFor(predicate) {
     if (Date.now() > deadline) throw new Error("Setup did not finish");
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
-}
-
-// The lead/backing model (automatic harmonies): its inventory, the download
-// run in the tool's environment (a fake process here) and its removal, which
-// keeps the SW model and everything else.
-async function vocalSplitChecks(dir, settings, models) {
-  const name = "bs_roformer_karaoke_frazer_becruily.ckpt";
-  assert.deepEqual(vocalSplitInventory(dir), { name, bytes: 0, expectedBytes: 204436907, downloaded: false, partial: false });
-  fs.writeFileSync(path.join(models, name), "part");
-  assert.equal(vocalSplitInventory(dir).partial, true);
-  assert.equal(vocalSplitInventory(dir, { [name]: 4 }).downloaded, true);
-  const inspected = await inspectTool(settings, {
-    check: async () => ({ installed: true, ready: true, vocalSplitState: "ok", vocalSplitReady: true }),
-    runFile: async () => ({ stdout: process.execPath }), hardware: async () => ({}),
-  });
-  assert.equal(inspected.vocalSplit.ready, true);
-  assert.equal(inspected.vocalSplit.state, "ok");
-  assert.equal(inspected.vocalSplit.fetching, false);
-  // The download: refused without the environment, while busy, and twice at once.
-  const venvPython = path.join(dir, ".venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
-  const hadPython = fs.existsSync(venvPython);
-  if (!hadPython) { fs.mkdirSync(path.dirname(venvPython), { recursive: true }); fs.writeFileSync(venvPython, ""); }
-  await assert.rejects(fetchVocalSplit(settings, { isBusy: () => true }), /finish/);
-  const launched = [];
-  const fakeLaunch = (outcome) => (command, args) => {
-    launched.push([command, args]);
-    const child = new EventEmitter();
-    child.stdout = new EventEmitter();
-    child.stderr = new EventEmitter();
-    setImmediate(() => {
-      if (outcome.event) child.stdout.emit("data", JSON.stringify(outcome.event) + "\n");
-      child.stderr.emit("data", "downloading\n");
-      child.emit("close", outcome.code);
-    });
-    return child;
-  };
-  const lines = [];
-  const running = fetchVocalSplit(settings, { isBusy: () => false, launch: fakeLaunch({ code: 0 }), onLine: (line) => lines.push(line) });
-  assert.equal(fetchVocalSplitRunning(), true);
-  await assert.rejects(fetchVocalSplit(settings, { isBusy: () => false, launch: fakeLaunch({ code: 0 }) }), /already/);
-  await assert.rejects(removeVocalSplit(settings, { isBusy: () => false }), /finish/, "no removal during a download");
-  assert.deepEqual(await running, { fetched: true });
-  assert.equal(fetchVocalSplitRunning(), false);
-  assert.equal(launched[0][0], venvPython);
-  assert.deepEqual(launched[0][1].slice(1, 3), ["fetch-vocal-split", "--parent-pid"]);
-  assert.deepEqual(lines, ["downloading"]);
-  await assert.rejects(
-    fetchVocalSplit(settings, { isBusy: () => false, launch: fakeLaunch({ code: 1, event: { type: "error", code: "model_invalid", message: "not the checkpoint" } }) }),
-    (error) => error.code === "model_invalid" && /not the checkpoint/.test(error.message),
-  );
-  if (!hadPython) {
-    fs.rmSync(path.join(dir, ".venv"), { recursive: true, force: true });
-    await assert.rejects(fetchVocalSplit(settings, { isBusy: () => false }), (error) => error.code === "not-set-up");
-  }
-  // Removal: only the karaoke checkpoint goes.
-  await assert.rejects(removeVocalSplit(settings, { isBusy: () => true }), /finish/);
-  const swBefore = fs.readdirSync(models).filter((file) => file !== name).sort();
-  await removeVocalSplit(settings);
-  assert.equal(vocalSplitInventory(dir).bytes, 0);
-  assert.deepEqual(fs.readdirSync(models).sort(), swBefore);
-  await removeVocalSplit(settings); // Already removed is harmless.
 }
 
 async function main() {
@@ -257,7 +195,6 @@ async function main() {
     await inspectTool(settings, { check: async (_s, options) => { asked.push(options); return { installed: true }; }, runFile: async () => ({ stdout: process.execPath }), hardware: async () => ({}) });
     await inspectTool(settings, { refresh: true, check: async (_s, options) => { asked.push(options); return { installed: true }; }, runFile: async () => ({ stdout: process.execPath }), hardware: async () => ({}) });
     assert.deepEqual(asked, [{ refresh: false, duringSetup: "now" }, { refresh: true, duringSetup: "now" }]);
-    await vocalSplitChecks(dir, settings, models);
     await assert.rejects(removeModel(settings, { isBusy: () => true }), /finish/);
     assert.equal(modelInventory(dir, FIXTURE_SIZES).downloaded, true);
     // Any other size is an interrupted download: never "downloaded".
@@ -283,7 +220,7 @@ async function main() {
     await assert.rejects(removeModel(settings), /link/);
     assert.equal(fs.readFileSync(path.join(protectedDir, "BS-Roformer-SW.ckpt"), "utf8"), "keep");
     await importChecks(dir);
-    console.log("[stemhq-setup] passed (Python discovery, subprocess/logs, duplicate guard, retries, readiness, inventory, safe model removal and model file import, lead/backing model download/inventory/removal)");
+    console.log("[stemhq-setup] passed (Python discovery, subprocess/logs, duplicate guard, retries, readiness, inventory, safe model removal and model file import)");
   } finally {
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
@@ -325,7 +262,7 @@ async function importChecks(root) {
   const running = importModel(settings, good, { isBusy: () => false, findPython });
   assert.equal(importRunning(), true);
   await assert.rejects(importModel(settings, good, { isBusy: () => false, findPython }), /already being checked/);
-  assert.deepEqual(await running, { imported: true, model: "sw" });
+  assert.deepEqual(await running, { imported: true });
   assert.equal(fs.readFileSync(target, "utf8"), "good");
   assert.equal(importRunning(), false);
 

@@ -1021,19 +1021,21 @@ async function testSharedFileCopies(root) {
   );
   assert.equal(model.fileUrl(shipped, { repo: "audio" }, { path: "md-beat-1/x.onnx" }, "http://127.0.0.1:9/"), "http://127.0.0.1:9/md-beat-1/x.onnx");
   pass();
-  // An upstream's GitHub repo (Basic Pitch): its file comes from where the
-  // upstream keeps it, at the pinned commit; a mirror holds it at its catalog path.
-  const pitch = shipped.components.find((component) => component.id === "basic-pitch-1");
-  const graph = pitch.files.find((file) => file.source === "remote");
-  assert.equal(model.fileUrl(shipped, pitch, graph, ""), `https://raw.githubusercontent.com/spotify/basic-pitch/${shipped.repos["basic-pitch"].revision}/basic_pitch/saved_models/icassp_2022/nmp.onnx`);
-  assert.equal(model.fileUrl(shipped, pitch, graph, "http://127.0.0.1:9"), "http://127.0.0.1:9/basic-pitch-1/nmp.onnx");
+  // An upstream's own repo (the speaker embedding model): its file comes from
+  // where the upstream keeps it (remotePath), at the pinned commit; a mirror
+  // holds it at its catalog path. A GitHub repo resolves to its raw files.
+  const speaker = shipped.components.find((component) => component.id === "speaker-embed-1");
+  const graph = speaker.files.find((file) => file.source === "remote");
+  assert.equal(model.fileUrl(shipped, speaker, graph, ""), `https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34-LM/resolve/${shipped.repos.wespeaker.revision}/voxceleb_resnet34_LM.onnx`);
+  assert.equal(model.fileUrl(shipped, speaker, graph, "http://127.0.0.1:9"), "http://127.0.0.1:9/speaker-embed-1/voxceleb_resnet34_LM.onnx");
+  assert.equal(model.fileUrl({ repos: { up: { github: "a/b", revision: "c".repeat(40) } } }, { repo: "up" }, { path: "x-1/m.onnx", remotePath: "models/m.onnx" }, ""), `https://raw.githubusercontent.com/a/b/${"c".repeat(40)}/models/m.onnx`);
   assert.equal(model.repoBaseUrl({ repos: { up: { github: "a/b", revision: "" } } }, "up"), null, "an unpinned GitHub repo isn't downloadable");
   pass();
   // A model of its own (no other component uses it) stays when another pack goes.
-  const present = ["vocals-0.6b-1", "melsplit-1", "mel-80-1", "md-beat-1", "vocal-aligner-1", "beat-this-ft4-1", "basic-pitch-1"];
-  assert(!model.componentsToRemove(shipped, ["vocals-0.6b-1"], present).removed.includes("basic-pitch-1"));
+  const present = ["vocals-0.6b-1", "melsplit-1", "mel-80-1", "md-beat-1", "vocal-aligner-1", "beat-this-ft4-1", "speaker-embed-1"];
+  assert(!model.componentsToRemove(shipped, ["vocals-0.6b-1"], present).removed.includes("speaker-embed-1"));
   assert(model.componentsToRemove(shipped, ["vocals-0.6b-1"], present).removed.includes("beat-this-ft4-1"), "a shared part nothing kept uses still goes");
-  assert.deepEqual(model.componentsToRemove(shipped, ["basic-pitch-1"], present).removed, ["basic-pitch-1"]);
+  assert.deepEqual(model.componentsToRemove(shipped, ["speaker-embed-1"], present).removed, ["speaker-embed-1"]);
   pass();
 }
 
