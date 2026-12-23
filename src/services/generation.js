@@ -213,7 +213,7 @@ async function startChart(input) {
     replaceFinal: Boolean(input.replaceFinal),
     // A harmonies run: the voice destinations its vocals take fills
     // (src/data/harmonies.js, shared/partTake.js).
-    ...(Array.isArray(input.voiceTargets) ? { voiceTargets: input.voiceTargets } : {}),
+    ...(Array.isArray(input.voiceTargets) ? { voiceTargets: input.voiceTargets, ...(input.voiceFillEmpty ? { voiceFillEmpty: true } : {}) } : {}),
     // A queue run: a song marked reviewed keeps its slots (electron/generatedTake.cjs).
     ...(input.keepReviewedSlots ? { keepReviewedSlots: true } : {}),
     // "drums", "bass" or "vocals": the take is saved in that part of the song

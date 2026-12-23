@@ -14,6 +14,7 @@ import { useStemhqStatus } from "../../hooks/useStemhqStatus.js";
 import { PART_BY_ID } from "../../data/modelFamilies.js";
 import { I } from "../../icons.jsx";
 import { t } from "../../i18n/index.js";
+import { HARMONIES_HELP, VOICE_PARTS, harmoniesAvailability, normalVoicePicks, toggleVoicePick } from "../../data/harmonies.js";
 import {
   queuePartGenerator,
   queuePartStyle,
@@ -55,6 +56,13 @@ export default function PartSettingsPopover({ part, queue, anchor = null, onClos
   const separation = useSeparationPick(part);
   const style = queuePartStyle(part, queue);
   const allAuto = style.every(({ value }) => value === "auto");
+  // Vocals / Harmonies, as in the vocals console (src/data/harmonies.js): a
+  // model's vocals only (timed lyrics have none).
+  const voicesOffered = part === "vocals" && cfg.mode !== "timed" && Boolean(generator);
+  const voices = normalVoicePicks(cfg.voices);
+  const harmonies = voicesOffered && voices.includes("harmonies")
+    ? harmoniesAvailability({ separation: separationOffered ? separation : "", status: stemhqStatus })
+    : null;
 
   useEffect(() => {
     const onKey = (event) => {
@@ -112,6 +120,35 @@ export default function PartSettingsPopover({ part, queue, anchor = null, onClos
                 </button>
               ))}
             </div>
+          </div>
+        )}
+
+        {voicesOffered && (
+          <div className="queue-voices">
+            <div className="field-line">
+              <span className="queue-style-label" id="q-voices">{t("Voices")}</span>
+              <i className="ms-info" role="img" aria-label={t(HARMONIES_HELP)} title={t(HARMONIES_HELP)}><I.info /></i>
+            </div>
+            <div className="seed-mode" role="group" aria-labelledby="q-voices">
+              {VOICE_PARTS.map((option) => {
+                const on = voices.includes(option.id);
+                return (
+                  <button
+                    key={option.id}
+                    type="button"
+                    aria-pressed={on}
+                    className={on ? "active" : ""}
+                    onClick={() => setQueuePartSettings(part, { voices: toggleVoicePick(voices, option.id) })}
+                    disabled={running}
+                  >
+                    {t(option.name)}
+                  </button>
+                );
+              })}
+            </div>
+            {harmonies && (harmonies.available
+              ? <small>{t("Slower: the vocal is split into lead and backing once per song (about a minute), then the vocals model runs on each.")}</small>
+              : <small className="warn">{t(harmonies.reason)} {t("Songs make Vocals only until then.")}</small>)}
           </div>
         )}
 

@@ -182,6 +182,21 @@ assert.equal(voiceSlotsWithTake({ vocals: "old" }, "new", { replace: true }).voc
   // A take that heard no singing fills nothing.
   const silent = partTakeUpdate(record, { jobId: "silent-run", chartText, report: { vocals: { ...leadVocals, lines: [{ id: "lead", notes: [] }] } } }, { part: "vocals", voiceTargets: ["harm2", "harm3"] });
   assert.deepEqual(silent.patch.parts.vocals.voiceSlots, slots);
+  // From the Library queue's panel (voiceFillEmpty): only empty destinations,
+  // H3 only beside the H2 this take fills, an older H3 never cleared.
+  const panelRun = partTakeUpdate(record, { jobId: "panel-backing", chartText, report: { vocals: backingVocals } }, { part: "vocals", voiceTargets: ["harm2", "harm3"], voiceFillEmpty: true });
+  assert.deepEqual(panelRun.patch.parts.vocals.voiceSlots, { ...slots, harm3: "" }, "a filled H2 keeps its pick and no H3 is paired with it");
+  const emptyVoices = withSlots({ vocals: "solo", harm1: "", harm2: "", harm3: "" });
+  const panelEmpty = partTakeUpdate(emptyVoices, { jobId: "panel-backing-2", chartText, report: { vocals: backingVocals } }, { part: "vocals", voiceTargets: ["harm2", "harm3"], voiceFillEmpty: true });
+  assert.deepEqual(panelEmpty.patch.parts.vocals.voiceSlots, { vocals: "solo", harm1: "", harm2: panelEmpty.savedVersion.id, harm3: panelEmpty.savedVersion.id });
+  const keptH3 = withSlots({ vocals: "solo", harm1: "", harm2: "", harm3: "first" });
+  const panelOne = partTakeUpdate(keptH3, { jobId: "panel-one", chartText, report: { vocals: oneVoice } }, { part: "vocals", voiceTargets: ["harm2", "harm3"], voiceFillEmpty: true });
+  assert.deepEqual(panelOne.patch.parts.vocals.voiceSlots, { vocals: "solo", harm1: "", harm2: panelOne.savedVersion.id, harm3: "first" }, "an H3 picked before stays");
+  const panelLead = partTakeUpdate(record, { jobId: "panel-lead", chartText, report: { vocals: leadVocals } }, { part: "vocals", voiceTargets: ["vocals", "harm1"], voiceFillEmpty: true });
+  assert.deepEqual(panelLead.patch.parts.vocals.voiceSlots, slots, "a filled V and H1 stay");
+  // A reviewed song's queue run fills nothing.
+  const reviewedRun = partTakeUpdate({ ...emptyVoices, meta: { reviewedAt: 1 } }, { jobId: "reviewed-backing", chartText, report: { vocals: backingVocals } }, { part: "vocals", voiceTargets: ["harm2", "harm3"], voiceFillEmpty: true, keepReviewedSlots: true });
+  assert.deepEqual(reviewedRun.patch.parts.vocals.voiceSlots, { vocals: "solo", harm1: "", harm2: "", harm3: "" });
   // The exported song: V and H1 from the lead take, H2/H3 from the backing take.
   const song = { ...afterLead, parts: backRun.patch.parts };
   const tracksOut = midiTracks(song);

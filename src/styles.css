@@ -9796,7 +9796,11 @@ html.is-dragging-take * { cursor: grabbing !important; }
 .queue-separation { display: flex; flex-direction: column; gap: 6px; }
 .queue-separation .field-line { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .queue-separation .field-line small { color: var(--text-dim); font-size: var(--fs-xs); }
-.queue-separation .seed-mode { margin: 0; }
+.queue-voices { display: flex; flex-direction: column; gap: 6px; }
+.queue-voices .field-line { display: flex; align-items: center; gap: 6px; }
+.queue-voices small { color: var(--text-dim); font-size: var(--fs-xs); }
+.queue-voices small.warn { color: var(--amber-fg); }
+.queue-separation .seed-mode, .queue-voices .seed-mode { margin: 0; }
 /* Rock Band pack picker */
 .rb-pack-sheet { width: min(520px, calc(100vw - 24px)); }
 .rb-pack-sheet .ms-head > div { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }

@@ -1,3 +1,4 @@
+import { withVoiceRun } from "../data/harmonies.js";
 import {
   DEFAULT_GENERATION_CONTROLS,
   DEFAULT_TIMING_DETECTOR_ID,
@@ -215,9 +216,13 @@ export function buildPartJobInput({
   separation = "",
   separationUnavailable = false,
   timingFromControls = false,
+  // A harmonies run (src/data/harmonies.js): { vocalSource, voiceTargets },
+  // and whether its take fills only empty voice destinations.
+  voiceRun = null,
+  voiceFillEmpty = false,
 }) {
   const partRun = Boolean(PART_BY_ID[part]?.ownTakes);
-  const runSettings = buildPartRunSettings({
+  const built = buildPartRunSettings({
     record,
     generator,
     controls,
@@ -228,6 +233,7 @@ export function buildPartJobInput({
     separationUnavailable,
     timingFromControls,
   });
+  const runSettings = part === "vocals" && voiceRun?.vocalSource ? withVoiceRun(built, voiceRun) : built;
   const { title, artist, album, year, genre } = record?.meta || {};
   return {
     jobId,
@@ -245,6 +251,7 @@ export function buildPartJobInput({
     replaceFinal: Boolean(replaceFinal),
     ...(keepReviewedSlots ? { keepReviewedSlots: true } : {}),
     ...(runSettings.lyricsOrigin ? { lyricsOrigin: runSettings.lyricsOrigin } : {}),
+    ...(Array.isArray(runSettings.voiceTargets) ? { voiceTargets: runSettings.voiceTargets, ...(voiceFillEmpty ? { voiceFillEmpty: true } : {}) } : {}),
     ...(partRun ? { part, songId: record?.id } : {}),
   };
 }

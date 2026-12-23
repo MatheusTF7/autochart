@@ -45,6 +45,7 @@ import { SEPARATIONS, runSeparation, separationUnavailable, takesSeparationChoic
 import { loadStemhqStatus, stemhqSetupRunning, stemhqStatusNow, whenStemhqSetupEnds } from "./stemhqStatus.js";
 import { NO_LEAD_IN, buildPartJobInput, buildTimedLyricsTake, initialPartSlots, leadInTransform } from "./runInput.js";
 import { recipeRunControls } from "./projectRecipe.js";
+import { DEFAULT_VOICE_PICKS, harmoniesAvailability, normalVoicePicks, voiceRuns } from "../data/harmonies.js";
 import { hasElectronEngine, isWebApp } from "./runtimeBridge.js";
 import { count } from "./usageCounts.js";
 import { getSongRecord, getStoredAssetSource, readSongAudioSeconds, updateSongRecord } from "./songLibrary.js";
@@ -102,7 +103,8 @@ function defaultPartSettings(part) {
     difficulties: ["expert"],
     presetId: "standard",
     style: {},
-    ...(part === "vocals" ? { mode: "sing" } : {}),
+    // Vocals / Harmonies (src/data/harmonies.js), as the vocals console picks them.
+    ...(part === "vocals" ? { mode: "sing", voices: [...DEFAULT_VOICE_PICKS] } : {}),
   };
 }
 
@@ -184,7 +186,7 @@ function normalizePartSettings(part, raw) {
     presetId: typeof raw.presetId === "string" && raw.presetId ? raw.presetId : "standard",
     style: plainStyle(raw.style),
     ...(part === "vocals"
-      ? { mode: vocalsMode(raw.mode) }
+      ? { mode: vocalsMode(raw.mode), voices: normalVoicePicks(raw.voices) }
       : {}),
   };
 }
@@ -222,6 +224,7 @@ function normalizeRecipe(raw) {
       difficulties: difficulties.length ? difficulties : ["expert"],
       controls: cfg.controls && typeof cfg.controls === "object" && !Array.isArray(cfg.controls) ? { ...cfg.controls } : {},
       separation: SEPARATIONS.includes(cfg.separation) ? cfg.separation : "",
+      ...(part === "vocals" ? { voices: normalVoicePicks(cfg.voices) } : {}),
     };
   }
   if (!Object.keys(parts).length) return null;
@@ -319,9 +322,10 @@ function persist() {
           ...item.lyrics,
           status: item.lyrics.status === "loading" ? "idle" : item.lyrics.status,
         },
-        runs: item.runs.map(({ part, difficulty, status, separates, error, canUseCpu, skipReason }) => ({
+        runs: item.runs.map(({ part, difficulty, voice, voiceTargets, status, separates, error, canUseCpu, skipReason }) => ({
           part,
           difficulty,
+          ...(voice ? { voice, voiceTargets } : {}),
           // A run the app closed on starts over.
           status: status === "running" ? "waiting" : status,
           separates,
@@ -341,10 +345,14 @@ function changed() {
   emit();
 }
 
-function newRun(part, difficulty) {
+// voice: a harmonies run's part of the vocal ("lead" or "backing", "" for
+// the whole vocal), and voiceTargets the voice destinations its take fills.
+function newRun(part, difficulty, voice = "", voiceTargets = null) {
   return {
     part,
     difficulty,
+    voice,
+    voiceTargets,
     status: "waiting",
     separates: false,
     sep: 0,
@@ -361,7 +369,7 @@ function restoredRun(run) {
   const part = QUEUE_PARTS.includes(run.part) ? run.part : "guitar";
   const done = run.status === "done" || run.status === "skipped";
   return {
-    ...newRun(part, run.difficulty || "expert"),
+    ...newRun(part, run.difficulty || "expert", VOICE_SOURCES.has(run.voice) ? run.voice : "", Array.isArray(run.voiceTargets) ? run.voiceTargets : null),
     ...run,
     part,
     sep: done ? 1 : 0,
@@ -554,6 +562,33 @@ export function setQueuePartStyle(part, key, value) {
   changed();
 }
 
+const VOICE_SOURCES = new Set(["lead", "backing"]);
+
+// The vocals runs a song makes: the whole vocal, or with Harmonies picked
+// (its recipe's pick, else the panel's) a lead run and a backing run, each
+// filling its voice destinations. Harmonies hear the SW separation's vocal
+// split, so where they can't run here the song makes Vocals alone; before
+// the tool's answer is in they're planned, and the run checks again
+// (buildJobForRun).
+function itemVoicePicks(item, queue = state) {
+  return normalVoicePicks(item?.recipe ? item.recipe.parts.vocals?.voices : queue.settings.parts.vocals?.voices);
+}
+
+function harmoniesHereFor(item, status) {
+  const generator = itemGenerator(item, "vocals");
+  return harmoniesAvailability({
+    separation: runSeparation({ part: "vocals", generator, status, ...itemSeparationPick(item, "vocals") }),
+    status,
+  });
+}
+
+function itemVoiceRuns(item) {
+  const picks = itemVoicePicks(item);
+  if (!picks.includes("harmonies") || itemVocalsTimed(item)) return voiceRuns(["vocals"]);
+  const status = stemhqStatusNow();
+  return voiceRuns(picks, { available: status === undefined || harmoniesHereFor(item, status).available });
+}
+
 function vocalsUsesLyricsLookup(queue = state) {
   const vocals = queue.settings.parts.vocals;
   return Boolean(vocals?.enabled && queuePartAvailable("vocals", queue));
@@ -601,10 +636,13 @@ function plan(item) {
       ? ["expert"]
       : FINAL_SLOT_ORDER.filter((d) => cfg.difficulties.includes(d) && supported.includes(d)).reverse();
     const effectiveDiffs = diffs.length ? diffs : [supported.includes("expert") ? "expert" : supported[supported.length - 1]];
-    for (const difficulty of effectiveDiffs) {
-      if (kept.some((run) => run.part === part && run.difficulty === difficulty)) continue;
-      const run = item.runs.find((r) => r.status === "waiting" && r.part === part && r.difficulty === difficulty)
-        || newRun(part, difficulty);
+    // Vocals: one run of the whole vocal, or a lead and a backing run.
+    const voices = part === "vocals" ? itemVoiceRuns(item) : [{ vocalSource: "", voiceTargets: null }];
+    for (const difficulty of effectiveDiffs) for (const { vocalSource, voiceTargets } of voices) {
+      const sameRun = (r) => r.part === part && r.difficulty === difficulty && (r.voice || "") === vocalSource;
+      if (kept.some(sameRun)) continue;
+      const run = item.runs.find((r) => r.status === "waiting" && sameRun(r))
+        || newRun(part, difficulty, vocalSource, voiceTargets);
       const usesStems = !(part === "vocals" && timedVocals)
         && (!gen || readsStems(gen));
       const stemSet = partStemSetId(item, part, gen);
@@ -1396,7 +1434,7 @@ export function queueSongRuns(songId, queue = getQueue()) {
   if (!item) return { fromProject: false, runs: [] };
   return {
     fromProject: Boolean(item.recipe),
-    runs: item.runs.map(({ part, difficulty, status }) => ({ part, difficulty, status })),
+    runs: item.runs.map(({ part, difficulty, voice, status }) => ({ part, difficulty, ...(voice ? { voice } : {}), status })),
   };
 }
 
@@ -1629,6 +1667,13 @@ async function buildJobForRun(item, run) {
   // The tool's answer, waited for: a part that takes SW stems by default
   // (bass, vocals) mustn't run on the model's own because it wasn't in yet.
   const stemhqStatus = await loadStemhqStatus();
+  // A harmonies run planned before the tool's answer: it runs only where
+  // harmonies can (SW for vocals, the lead/backing model), else it fails
+  // saying why, and a retry plans again.
+  if (run.voice) {
+    const availability = harmoniesHereFor(item, stemhqStatus);
+    if (!availability.available) throw new Error(t(availability.reason));
+  }
   return buildPartJobInput({
     record,
     audioSource,
@@ -1653,6 +1698,9 @@ async function buildJobForRun(item, run) {
     replaceFinal: part === "guitar" && !item.recipe,
     // A song marked reviewed keeps its final chart: the run only adds a take.
     keepReviewedSlots: true,
+    // A harmonies run fills its voice destinations: a project's as its page
+    // would (replacing them), the panel's only where they're empty.
+    ...(run.voice ? { voiceRun: { vocalSource: run.voice, voiceTargets: run.voiceTargets || [] }, voiceFillEmpty: !item.recipe } : {}),
   });
 }
 
@@ -1836,7 +1884,7 @@ export function retryQueueItem(songId, { cpu = false } = {}) {
   const failedParts = new Set(item.runs.filter((run) => run.status === "failed").map((run) => run.part));
   item.stoppedParts = item.stoppedParts.filter((part) => !failedParts.has(part));
   for (const run of item.runs) {
-    if (run.status === "failed") Object.assign(run, newRun(run.part, run.difficulty));
+    if (run.status === "failed") Object.assign(run, newRun(run.part, run.difficulty, run.voice || "", run.voiceTargets || null));
   }
   plan(item);
   changed();

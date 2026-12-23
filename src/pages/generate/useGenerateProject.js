@@ -3524,6 +3524,7 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
           controls: controlsFor(part),
           difficulties: difficultiesFor(part),
           separationPick: separationPicks[part],
+          ...(part === "vocals" ? { voices: voicePicks } : {}),
         }),
       },
     });
@@ -3622,6 +3623,8 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
         controls: controlsFor(row.part),
         difficulties: row.difficulties,
         separationPick: separationPicks[row.part],
+        // Vocals / Harmonies as the vocals console picks them.
+        ...(row.part === "vocals" ? { voices: voicePicks } : {}),
       })])),
       lyrics: String(lyricsText || "").trim() ? "auto" : "none",
     });

@@ -415,11 +415,20 @@ export function voiceSlotsWithTake(voiceSlots, id, { replace = false } = {}) {
 // take only when its harm3 line sings (a backing take where Basic Pitch heard
 // two voices), else it's cleared, so an older run's H3 doesn't stay paired
 // with a new H2. The other destinations keep what they had.
-export function voiceSlotsWithTargets(voiceSlots, take, targets) {
+// onlyEmpty (a Library queue run from its panel, which fills only empty
+// slots): a destination already picked stays, and H3 is taken only beside
+// the H2 this take fills, never cleared.
+export function voiceSlotsWithTargets(voiceSlots, take, targets, { onlyEmpty = false } = {}) {
   const next = Object.fromEntries(VOCAL_SLOT_ORDER.map((slot) => [slot, String(voiceSlots?.[slot] || "")]));
   const sings = (lineId) => Boolean(take?.vocals?.lines?.some((line) => line.id === lineId && line.notes?.length));
   for (const slot of targets) {
     if (!VOCAL_SLOT_ORDER.includes(slot)) continue;
+    if (onlyEmpty) {
+      if (next[slot]) continue;
+      if (slot === "harm3" && (!sings("harm3") || (targets.includes("harm2") && next.harm2 !== take.id))) continue;
+      next[slot] = take.id;
+      continue;
+    }
     next[slot] = slot === "harm3" && !sings("harm3") ? "" : take.id;
   }
   return next;

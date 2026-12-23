@@ -92,7 +92,7 @@ export function partTakeUpdate(record, result, input = {}) {
   // destinations it was made for, starting from the ones the song shows.
   const targets = partName === "vocals" && Array.isArray(input.voiceTargets) && input.voiceTargets.length ? input.voiceTargets : null;
   const voiceSlots = targets
-    ? fills ? voiceSlotsWithTargets(part.voiceSlots || vocalSlotIds(part), savedVersion, targets) : part.voiceSlots || null
+    ? fills ? voiceSlotsWithTargets(part.voiceSlots || vocalSlotIds(part), savedVersion, targets, { onlyEmpty: Boolean(input.voiceFillEmpty) }) : part.voiceSlots || null
     : partName === "vocals" && part.voiceSlots
       ? fills ? voiceSlotsWithTake(part.voiceSlots, savedVersion.id, { replace: input.replaceFinal }) : part.voiceSlots
       : null;

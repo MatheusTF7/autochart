@@ -2112,4 +2112,5 @@ export default {
   "Without Basic Pitch the backing vocals stay one voice (no H3).": "Sem o Basic Pitch o backing vocal fica numa voz só (sem H3).",
   "Download it ({size})": "Baixar ({size})",
   "Remove Basic Pitch? Harmonies then keep the backing vocals in one voice (H2, no H3). Your charts stay.": "Remover o Basic Pitch? As harmonias passam a deixar o backing vocal numa voz só (H2, sem H3). Suas charts ficam.",
+  "Songs make Vocals only until then.": "Até lá, as músicas fazem só Vocais.",
 };
