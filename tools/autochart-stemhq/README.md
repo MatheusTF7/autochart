@@ -59,6 +59,27 @@ saida/
 
 `AUTOCHART_STEMHQ_FAKE=1` troca a rede por uma divisão fixa da mistura. Serve para testes sem GPU, torch ou modelo (só exige `numpy` e `soundfile`).
 
+## Voz principal e backing (`split-vocals`, experimental)
+
+Primeiro passo das Harmonies automáticas (ver `TODO.md`, "Harmonies automáticas"). Um modelo "karaoke", o **BS-RoFormer Karaoke de frazer e becruily** (`bs_roformer_karaoke_frazer_becruily.ckpt`, 204 MB), roda sobre o stem vocal de uma separação SW pronta e o divide em:
+
+- `lead.flac`: a voz principal;
+- `backing.flac`: o resto do vocal (harmonias, coros, respostas).
+
+```powershell
+.venv\Scripts\python.exe main.py fetch-vocal-split                       # baixa o modelo (uma vez, opcional)
+python main.py import --checkpoint C:\caminho\bs_roformer_karaoke_frazer_becruily.ckpt   # ou usa uma cópia sua
+.venv\Scripts\python.exe main.py split-vocals --separation-dir saida [--output-dir saida\vocal_split]
+```
+
+- Mesmo contrato de FLAC do `separate` (24 bits, 44,1 kHz, alinhado amostra a amostra, `gain` comum, `inputGain`, manifesto gravado por último). `lead + backing` reconstitui o stem vocal nos níveis da separação.
+- `vocalsplit.json` (formato `autochart-vocalsplit` versão 1) registra a separação de origem (sha256 da música, checkpoint do SW, tamanho do `vocals.flac`) e o checkpoint karaoke. O engine só reaproveita o split da mesma separação.
+- `backing` no manifesto diz quanto da música tem backing: a fração de janelas de 0,5 s em que ele fica a menos de 30 dB do nível alto da voz principal, ao todo, junto com a voz principal (`withLead`) e sozinho (`alone`).
+- O `check` informa o estado do modelo em `vocalSplit.state` (`missing`, `partial`, `invalid` ou `ok`), sem afetar o `ready` do SW. O `import` reconhece qual dos dois checkpoints recebeu pelo tamanho e confere o sha256.
+- No engine, um job com SW pede a parte do vocal em `job.separation.vocalSource` (`lead` ou `backing`; ou `AUTOCHART_STEMHQ_VOCAL_SOURCE` no A/B). O split é feito uma vez e guardado em `<separação>/vocal_split/`. Sem o modelo karaoke, `lead` usa o vocal inteiro (o take registra `vocalSourceAsked`) e `backing` falha.
+- Escolha do modelo (23/12/2026, RTX 4070): sobre o vocal SW de "Otherside", o frazer-becruily e o MelBand Karaoke do becruily (1,7 GB, 3,4 GB de VRAM) marcaram os mesmos trechos de backing; o frazer-becruily leva 44 s e 1,7 GB de VRAM para 4:15 de música. O BS Karaoke do anvuew mandou mais da voz principal (dobras) para o backing.
+- O YAML do modelo (`config/config_bs_roformer_karaoke_frazer_becruily.yaml`) é configuração das fontes do audio-separator e vai junto com a ferramenta, como o do SW.
+
 ## Licenças
 
-O código do `audio-separator` é MIT. Os pesos do BS-RoFormer SW **não têm licença declarada** (verificado em 2026-12-22). O repositório original, `jarredou/BS-ROFO-SW-Fixed`, saiu do ar junto com a conta do autor no Hugging Face. Os espelhos (por exemplo [enerjazzer/BS-ROFO-SW-Fixed](https://huggingface.co/enerjazzer/BS-ROFO-SW-Fixed), com o mesmo sha256 fixado em `main.py`) declaram `license: unknown`, e o card só diz que é uma versão editada de um checkpoint anterior, sem dizer qual. Sem licença, não redistribua os pesos nem grafos derivados deles (os ONNX de `onnx/`): cada pessoa baixa o checkpoint por conta própria, como faz o `setup`. `models/` e `.venv/` não vão para o git.
+O código do `audio-separator` é MIT. Os pesos do BS-RoFormer SW **não têm licença declarada** (verificado em 2026-12-22). Para os do BS-RoFormer Karaoke (frazer/becruily) não encontrei licença declarada (2026-12-23): valem as mesmas regras, só cópia local. O repositório original, `jarredou/BS-ROFO-SW-Fixed`, saiu do ar junto com a conta do autor no Hugging Face. Os espelhos (por exemplo [enerjazzer/BS-ROFO-SW-Fixed](https://huggingface.co/enerjazzer/BS-ROFO-SW-Fixed), com o mesmo sha256 fixado em `main.py`) declaram `license: unknown`, e o card só diz que é uma versão editada de um checkpoint anterior, sem dizer qual. Sem licença, não redistribua os pesos nem grafos derivados deles (os ONNX de `onnx/`): cada pessoa baixa o checkpoint por conta própria, como faz o `setup`. `models/` e `.venv/` não vão para o git.

@@ -180,7 +180,8 @@ async function removeModel(settings = {}, { isBusy = () => setup.snapshot().phas
 // is the way in. `main.py import` checks the file by size and sha256 while it
 // copies it into models/ under the name the library loads, and writes the
 // tool's own config. The path comes from main's file dialog, never from the
-// renderer. Resolves { imported: true }; rejects with the tool's error code
+// renderer. Resolves { imported: true, model } (model: "sw", or "vocal-split"
+// for the lead/backing checkpoint, which the tool also takes); rejects with the tool's error code
 // (model_invalid: not the SW checkpoint; python: no interpreter found).
 let importing = false;
 function importRunning() {
@@ -218,6 +219,7 @@ async function importModel(settings = {}, checkpoint, {
       let rest = "";
       let stderr = "";
       let failure = null;
+      let imported = "sw";
       child.stdout.on("data", (chunk) => {
         const lines = (rest + chunk).split(/\r?\n/);
         rest = lines.pop();
@@ -225,6 +227,7 @@ async function importModel(settings = {}, checkpoint, {
           try {
             const event = JSON.parse(line);
             if (event?.type === "error") failure = event;
+            if (event?.type === "done" && event.model) imported = event.model;
           } catch { /* not an event */ }
         }
       });
@@ -232,7 +235,7 @@ async function importModel(settings = {}, checkpoint, {
       child.once("error", reject);
       child.once("close", (code) => {
         if (code === 0) {
-          resolve({ imported: true });
+          resolve({ imported: true, model: imported });
           return;
         }
         const lastLine = stderr.trim().split(/\r?\n/).pop() || "";
@@ -256,7 +259,13 @@ function jobSeparation(requested, settings = {}) {
     throw new Error(`Unknown separation: ${backend} (expected ${stemhq.BACKENDS.join(" or ")}).`);
   }
   if (setup.snapshot().phase === "running") throw new Error("Wait for SW preparation to finish before separating.");
-  return { backend, toolDir: toolDir(settings) };
+  // The part of the vocal a vocals run hears: the lead singer or the backing
+  // vocals, from the tool's lead/backing split (engine/lib/stemhq.cjs).
+  const vocalSource = String(requested?.vocalSource || "").trim().toLowerCase();
+  if (vocalSource && !stemhq.VOCAL_PARTS.includes(vocalSource)) {
+    throw new Error(`Unknown vocal source: ${vocalSource} (expected ${stemhq.VOCAL_PARTS.join(", ")}).`);
+  }
+  return { backend, toolDir: toolDir(settings), ...(vocalSource && vocalSource !== "vocals" ? { vocalSource } : {}) };
 }
 
 // A finished SW separation in dir (a stem set's stemDir): its stem files and

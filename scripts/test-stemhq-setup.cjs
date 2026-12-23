@@ -262,7 +262,7 @@ async function importChecks(root) {
   const running = importModel(settings, good, { isBusy: () => false, findPython });
   assert.equal(importRunning(), true);
   await assert.rejects(importModel(settings, good, { isBusy: () => false, findPython }), /already being checked/);
-  assert.deepEqual(await running, { imported: true });
+  assert.deepEqual(await running, { imported: true, model: "sw" });
   assert.equal(fs.readFileSync(target, "utf8"), "good");
   assert.equal(importRunning(), false);
 
