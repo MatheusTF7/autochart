@@ -116,6 +116,7 @@ export function projectRunGeneration({
   part = "guitar",
   defaultTimingDetector,
   separation = "",
+  separationUnavailable = false,
 }) {
   return buildGenerationSettings({
     generatorId: generator?.id || generatorId || DEFAULT_GENERATOR_ID,
@@ -124,6 +125,7 @@ export function projectRunGeneration({
     defaultTimingDetector,
     part,
     separation,
+    separationUnavailable,
   });
 }
 

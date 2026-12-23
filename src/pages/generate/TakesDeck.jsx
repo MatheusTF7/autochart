@@ -189,7 +189,10 @@ function takeRecipe(version, generators = []) {
     { key: "timing", label: t("Timing"), ...timing },
     fullMix
       ? { key: "audio", label: t("Audio"), value: t("Full mix"), title: t("Reads the full mix, no separation") }
-      : { key: "audio", label: t("Audio"), value: t("Stems"), title: t("Reads the separated stems") },
+      : generation.separationUnavailable === "stemhq"
+        // SW was picked but couldn't run here (no model): Melsplit stood in.
+        ? { key: "audio", label: t("Audio"), value: t("Melsplit, not SW"), title: t("BS-RoFormer SW was picked, but it wasn't available on this computer (no model): this take used Melsplit."), tone: "amber" }
+        : { key: "audio", label: t("Audio"), value: t("Stems"), title: t("Reads the separated stems") },
     ...(allowsSampling
       ? [{ key: "sampling", label: t("Sampling"), full: true, compare: `${presetName}|${temperature}|${topP}`, ...sampling }]
       : []),

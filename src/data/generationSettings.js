@@ -638,6 +638,9 @@ export function buildGenerationSettings({
   // "stemhq": the run's stems come from the BS-RoFormer SW tool
   // (src/data/separationChoice.js); anything else is the model's own.
   separation = "",
+  // True when the run asked for the SW tool by name but it couldn't run
+  // here (no model): it runs on the model's own, and the take says so.
+  separationUnavailable = false,
 } = {}) {
   const preset = generatorHasSampling(generator)
     ? getGenerationPreset(controls.presetId, part)
@@ -653,6 +656,7 @@ export function buildGenerationSettings({
       // sampling table that part ran with.
       ...(part !== "guitar" ? { part } : {}),
       ...(separation === "stemhq" ? { separation: "stemhq" } : {}),
+      ...(separationUnavailable && separation !== "stemhq" ? { separationUnavailable: "stemhq" } : {}),
       modified: isGenerationModified(controls, generator, { defaultTimingDetector, part }),
       controls: {
         difficulty: resolved.difficulty,

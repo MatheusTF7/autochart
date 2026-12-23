@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { cancelStemhqSetup, getStemhqDetails, getStemhqSetup, removeStemhqModel, startStemhqSetup } from "../services/stemhqSetup.js";
+import { cancelStemhqSetup, getStemhqDetails, getStemhqSetup, importStemhqModel, removeStemhqModel, startStemhqSetup } from "../services/stemhqSetup.js";
+import { t } from "../i18n/index.js";
 import { loadStemhqStatus, setStemhqStatus } from "../services/stemhqStatus.js";
 import { electronEngine } from "../services/runtimeBridge.js";
 
@@ -9,6 +10,8 @@ export function useStemhqManagement() {
   const [checking, setChecking] = useState(true);
   const [operating, setOperating] = useState("");
   const [error, setError] = useState("");
+  // "imported" once a model file was checked and put in place.
+  const [notice, setNotice] = useState("");
   const alive = useRef(false);
   const sequence = useRef(0);
   const pollNow = useRef(() => {});
@@ -97,5 +100,28 @@ export function useStemhqManagement() {
       if (alive.current) { setOperating(""); if (failure) setError(failure); }
     }
   }
-  return { details, setup, checking, operating, error, refresh, prepare, cancel, remove, preparing: operating === "preparing" || setup.phase === "running" };
+  // A copy of the checkpoint the person has (Autochart never hosts the
+  // weights): main picks the file and the tool checks it by sha256.
+  async function importFile() {
+    setOperating("importing");
+    setError("");
+    setNotice("");
+    let failure = "";
+    let imported = false;
+    try {
+      const result = await importStemhqModel({ title: t("Choose the BS-RoFormer SW checkpoint"), buttonLabel: t("Use this file") });
+      imported = Boolean(result?.imported);
+    } catch (err) { failure = err.message; }
+    finally {
+      // After a check main forgot its kept answer, so this asks the tool
+      // again; a canceled pick changed nothing.
+      if (imported || failure) await refresh();
+      if (alive.current) {
+        setOperating("");
+        if (failure) setError(failure);
+        else if (imported) setNotice("imported");
+      }
+    }
+  }
+  return { details, setup, checking, operating, error, notice, refresh, prepare, cancel, remove, importFile, preparing: operating === "preparing" || setup.phase === "running" };
 }

@@ -344,6 +344,11 @@ export default function Console({ project, parts = null }) {
                 </div>
               </div>
             )}
+            {separation.unavailable && (
+              <p className="model-plate-warning" role="status">
+                {t("BS-RoFormer SW is picked for this part, but it isn't available on this computer (no model): runs use Melsplit. Settings > Models can bring the model back.")}
+              </p>
+            )}
 
             {onVocals && (
               <LyricsField lyrics={parts.lyrics} disabled={lock} />

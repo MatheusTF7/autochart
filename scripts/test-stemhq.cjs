@@ -285,7 +285,29 @@ async function choiceChecks() {
   const ownJob = runInput.buildPartJobInput({ record, audioSource: null, generator: bass, part: "bass", jobId: "j" });
   assert.equal(ownJob.generation.separation, undefined);
   assert.equal(ownJob.demucsSeparation.id, "demucs_default");
-  console.log("[stemhq] app choice: ok (defaults, picks, settings, take name, queue job)");
+
+  // SW picked by name while the tool can't run (no model): the model's own
+  // stems, and the take says so. A default pick (bass, vocals) falls back
+  // quietly: SW isn't offered without the tool.
+  const notReady = { ready: false, problemCode: "model" };
+  assert.equal(choice.separationUnavailable({ part: "bass", generator: bass, status: notReady, picked: "stemhq" }), true);
+  assert.equal(choice.separationUnavailable({ part: "guitar", generator: guitar, status: { ready: false, problemCode: "model_invalid" }, picked: "stemhq" }), true);
+  assert.equal(choice.separationUnavailable({ part: "bass", generator: bass, status: notReady, picked: "" }), false, "the default falls back quietly");
+  assert.equal(choice.separationUnavailable({ part: "bass", generator: bass, status: notReady, picked: "melsplit" }), false);
+  assert.equal(choice.separationUnavailable({ part: "bass", generator: bass, status: ready, picked: "stemhq" }), false, "the tool runs");
+  assert.equal(choice.separationUnavailable({ part: "guitar", generator: f2, status: notReady, picked: "stemhq" }), false, "a model that can't take SW never asked for it");
+  const fallback = runInput.buildPartJobInput({
+    record, audioSource: null, generator: bass, part: "bass", jobId: "j",
+    separation: choice.runSeparation({ part: "bass", generator: bass, status: notReady, picked: "stemhq" }),
+    separationUnavailable: choice.separationUnavailable({ part: "bass", generator: bass, status: notReady, picked: "stemhq" }),
+  });
+  assert.equal(fallback.generation.separation, undefined, "it runs on the model's own stems");
+  assert.equal(fallback.generation.separationUnavailable, "stemhq", "and the take keeps the mark");
+  assert.equal(fallback.demucsSeparation.id, "demucs_default");
+  assert.match(fallback.versionName, /Expert #1$/, "the take's name stays the model's own");
+  const both2 = settings.buildGenerationSettings({ generatorId: bass.id, generator: bass, part: "bass", separation: "stemhq", separationUnavailable: true });
+  assert.equal("separationUnavailable" in both2.generation, false, "an SW run is never marked");
+  console.log("[stemhq] app choice: ok (defaults, picks, settings, take name, queue job, SW unavailable)");
 }
 
 // The export from the separation's stem files (electron/stemExport.cjs

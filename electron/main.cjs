@@ -984,6 +984,28 @@ function registerIpcHandlers() {
       isBusy: () => engineManager.hasActiveJobs() || stemhqTool.setup.snapshot().phase === "running",
     });
   });
+  // A copy of the SW checkpoint the person has (the weights carry no license,
+  // so Autochart never hosts them). The file is picked here, never passed in.
+  ipcMain.handle("engine:stemhqImportModel", async (event, labels) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win) throw new Error("Unknown sender.");
+    const isBusy = () => engineManager.hasActiveJobs() || stemhqTool.setup.snapshot().phase === "running";
+    if (isBusy()) throw new Error("Wait for SW preparation or generation to finish before using a model file.");
+    const text = dialogLabels(labels, "Choose the BS-RoFormer SW checkpoint", "Use this file");
+    const result = await dialog.showOpenDialog(win, {
+      ...text,
+      properties: ["openFile"],
+      filters: [{ name: "BS-RoFormer SW checkpoint", extensions: ["ckpt"] }, { name: "All files", extensions: ["*"] }],
+    });
+    if (result.canceled || !result.filePaths[0]) return { canceled: true };
+    const outcome = await stemhqTool.importModel(await readAppSettings(), result.filePaths[0], { isBusy });
+    // Generate and the Library queue read the tool's answer again too.
+    const payload = { phase: "idle", status: null };
+    for (const other of BrowserWindow.getAllWindows()) {
+      if (!other.isDestroyed()) other.webContents.send("engine:stemhqSetupChange", payload);
+    }
+    return outcome;
+  });
   ipcMain.handle("engine:stemhqCancelSetup", (event) => {
     if (!BrowserWindow.fromWebContents(event.sender)) throw new Error("Unknown sender.");
     return stemhqTool.setup.cancel();
@@ -992,6 +1014,7 @@ function registerIpcHandlers() {
     if (!BrowserWindow.fromWebContents(event.sender)) throw new Error("Unknown sender.");
     const settings = await readAppSettings();
     if (engineManager.hasActiveJobs()) throw new Error("Wait for generation to finish before preparing SW.");
+    if (stemhqTool.importRunning()) throw new Error("Wait for the model file check to finish before preparing SW.");
     return stemhqTool.setup.start(settings);
   });
 

@@ -116,6 +116,8 @@ export function buildPartRunSettings({
   part = "guitar",
   // "stemhq" for stems from the BS-RoFormer SW tool (src/data/separationChoice.js).
   separation = "",
+  // True when SW was asked for by name but couldn't run (separationChoice.js).
+  separationUnavailable = false,
   // True for a project's controls (a recipe, projectRecipe.js): their beat
   // finder stands as the console had it, the default one included, as on the
   // project page, where the imported chart's sync is the console's own pick.
@@ -150,6 +152,7 @@ export function buildPartRunSettings({
     controls: mergedControls,
     part,
     separation,
+    separationUnavailable,
   });
   const effectiveTransform = built.generation.resolved.timingDetector === SOURCE_CHART_TIMING_DETECTOR_ID
     ? NO_LEAD_IN
@@ -210,6 +213,7 @@ export function buildPartJobInput({
   keepReviewedSlots = false,
   sourceTransform = NO_LEAD_IN,
   separation = "",
+  separationUnavailable = false,
   timingFromControls = false,
 }) {
   const partRun = Boolean(PART_BY_ID[part]?.ownTakes);
@@ -221,6 +225,7 @@ export function buildPartJobInput({
     sourceTransform,
     part,
     separation,
+    separationUnavailable,
     timingFromControls,
   });
   const { title, artist, album, year, genre } = record?.meta || {};

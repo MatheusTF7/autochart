@@ -237,6 +237,7 @@ contextBridge.exposeInMainWorld("autochart", {
     stemhqCancelSetup: () => invoke("engine:stemhqCancelSetup"),
     stemhqDetails: (options) => invoke("engine:stemhqDetails", options),
     stemhqRemoveModel: () => invoke("engine:stemhqRemoveModel"),
+    stemhqImportModel: (labels) => invoke("engine:stemhqImportModel", labels),
     onStemhqSetupChange: (callback) => {
       const listener = (_event, payload) => callback(payload);
       ipcRenderer.on("engine:stemhqSetupChange", listener);

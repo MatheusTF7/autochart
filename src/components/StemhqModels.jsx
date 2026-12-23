@@ -16,10 +16,22 @@ function issues(details) {
   if (details.enoughSpace === false) result.push(t("Not enough space for SW preparation. Free {size} on this drive.", { size: formatSize(details.requiredBytes) }));
   if (details.model?.partial) result.push(t("The SW model download is incomplete or damaged. Prepare again to replace it."));
   if (details.problemCode === "model" && !details.model?.partial) result.push(t("The SW model isn't downloaded yet. Download it to separate with SW."));
+  if (details.problemCode === "model_invalid") result.push(t("The SW model file isn't the BS-RoFormer SW checkpoint this tool uses. Remove it, then download it again or use another copy."));
   if (details.problemCode === "packages") result.push(t("SW Python packages are missing or damaged. Repair the environment."));
   if (details.cudaAvailable === false) result.push(t("CUDA is unavailable in the SW environment. Check the NVIDIA driver and repair the environment."));
   if (details.problemCode === "ffmpeg") result.push(t("FFmpeg is missing from the SW environment. Repair the environment or check its configured path."));
   return result;
+}
+
+function modelLabel(details) {
+  if (details.problemCode === "model_invalid") return t("Not the SW checkpoint");
+  return details.model.downloaded ? t("Downloaded") : details.model.partial ? t("Partial download") : t("Not downloaded");
+}
+
+// Without the model, or with a file that isn't it, a copy the person has can
+// be used instead (the weights carry no license, so Autochart never hosts them).
+function modelMissing(details) {
+  return Boolean(details?.installed && (!details.model?.downloaded || details.problemCode === "model_invalid"));
 }
 
 // SW is shown where its tool is, or where a folder was set for it (so a wrong
@@ -43,7 +55,7 @@ export function StemhqDiagnostics({ management }) {
         <div><span>CUDA</span><b>{details.cudaAvailable === true ? t("Ready") : details.cudaAvailable === false ? t("Not reachable") : t("Not checked yet")}</b></div>
         <div><span>{t("NVIDIA GPU")}</span><b>{details.gpu || t("Not detected")}</b></div>
         <div><span>FFmpeg</span><b>{details.ffmpeg || (details.packagesReady ? t("Not detected") : t("Not checked yet"))}</b></div>
-        <div><span>{t("SW model")}</span><b>{details.model.downloaded ? t("Downloaded") : details.model.partial ? t("Partial download") : t("Not downloaded")}{details.model.bytes > 0 && ` · ${formatSize(details.model.bytes)}`}</b></div>
+        <div><span>{t("SW model")}</span><b>{modelLabel(details)}{details.model.bytes > 0 && ` · ${formatSize(details.model.bytes)}`}</b></div>
         <div><span>{t("Free space")}</span><b>{details.freeBytes == null ? t("Unknown") : formatSize(details.freeBytes)}</b></div>
         <div><span>{t("Tool folder")}</span><b>{details.toolDir}</b></div>
       </div>
@@ -58,14 +70,14 @@ export function StemhqDiagnostics({ management }) {
 }
 
 export function StemhqModel({ management, settings, onChange, busy = false }) {
-  const { details, setup, checking, operating, preparing, error } = management;
+  const { details, setup, checking, operating, preparing, error, notice } = management;
   const locked = Boolean(busy || checking || operating || preparing);
   if (!stemhqShown(details)) return null;
   const problems = issues(details);
   async function remove() {
     const confirmed = await askConfirm({
       title: t("Remove downloads?"),
-      body: t("Remove the SW model? Its Python environment, your charts and separated stems stay. Prepare it again to download the model."),
+      body: t("Remove the SW model? Its Python environment, your charts and separated stems stay. Prepare it again or use a model file to bring it back."),
       confirmLabel: t("Remove"), danger: true,
     });
     if (confirmed) await management.remove();
@@ -77,12 +89,15 @@ export function StemhqModel({ management, settings, onChange, busy = false }) {
       <div className="model-row-copy">
         <div className="model-row-name"><b>BS-RoFormer SW</b></div>
         <small role="status">{preparing ? t("Preparing SW…") : checking ? t("Checking…") : details?.ready ? (details.gpu ? t("Ready on {gpu}", { gpu: details.gpu }) : t("Ready")) : details?.environmentPresent ? t("Needs repair") : t("Not set up yet")}</small>
-        {details && <small>{details.model.downloaded ? t("Downloaded") : details.model.partial ? t("Partial download") : t("Not downloaded")}{details.model.bytes > 0 && ` · ${formatSize(details.model.bytes)}`}</small>}
+        {details && <small>{modelLabel(details)}{details.model.bytes > 0 && ` · ${formatSize(details.model.bytes)}`}</small>}
       </div>
       <div className="model-row-action">
         <button className="settings-secondary model-action" onClick={() => void management.prepare()} disabled={locked || !details?.canPrepare} aria-describedby={problems.length ? "settings-stemhq-issue" : undefined}>
           {preparing ? t("Preparing SW…") : !details?.environmentPresent ? t("Prepare Python environment") : details.packagesReady && !details.model.downloaded ? t("Download SW model") : t("Repair environment")}
         </button>
+        {modelMissing(details) && <button className="settings-secondary model-action" onClick={() => void management.importFile()} disabled={locked || !details.python} title={t("Use a copy of BS-Roformer-SW.ckpt you have: it is checked before it's used.")}>
+          {operating === "importing" ? t("Checking the model file…") : t("Use a model file…")}
+        </button>}
         {setup.phase === "running" && <button className="settings-secondary" onClick={() => void management.cancel()} disabled={Boolean(setup.canceling)}>{t("Cancel")}</button>}
         {details?.model.bytes > 0 && <button className="settings-secondary model-remove" onClick={() => void remove()} disabled={locked} aria-label={t("Remove SW model")} title={t("Remove SW model")}><I.trash /></button>}
       </div>
@@ -92,6 +107,8 @@ export function StemhqModel({ management, settings, onChange, busy = false }) {
       ? <p className="settings-card-sub" role="status">{t("SW preparation canceled. What was already installed stays; prepare again to continue.")}</p>
       : <p className="settings-card-sub warn" role="alert">{t("SW preparation failed. Check the log and try again.")} {setup.problem}</p>)}
     {error && <p className="settings-card-sub warn" role="alert">{error}</p>}
+    {modelMissing(details) && <p className="settings-card-sub">{t("The SW model isn't distributed with Autochart. Preparing downloads it from audio-separator's sources; if that download is unavailable, use a copy of BS-Roformer-SW.ckpt you have.")}</p>}
+    {notice === "imported" && details?.model.downloaded && details.problemCode !== "model_invalid" && <p className="settings-card-sub" role="status">{t("SW model file checked and in place.")}</p>}
     {setup.phase === "succeeded" && details?.ready && <p className="settings-card-sub" role="status">{t("SW environment prepared and checked.")}</p>}
     <div className="stemhq-model-tools">
       <button className="settings-secondary" onClick={() => void management.refresh({ fresh: true })} disabled={locked}>{checking ? t("Checking…") : t("Check again")}</button>
@@ -104,7 +121,7 @@ export function StemhqModel({ management, settings, onChange, busy = false }) {
       <button type="button" role="switch" aria-checked={settings.stemhqExport !== false} aria-labelledby="settings-stemhq-export" className={"model-switch" + (settings.stemhqExport !== false ? " on" : "")} onClick={() => onChange({ stemhqExport: settings.stemhqExport === false })}><span className="model-switch-knob" aria-hidden="true" /></button>
     </div>
     <p className="settings-card-sub">{t("Requires 64-bit Python 3.11–3.13, an NVIDIA GPU compatible with CUDA 12.6, internet and about 15 GB free. Downloads several GB into this tool's folder. Keep Autochart open until it finishes.")}</p>
-    <p className="settings-card-sub">{t("Temporary setup shortcut. SW distribution in the app is planned for a future release.")}</p>
+    <p className="settings-card-sub">{t("Temporary setup shortcut. The SW model's weights carry no license, so Autochart doesn't distribute them.")}</p>
     <p className="settings-card-sub">{t("Fretformer 3 and Vocals models can read their stems from it: pick it per part in Generate.")}</p>
   </section>;
 }

@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
-const { createSetupController, setupChangePayload, inspectTool, removeModel, modelInventory, stemhqStatus } = require("../electron/stemhqTool.cjs");
+const { createSetupController, setupChangePayload, inspectTool, removeModel, importModel, importRunning, modelInventory, stemhqStatus } = require("../electron/stemhqTool.cjs");
 // Fixture checkpoints are 7 bytes ("fixture"); the real sizes are pinned.
 const FIXTURE_SIZES = { "BS-Roformer-SW.ckpt": 7, "BS-Roformer-SW.yaml": 7 };
 
@@ -219,9 +219,57 @@ async function main() {
     fs.symlinkSync(protectedDir, models, process.platform === "win32" ? "junction" : "dir");
     await assert.rejects(removeModel(settings), /link/);
     assert.equal(fs.readFileSync(path.join(protectedDir, "BS-Roformer-SW.ckpt"), "utf8"), "keep");
-    console.log("[stemhq-setup] passed (Python discovery, subprocess/logs, duplicate guard, retries, readiness, inventory and safe model removal)");
+    await importChecks(dir);
+    console.log("[stemhq-setup] passed (Python discovery, subprocess/logs, duplicate guard, retries, readiness, inventory, safe model removal and model file import)");
   } finally {
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
+// "Use a model file…" (importModel): the tool checks the copy and answers with
+// its error code; a file that isn't the checkpoint never lands in models/, and
+// one import, Python missing, a busy app or a missing tool are refused.
+async function importChecks(root) {
+  const tool = path.join(root, "import-tool");
+  fs.mkdirSync(path.join(tool, "models"), { recursive: true });
+  fs.writeFileSync(path.join(tool, "main.py"), `
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const [command, flag, source] = process.argv.slice(2);
+    if (command !== 'import' || flag !== '--checkpoint') process.exit(9);
+    if (fs.readFileSync(source, 'utf8') !== 'good') {
+      console.log(JSON.stringify({ type: 'error', code: 'model_invalid', message: 'not the SW checkpoint' }));
+      process.exit(1);
+    }
+    fs.copyFileSync(source, path.join('models', 'BS-Roformer-SW.ckpt'));
+    console.log(JSON.stringify({ type: 'done' }));
+`);
+  const settings = { stemhqFolder: tool };
+  const findPython = async () => process.execPath;
+  const good = path.join(root, "copy & good.ckpt");
+  const bad = path.join(root, "bad.ckpt");
+  fs.writeFileSync(good, "good");
+  fs.writeFileSync(bad, "zeros");
+  const target = path.join(tool, "models", "BS-Roformer-SW.ckpt");
+
+  await assert.rejects(importModel(settings, bad, { isBusy: () => false, findPython }), (error) => {
+    assert.equal(error.code, "model_invalid");
+    assert.match(error.message, /not the SW checkpoint/);
+    return true;
+  });
+  assert.equal(fs.existsSync(target), false, "a file that isn't the checkpoint never lands in models/");
+  assert.equal(importRunning(), false);
+
+  const running = importModel(settings, good, { isBusy: () => false, findPython });
+  assert.equal(importRunning(), true);
+  await assert.rejects(importModel(settings, good, { isBusy: () => false, findPython }), /already being checked/);
+  assert.deepEqual(await running, { imported: true });
+  assert.equal(fs.readFileSync(target, "utf8"), "good");
+  assert.equal(importRunning(), false);
+
+  await assert.rejects(importModel(settings, good, { isBusy: () => true, findPython }), /Wait for SW preparation/);
+  await assert.rejects(importModel(settings, good, { isBusy: () => false, findPython: async () => null }), (error) => error.code === "python");
+  await assert.rejects(importModel({ stemhqFolder: path.join(root, "no-tool") }, good, { isBusy: () => false, findPython }), (error) => error.code === "not-installed");
+  assert.equal(importRunning(), false);
+}
+
 main().catch((error) => { console.error(error); process.exitCode = 1; });

@@ -79,6 +79,15 @@ export function runSeparation({ part, generator, status, picked = pickedSeparati
   return shownSeparation(part, picked);
 }
 
+// Whether a run asked for the SW tool by name (a pick, not the part's
+// default) on a model that can take it, while the tool can't run here (no
+// model, or a file that isn't it). Such a run uses the model's own stems and
+// the take says so; a default pick falls back quietly, as SW isn't offered
+// without the tool.
+export function separationUnavailable({ part, generator, status, picked = pickedSeparation(part) }) {
+  return picked === STEMHQ && takesSeparationChoice(generator) && !stemhqReady(status);
+}
+
 // The engine payload's separation for a run's generation settings.
 export function separationPayload(generation) {
   return generation?.separation === STEMHQ ? { backend: STEMHQ } : undefined;

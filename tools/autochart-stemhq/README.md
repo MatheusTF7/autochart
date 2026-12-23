@@ -27,8 +27,18 @@ O comando cria `.venv/`, instala as versões fixadas, baixa o modelo para `model
 
 ```powershell
 python main.py check                                         # JSON: pronto ou não (não instala nada)
+python main.py import --checkpoint C:\caminho\BS-Roformer-SW.ckpt   # usa uma cópia do checkpoint que você já tem
 .venv\Scripts\python.exe main.py separate --input musica.ogg --output-dir saida [--ffmpeg C:\caminho\ffmpeg.exe]
 ```
+
+### Sem o download do modelo
+
+O modelo não vem com o Autochart: o `setup` o baixa das fontes do audio-separator (a release `model-configs` do projeto, com o repositório do UVR como alternativa). Se esse download não estiver disponível, o `setup` termina com "Could not download …" e indica o caminho abaixo, em vez de acusar um sha256 errado.
+
+- **Usar uma cópia própria:** **Configurações → Modelos → Usar um arquivo do modelo…**, ou `python main.py import --checkpoint <arquivo>`. O comando só usa a biblioteca padrão do Python (não precisa do `.venv`), confere tamanho e sha256 enquanto copia, recusa links e só coloca o arquivo em `models/` se ele for o checkpoint fixado. Um arquivo diferente termina com `model_invalid` e não deixa nada para trás.
+- **O YAML é da ferramenta:** `config/BS-Roformer-SW.yaml` (configuração, não pesos; vem do audio-separator, MIT) vai junto com a ferramenta. `setup`, `import` e `separate` o gravam em `models/` quando falta ou difere, então um YAML de outro espelho (por exemplo, com `dim_t: 1101`) é substituído e os resultados continuam iguais aos do A/B.
+- **`check` confere o sha256**, não só o tamanho (com cache de hash, só custa da primeira vez): um checkpoint do tamanho certo mas diferente aparece como `model_invalid` em Configurações (**Não é o checkpoint do SW**), em vez de falhar no meio de uma geração.
+- **SW escolhido sem modelo:** uma geração que escolheu SW explicitamente para uma parte, com o modelo ausente, roda com Melsplit. O console da parte avisa antes de gerar, e o take mostra **Áudio: Melsplit, não SW** em âmbar. Nas partes em que o SW é só o padrão (baixo, vocal), a troca para Melsplit é silenciosa, como antes. Se uma separação SW falhar no meio de um job (o modelo apagado ou trocado depois da checagem), o app esquece o estado "pronto" guardado e volta a perguntar.
 
 O engine chama `separate` com o Python do `.venv`, para que cancelar o job encerre a separação. Chamado de outro Python, o comando se reexecuta no `.venv`.
 

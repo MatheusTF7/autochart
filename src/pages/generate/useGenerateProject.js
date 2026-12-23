@@ -130,6 +130,7 @@ import {
   pickedSeparation,
   rememberSeparation,
   runSeparation,
+  separationUnavailable,
   shownSeparation,
   stemhqReady,
   subscribeSeparation,
@@ -2142,6 +2143,7 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
       defaultTimingDetector: projectDefaultTimingDetector,
       // The tool's answer as it stands now (a run waits for it first).
       separation: runSeparation({ part, generator: selectedRunGenerator, status: stemhqStatusNow(), picked: separationPicks[part] }),
+      separationUnavailable: separationUnavailable({ part, generator: selectedRunGenerator, status: stemhqStatusNow(), picked: separationPicks[part] }),
     });
     const sourceTransform = generationSettings.generation.resolved.timingDetector === SOURCE_CHART_TIMING_DETECTOR_ID
       ? sourceTransformFromKey()
@@ -2238,7 +2240,10 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
   const separationFor = (part) => {
     const generator = part === "guitar" ? effectiveGenerator(generators, generatorId, generatorPreferences) : partGenerators[part];
     const offered = stemhqReady(stemhqStatus) && takesSeparationChoice(generator);
-    return { offered, value: offered ? shownSeparation(part, separationPicks[part]) : MELSPLIT };
+    // SW picked by name while the tool can't run here: runs use Melsplit,
+    // and the console says so before one starts.
+    const unavailable = stemhqStatus !== undefined && separationUnavailable({ part, generator, status: stemhqStatus, picked: separationPicks[part] });
+    return { offered, unavailable, value: offered ? shownSeparation(part, separationPicks[part]) : MELSPLIT };
   };
   const selectSeparation = (part, value) => {
     if (!SEPARATIONS.includes(value)) return;

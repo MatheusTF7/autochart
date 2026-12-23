@@ -41,7 +41,7 @@ import { rbMissingForRecord } from "./rbExportCheck.js";
 import { toRomajiLyrics } from "./jaReadings.js";
 import { findSongLyrics, lookupSong, searchLyrics } from "./lyricsLookup.js";
 import { generatorDifficultyIds, readsStems, runStemSetId } from "./projectRun.js";
-import { SEPARATIONS, runSeparation, takesSeparationChoice } from "../data/separationChoice.js";
+import { SEPARATIONS, runSeparation, separationUnavailable, takesSeparationChoice } from "../data/separationChoice.js";
 import { loadStemhqStatus, stemhqSetupRunning, stemhqStatusNow, whenStemhqSetupEnds } from "./stemhqStatus.js";
 import { NO_LEAD_IN, buildPartJobInput, buildTimedLyricsTake, initialPartSlots, leadInTransform } from "./runInput.js";
 import { recipeRunControls } from "./projectRecipe.js";
@@ -1637,6 +1637,9 @@ async function buildJobForRun(item, run) {
     part,
     lyrics,
     separation: runSeparation({ part, generator, status: stemhqStatus, ...itemSeparationPick(item, part) }),
+    // A recipe that picked SW by name, with the tool unable to run: the
+    // model's own stems, and the take says so (separationChoice.js).
+    separationUnavailable: separationUnavailable({ part, generator, status: stemhqStatus, ...itemSeparationPick(item, part) }),
     // A project's lead-in comes with its controls; the panel has none.
     sourceTransform: item.recipe ? leadInTransform(controls.leadInSilenceSeconds) : NO_LEAD_IN,
     // A project's console says which beat finder runs, imported chart sync

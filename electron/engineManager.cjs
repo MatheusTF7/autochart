@@ -1627,6 +1627,15 @@ async function runEngineJob(userDataPath, sender, payload, options, config) {
         // Electron only carries the message of a rejected IPC call.
         failure.message += ` See ${failure.logPath}`;
       }
+      // An SW separation that failed (the model removed or replaced since
+      // the last check, the GPU gone): the kept "ready" is stale. Forget it
+      // and have the page ask again, so SW isn't offered on an old answer.
+      if (job.separation?.backend === "stemhq" && /stemhq:/.test(String(result.error || ""))) {
+        stemhqTool.forgetStatus();
+        try {
+          if (sender && !sender.isDestroyed?.()) sender.send("engine:stemhqSetupChange", { phase: "idle", status: null });
+        } catch { /* the window is gone */ }
+      }
       throw failure;
     }
     const extra = await config.finalize({

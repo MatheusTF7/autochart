@@ -6,6 +6,9 @@ Commands:
             download the model and check CUDA. Run once, from Settings or CLI.
   check     report (JSON on stdout) whether the environment and model are ready.
             Installs nothing.
+  import    take a copy of BS-Roformer-SW.ckpt the person has (any name), checked
+            by sha256, into models/. The weights carry no license, so Autochart
+            never hosts them; this is the way in when the download is unavailable.
   separate  separate one song into six 24-bit FLAC stems and a stemhq.json in
             --output-dir. Stdout carries JSON lines only (events); logs go to stderr.
 
@@ -57,7 +60,19 @@ MODEL_FILES = {
     MODEL: (699412152, "24e7d35ee9c64415673d3fd33e06a67cac2c103c5df6267ba1576459c775916e"),
     MODEL_CONFIG: (4653, "b558996f1e25eb48798bd6502505a5de94c4f966d6edfb1a0420f06cc40b501a"),
 }
+# The model's config ships with the tool (it is audio-separator's, MIT):
+# copies of the checkpoint found elsewhere come with other configs (the
+# Hugging Face mirrors' says dim_t 1101, not 801), so the tool always writes
+# its own and the person only ever supplies the checkpoint.
+CONFIG_SOURCE = ROOT / "config" / MODEL_CONFIG
 AUDIO_SEPARATOR = "0.49.1"
+# The weights carry no license, so Autochart never hosts them: setup downloads
+# them from audio-separator's own sources, or `import` takes a copy.
+NO_MODEL_HINT = (
+    "The SW model is not distributed with Autochart. If its download is unavailable, "
+    "use a copy of BS-Roformer-SW.ckpt you have: Settings > Models > Use a model file, "
+    "or: python main.py import --checkpoint <file>"
+)
 TORCH = ("torch==2.8.0", "torchvision==0.23.0", "torchaudio==2.8.0")
 TORCH_INDEX = "https://download.pytorch.org/whl/cu126"
 PYTHONS = ((3, 11), (3, 12), (3, 13))
@@ -185,28 +200,79 @@ def model_hash(name):
     return value
 
 
+def remember_hash(name, value):
+    """Keeps a just-computed sha256 for model_hash (by the file's size and mtime)."""
+    path = MODELS / name
+    stat = path.stat()
+    store = MODELS / ".hashes.json"
+    try:
+        hashes = json.loads(store.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        hashes = {}
+    hashes[name] = {"size": stat.st_size, "mtime_ns": stat.st_mtime_ns, "sha256": value}
+    write_atomic(store, json.dumps(hashes, indent=2) + "\n")
+
+
 def model_file_complete(name):
     path = MODELS / name
     return path.is_file() and path.stat().st_size == MODEL_FILES[name][0]
 
 
 def model_files_present():
-    return all(model_file_complete(name) for name in MODEL_FILES)
+    """The checkpoint is here, whole (the config is the tool's own: ensure_config)."""
+    return model_file_complete(MODEL)
+
+
+def checkpoint_state():
+    """missing, partial (an interrupted download), invalid (whole size, other
+    bytes) or ok. The sha256 is kept by size and mtime, so only a new file
+    costs a read."""
+    path = MODELS / MODEL
+    if not path.is_file():
+        return "missing"
+    if path.stat().st_size != MODEL_FILES[MODEL][0]:
+        return "partial"
+    return "ok" if model_hash(MODEL) == MODEL_FILES[MODEL][1] else "invalid"
+
+
+def refuse_links(*paths):
+    for path in paths:
+        if path.is_symlink():
+            raise StemHQError("model", f"Refusing to write the SW model through a link: {path}")
+
+
+def ensure_config():
+    """Writes the tool's own config into models/ when it is missing or another one."""
+    size, sha = MODEL_FILES[MODEL_CONFIG]
+    target = MODELS / MODEL_CONFIG
+    if model_file_complete(MODEL_CONFIG) and model_hash(MODEL_CONFIG) == sha:
+        return
+    try:
+        data = CONFIG_SOURCE.read_bytes()
+    except OSError as exc:
+        raise StemHQError("config", f"The tool's model config is missing ({CONFIG_SOURCE}): {exc}") from exc
+    if len(data) != size or hashlib.sha256(data).hexdigest() != sha:
+        raise StemHQError("config", f"{CONFIG_SOURCE} is not the config this tool was made for (its sha256 changed).")
+    MODELS.mkdir(exist_ok=True)
+    refuse_links(MODELS, target)
+    if target.exists():
+        log(f"[model] {MODEL_CONFIG} is another config: writing the tool's own")
+    temp = target.with_name(f"{target.name}.tmp-{uuid.uuid4().hex}")
+    try:
+        temp.write_bytes(data)
+        os.replace(temp, target)
+    finally:
+        temp.unlink(missing_ok=True)
+    remember_hash(MODEL_CONFIG, sha)
 
 
 def drop_incomplete_models():
-    """Deletes model files of the wrong size, so the library downloads them again
+    """Deletes a checkpoint of the wrong size, so the library downloads it again
     (it skips a file that exists, whole or not)."""
-    for name in MODEL_FILES:
-        path = MODELS / name
-        if path.exists() and not model_file_complete(name):
-            log(f"[setup] {name} is incomplete ({path.stat().st_size} bytes, expected {MODEL_FILES[name][0]}): downloading it again")
-            path.unlink()
-
-
-def damaged_models():
-    """Names of the (complete-size) model files whose sha256 isn't the expected one."""
-    return [name for name, (_size, sha) in MODEL_FILES.items() if model_hash(name) != sha]
+    path = MODELS / MODEL
+    if path.exists() and not model_file_complete(MODEL):
+        log(f"[setup] {MODEL} is incomplete ({path.stat().st_size} bytes, expected {MODEL_FILES[MODEL][0]}): downloading it again")
+        path.unlink()
 
 
 def write_atomic(path, text):
@@ -281,6 +347,7 @@ def setup(_args):
     ffmpeg = resolve_ffmpeg(None)
     log(f"[setup] ffmpeg: {ffmpeg}")
     MODELS.mkdir(exist_ok=True)
+    ensure_config()  # the library then fetches only the checkpoint (it skips files that exist)
     for attempt in range(2):
         drop_incomplete_models()
         failure = None
@@ -289,18 +356,27 @@ def setup(_args):
             del separator
         except StemHQError:
             raise  # CUDA and the like: not the files' fault
-        except Exception as exc:  # noqa: BLE001 - a damaged file fails to load
+        except Exception as exc:  # noqa: BLE001 - a failed download or a damaged file
             failure = exc
-        damaged = [] if FAKE else [name for name in MODEL_FILES if not model_file_complete(name)] or damaged_models()
-        if not damaged:
+        state = "ok" if FAKE else checkpoint_state()
+        if state == "ok":
             if failure:
                 raise failure
             break
-        for name in damaged:
-            log(f"[setup] {name} does not match its expected size/sha256: downloading it again")
-            (MODELS / name).unlink(missing_ok=True)
+        if state in ("missing", "partial"):
+            # Nothing (or not all of it) came down: the source or the network,
+            # not a file. Its sources can disappear: say what else works.
+            # The library's message repeats every URL's whole error: the start says it.
+            text = " ".join(str(failure).split()) if failure else ""
+            reason = f": {text[:300]}{'...' if len(text) > 300 else ''}" if text else ""
+            if attempt:
+                raise StemHQError("download", f"Could not download {MODEL}{reason}. {NO_MODEL_HINT}")
+            log(f"[setup] {MODEL} did not download{reason}: trying again")
+            continue
+        log(f"[setup] {MODEL} does not match its expected sha256: downloading it again")
+        (MODELS / MODEL).unlink(missing_ok=True)
         if attempt:
-            raise StemHQError("model", f"The downloaded model does not match its expected sha256: {', '.join(damaged)}")
+            raise StemHQError("model_invalid", f"The downloaded {MODEL} does not match its expected sha256. {NO_MODEL_HINT}")
     log(f"[setup] model loaded on {device['name']} ({device['precision']})")
     log(f"[setup] {MODEL} sha256 {model_hash(MODEL)}")
     log("[setup] ready")
@@ -318,10 +394,19 @@ def check(_args):
     if FAKE:
         report["ready"] = True
     else:
+        # missing / partial / invalid / ok: a whole-size file with other bytes
+        # isn't a usable model, and says so here rather than mid-generation.
+        state = checkpoint_state()
+        report["model"]["state"] = state
+        model_problem = {
+            "missing": ("model", f"model not downloaded. {NO_MODEL_HINT}"),
+            "partial": ("model", f"model download incomplete. {NO_MODEL_HINT}"),
+            "invalid": ("model_invalid", f"{MODEL} is not the SW checkpoint this tool uses (its sha256 differs). {NO_MODEL_HINT}"),
+        }.get(state)
         info, problem = probe_env()
         report["packages"] = info
-        report["problem"] = problem or (None if report["model"]["present"] else "model not downloaded")
-        report["problemCode"] = ("environment" if not report["venv"] else "packages") if problem else (None if report["model"]["present"] else "model")
+        report["problem"] = problem or (model_problem[1] if model_problem else None)
+        report["problemCode"] = ("environment" if not report["venv"] else "packages") if problem else (model_problem[0] if model_problem else None)
         if not problem and info and not info.get("cuda"):
             report["problem"] = "CUDA is not available"
             report["problemCode"] = "cuda"
@@ -337,6 +422,59 @@ def check(_args):
         report["ready"] = report["problem"] is None
     EVENTS.write(json.dumps(report, ensure_ascii=False) + "\n")
     return 0 if report["ready"] else EXIT_NOT_SET_UP
+
+
+def import_model(args):
+    """Takes a copy of the checkpoint the person has (any name, any folder):
+    checked by size and sha256 while it's copied into models/, under the name
+    the library loads. Needs no environment (stdlib only), so it works before
+    setup, which then has nothing to download."""
+    size, sha = MODEL_FILES[MODEL]
+    source = Path(args.checkpoint).expanduser()
+    if not source.is_file():
+        raise StemHQError("input", f"Not a file: {source}")
+    found = source.stat().st_size
+    if found != size:
+        raise StemHQError("model_invalid", f"{source.name} is not the BS-RoFormer SW checkpoint this tool uses ({found} bytes, expected {size}).")
+    MODELS.mkdir(exist_ok=True)
+    target = MODELS / MODEL
+    refuse_links(MODELS, target)
+    same = target.exists() and os.path.samefile(source, target)
+    emit("stage", stage="import", source=str(source))
+    digest = hashlib.sha256()
+    temp = None if same else target.with_name(f"{MODEL}.tmp-{uuid.uuid4().hex}")
+    try:
+        with open(source, "rb") as src:
+            dst = open(temp, "wb") if temp else None
+            try:
+                done, shown = 0, -1
+                while True:
+                    block = src.read(1 << 22)
+                    if not block:
+                        break
+                    digest.update(block)
+                    if dst:
+                        dst.write(block)
+                    done += len(block)
+                    step = done * 20 // size
+                    if step != shown:
+                        shown = step
+                        emit("progress", fraction=round(done / size, 3))
+            finally:
+                if dst:
+                    dst.close()
+        if digest.hexdigest() != sha:
+            raise StemHQError("model_invalid", f"{source.name} is not the BS-RoFormer SW checkpoint this tool uses (its sha256 differs from {sha[:12]}...).")
+        if temp:
+            os.replace(temp, target)
+    finally:
+        if temp:
+            temp.unlink(missing_ok=True)
+    remember_hash(MODEL, sha)
+    ensure_config()
+    log(f"[import] {MODEL} taken from {source}")
+    emit("done", checkpoint=str(target))
+    return 0
 
 
 # --- audio ----------------------------------------------------------------------
@@ -381,8 +519,13 @@ def peak(data):
 def load_separator(allow_download=False):
     if FAKE:
         return None, {"name": "fake", "precision": "fp32"}
-    if not allow_download and not model_files_present():
-        raise StemHQError("model_missing", f"{MODEL} is not in {MODELS}. Run: python main.py setup")
+    if not allow_download:
+        state = checkpoint_state()
+        if state in ("missing", "partial"):
+            raise StemHQError("model_missing", f"{MODEL} is not in {MODELS}. Run: python main.py setup. {NO_MODEL_HINT}")
+        if state == "invalid":
+            raise StemHQError("model_invalid", f"{MODELS / MODEL} is not the SW checkpoint this tool uses (its sha256 differs). {NO_MODEL_HINT}")
+        ensure_config()
     import torch
     from audio_separator.separator import Separator
     if not torch.cuda.is_available():
@@ -639,6 +782,8 @@ def main(argv):
     setup_cmd = commands.add_parser("setup", help="install the environment and model (once)")
     setup_cmd.add_argument("--parent-pid", type=int, default=None, help="stop (with pip) when this process (the app) ends")
     commands.add_parser("check", help="JSON report: ready or not, installs nothing")
+    imp = commands.add_parser("import", help="take a copy of BS-Roformer-SW.ckpt you have (checked by sha256)")
+    imp.add_argument("--checkpoint", required=True, help="the checkpoint file (any name)")
     sep = commands.add_parser("separate", help="separate one song into six FLAC stems")
     sep.add_argument("--input", required=True, help="the song (any format ffmpeg reads)")
     sep.add_argument("--output-dir", required=True, help="folder for the stems and stemhq.json")
@@ -648,6 +793,8 @@ def main(argv):
 
     if args.command == "check":
         return check(args)
+    if args.command == "import":
+        return import_model(args)
     if args.command == "setup":
         if args.parent_pid:
             watch_parent(args.parent_pid)

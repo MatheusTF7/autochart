@@ -108,7 +108,9 @@ function modelInventory(dir, sizes = MODEL_SIZES) {
     } catch { /* missing */ }
     return { name, bytes, expectedBytes: sizes[name], complete: bytes === sizes[name] };
   });
-  const downloaded = files.every((file) => file.complete);
+  // The config is the tool's own (it writes it into models/ itself): the
+  // checkpoint alone says whether the model is here.
+  const downloaded = files[0].complete;
   const bytes = files.reduce((sum, file) => sum + file.bytes, 0);
   return { downloaded, partial: !downloaded && bytes > 0, bytes, files };
 }
@@ -171,6 +173,78 @@ async function removeModel(settings = {}, { isBusy = () => setup.snapshot().phas
   }
   forgetStatus();
   return { removed: true };
+}
+
+// A copy of the checkpoint the person has. The weights carry no license, so
+// Autochart never hosts them; when the setup's download is unavailable, this
+// is the way in. `main.py import` checks the file by size and sha256 while it
+// copies it into models/ under the name the library loads, and writes the
+// tool's own config. The path comes from main's file dialog, never from the
+// renderer. Resolves { imported: true }; rejects with the tool's error code
+// (model_invalid: not the SW checkpoint; python: no interpreter found).
+let importing = false;
+function importRunning() {
+  return importing;
+}
+async function importModel(settings = {}, checkpoint, {
+  isBusy = () => setup.snapshot().phase === "running",
+  launch = spawn,
+  findPython = (dir) => cachedSetupPython(dir),
+} = {}) {
+  if (importing) throw new Error("A model file is already being checked.");
+  if (isBusy()) throw new Error("Wait for SW preparation or generation to finish before using a model file.");
+  const dir = toolDir(settings);
+  const script = path.join(dir, "main.py");
+  if (!fs.existsSync(script)) {
+    const error = new Error(`The BS-RoFormer SW tool is not in ${dir}.`);
+    error.code = "not-installed";
+    throw error;
+  }
+  importing = true;
+  try {
+    const python = await findPython(dir);
+    if (!python) {
+      const error = new Error("Install 64-bit Python 3.11, 3.12 or 3.13, then try again.");
+      error.code = "python";
+      throw error;
+    }
+    return await new Promise((resolve, reject) => {
+      const child = launch(python, [script, "import", "--checkpoint", path.resolve(String(checkpoint))], {
+        cwd: dir,
+        windowsHide: true,
+        stdio: ["ignore", "pipe", "pipe"],
+        env: { ...process.env, PYTHONUNBUFFERED: "1", PYTHONIOENCODING: "utf-8" },
+      });
+      let rest = "";
+      let stderr = "";
+      let failure = null;
+      child.stdout.on("data", (chunk) => {
+        const lines = (rest + chunk).split(/\r?\n/);
+        rest = lines.pop();
+        for (const line of lines) {
+          try {
+            const event = JSON.parse(line);
+            if (event?.type === "error") failure = event;
+          } catch { /* not an event */ }
+        }
+      });
+      child.stderr.on("data", (chunk) => { stderr = (stderr + chunk).slice(-4000); });
+      child.once("error", reject);
+      child.once("close", (code) => {
+        if (code === 0) {
+          resolve({ imported: true });
+          return;
+        }
+        const lastLine = stderr.trim().split(/\r?\n/).pop() || "";
+        const error = new Error(failure?.message || lastLine || `The model file check exited with code ${code}.`);
+        error.code = failure?.code || "import";
+        reject(error);
+      });
+    });
+  } finally {
+    importing = false;
+    forgetStatus();
+  }
 }
 
 // What a job's payload asked for, as the job's separation: undefined for the
@@ -326,4 +400,4 @@ function setupChangePayload(snapshot) {
 }
 
 const setup = createSetupController();
-module.exports = { toolDir, stemhqStatus, forgetStatus, forgetEnvironment, jobSeparation, separatedStems, STEM_SET, setup, createSetupController, setupChangePayload, inspectTool, removeModel, modelInventory, MODEL_SIZES };
+module.exports = { toolDir, stemhqStatus, forgetStatus, forgetEnvironment, jobSeparation, separatedStems, STEM_SET, setup, createSetupController, setupChangePayload, inspectTool, removeModel, importModel, importRunning, modelInventory, MODEL_SIZES };

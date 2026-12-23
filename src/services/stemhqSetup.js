@@ -23,3 +23,11 @@ export async function removeStemhqModel() {
   return electronEngine().stemhqRemoveModel();
 }
 
+
+// A copy of the SW checkpoint the person has: main opens the file dialog
+// (labels are its title and button) and checks the file by sha256.
+// Resolves { imported: true } or { canceled: true }.
+export async function importStemhqModel(labels) {
+  if (!electronEngine()?.stemhqImportModel) throw new Error("Using a model file is only available in the desktop app.");
+  return electronEngine().stemhqImportModel(labels);
+}
