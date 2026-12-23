@@ -1581,7 +1581,7 @@ const SINGLE_LANE_PARTS = {
     prefixTokens: () => [vocalSourceToken("official")],
     chart({ tokens, metadata, resolution, syncLines, offset, vocalTake }) {
       const grid = vocalTake ? vocalTake.grid : vocalGrid(splitVocalStream(tokens));
-      const { text, noteLineCount, vocals } = vocalChartText(grid, { ...metadata, resolution, syncLines, offset, lyrics: vocalTake?.lyrics });
+      const { text, noteLineCount, vocals } = vocalChartText(grid, { ...metadata, resolution, syncLines, offset, lyrics: vocalTake?.lyrics, unsure: vocalTake?.unsure });
       return {
         text,
         noteLineCount,
@@ -1846,7 +1846,7 @@ async function transcribeVocalLm({
   emitPartial({ phase: "done", fraction: 1 }, true);
   return {
     tokens: [],
-    vocalTake: { grid: take.grid, lyrics: take.lyrics },
+    vocalTake: { grid: take.grid, lyrics: take.lyrics, unsure: take.unsure },
     instrument: VOCAL_INSTRUMENT,
     stats: { generationSeconds: elapsed, nTokens: take.stats.tokens, nBeats },
     device: take.device,
@@ -1863,6 +1863,7 @@ async function transcribeVocalLm({
     lyrics: {
       given: take.lyricsGiven,
       language: take.language,
+      words: take.words,
       lines: take.segments.flatMap((segment) => segment.lines),
       retries: take.segments.filter((segment) => segment.linesFallback || segment.chartFallback).length,
     },

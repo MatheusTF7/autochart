@@ -21,6 +21,9 @@ import { stripRichTextTags, RichTextTags } from "../src/lib/play/yarg/utility/ri
 import {
   readingSyllables, syllabifyRomaji, syllableToKana, convertLyricText, applyLyricScript, isJapaneseText,
 } from "../shared/jaLyrics.js";
+import { wordCuts } from "../shared/syllables.js";
+import { fixWords, lyricWords } from "../shared/lyricFix.js";
+import { vocalsFromGrid } from "../engine/lib/onnx/vocalTokens.mjs";
 import { exportNotesFile } from "../shared/vocalsExport.js";
 import { LM_PROMPT_LANGUAGE } from "../engine/lib/onnx/vocalLm.mjs";
 
@@ -107,6 +110,15 @@ const SYLLABLES = [
   ["pt", "coração", "co ra ção"], ["pt", "você", "vo cê"], ["pt", "não", "não"], ["pt", "mãe", "mãe"],
   ["pt", "amanhã", "a ma nhã"], ["pt", "filho", "fi lho"], ["pt", "carro", "car ro"], ["pt", "passar", "pas sar"],
   ["pt", "saudade", "sau da de"], ["pt", "obrigado", "o bri ga do"],
+  ["pt", "livre", "li vre"], ["pt", "palavra", "pa la vra"], ["pt", "atleta", "a tle ta"],
+  ["pt", "dia", "di a"], ["pt", "lua", "lu a"], ["pt", "alegria", "a le gri a"], ["pt", "navio", "na vi o"],
+  ["pt", "poesia", "po e si a"], ["pt", "avião", "a vi ão"], ["pt", "viagem", "vi a gem"], ["pt", "guia", "gui a"],
+  ["pt", "história", "his tó ria"], ["pt", "ciência", "ci ên cia"], ["pt", "água", "á gua"], ["pt", "quatro", "qua tro"],
+  ["pt", "praia", "prai a"], ["pt", "areia", "a rei a"], ["pt", "saiu", "sa iu"], ["pt", "viu", "viu"], ["pt", "muito", "mui to"],
+  ["pt", "ainda", "a in da"], ["pt", "saindo", "sa in do"], ["pt", "ruim", "ru im"], ["pt", "rainha", "ra i nha"],
+  ["pt", "sair", "sa ir"], ["pt", "juiz", "ju iz"], ["pt", "seguir", "se guir"], ["pt", "beijo", "bei jo"], ["pt", "reino", "rei no"],
+  ["pt", "saída", "sa í da"], ["pt", "paixões", "pai xões"], ["pt", "céu", "céu"], ["pt", "adeus", "a deus"], ["pt", "sonhar", "so nhar"],
+  ["pt", "trabalho", "tra ba lho"], ["pt", "banho", "ba nho"], ["pt", "triste", "tris te"], ["pt", "nascer", "nas cer"],
   // English
   ["en", "hello", "hel lo"], ["en", "baby", "ba by"], ["en", "table", "ta ble"], ["en", "little", "lit tle"],
   ["en", "beautiful", "beau ti ful"], ["en", "singing", "sing ing"], ["en", "running", "run ning"],
@@ -908,6 +920,69 @@ eq(LM_PROMPT_LANGUAGE.ja, "Spanish", "japanese is prompted as Spanish");
   for (let i = 1; i < tight.vocals.lines[0].notes.length; i += 1) {
     ok(tight.vocals.lines[0].notes[i][0] >= tight.vocals.lines[0].notes[i - 1][0] + tight.vocals.lines[0].notes[i - 1][1], "squeezed words don't overlap");
   }
+}
+
+
+// --- fixWords: the model's own words against the lyrics ---------------------
+{
+  const cuts = (word, lang) => wordCuts(word, lang).map((cut) => `${cut.at}${cut.kind[0]}`).join(" ");
+  eq(cuts("ainda", "pt"), "1s 3h", "a soft cut between vowels, a hard one before a consonant");
+  eq(cuts("céu", "pt"), "2l", "a diphthong only comes apart when it has to");
+  eq(cuts("quatro", "pt"), "3h", "the u of qua is never cut off");
+
+  // "|" is the next note, "+" a slide: "so|zi|no" -> pieces
+  const read = (text) => text.split("|").map((x) => (x === "+" ? null : x));
+  const fix = (text, lyrics, language = "pt", kinds = null) => {
+    const pieces = read(` ${text}`);
+    const out = fixWords({ pieces, kinds: kinds || pieces.map((p) => (p == null ? "slide" : "sung")), lyrics, language });
+    eq(out.pieces.length, pieces.length, `${text}: a piece a note`);
+    return { ...out, text: out.pieces.map((p) => (p == null ? "+" : p)).join("|").trim() };
+  };
+  const written = (text, lyrics, expected, label, language) => eq(fix(text, lyrics, language).text, expected, label);
+
+  // cuts, with no lyrics
+  for (const [from, to] of [
+    ["pa|ssar", "pas|sar"], ["son|har", "so|nhar"], ["ban|ho", "ba|nho"], ["trist|e", "tris|te"], ["tra|bal|ho", "tra|ba|lho"],
+    ["be|ijo", "bei|jo"], ["a|inda", "ain|da"], ["im|or|tal", "i|mor|tal"], ["go|+|stou", "gos|+|tou"],
+    // fine as they are: a syllable run together, a vowel held apart, two words on a note
+    ["es|tava", "es|tava"], ["di|a", "di|a"], ["cé|u", "cé|u"], ["que a|mor", "que a|mor"], ["dia", "dia"],
+    // a consonant on its own isn't a syllable: that note carries on the one before
+    ["si|lê|n|cio", "si|lên|+|cio"], ["a|mo|r", "a|mor|+"],
+    // not Portuguese, or not a word
+    ["fa|shi|on", "fa|shi|on"], ["T|V", "T|V"],
+  ]) written(from, "", to, `${from} cut`);
+  written("pe|rro", "", "pe|rro", "spanish keeps rr together", "es");
+  written("lov|er", "", "lov|er", "english words keep the model's cuts", "en");
+  written("so|nnar", "sonhar", "so|nnar", "japanese is left alone", "ja");
+  eq(fix("a|mo|r", "", "pt", ["sung", "sung", "talky"]).text, "a|mo|r", "a talky note never becomes a slide");
+
+  // spelling, from the lyrics
+  const LYRICS = "[Refrão]\n[00:10.00] Você não está sozinho\n[00:14.00] Meu sonho é passar por isto";
+  eq(lyricWords(LYRICS).join(" "), "Você não está sozinho Meu sonho é passar por isto", "headers and times aren't words");
+  written("vo|ce| não| es|ta| so|zi|no?", LYRICS, "vo|cê| não| es|tá| so|zi|nho?", "respelled, the take's case and punctuation kept");
+  written("Meu| son|no| é| pa|ssar| por| es|to", LYRICS, "Meu| so|nho| é| pas|sar| por| is|to", "a word of another language");
+  written("nãoes|tá| so|zi|nho", LYRICS, "não es|tá| so|zi|nho", "two words written as one");
+  written("a| pe|gar| de| mim", "apegar de mim", "a|pe|gar| de| mim", "one word written as two");
+  // the lyrics write the chorus once
+  written("Você| não| está| so|zi|nho| Meu| sonho| é| passar| por| isto| Você| não| está| so|zi|no", LYRICS,
+    "Você| não| está| so|zi|nho| Meu| sonho| é| passar| por| isto| Você| não| está| so|zi|nho", "a repeat the lyrics don't write");
+
+  // left as heard
+  const short = fix("Meu| so|nho| é| pa| por| isto", LYRICS);
+  eq(short.text, "Meu| so|nho| é| pa| por| isto", "a word cut short has no notes for the rest");
+  eq(short.unsure, [{ notes: [4], heard: "pa", lyric: "passar" }], "it's reported");
+  const other = fix("Você| não| fica| so|zi|nho", LYRICS);
+  eq(other.text, "Você| não| fica| so|zi|nho", "a changed word stays");
+  eq(other.unsure.map((x) => x.lyric), ["está"], "and is reported");
+  const extra = fix("Você| não| está| so|zi|nho| yeah| Meu| so|nho", LYRICS);
+  eq([extra.text, extra.unsure.length, extra.fixed.length], ["Você| não| está| so|zi|nho| yeah| Meu| so|nho", 0, 0], "an ad lib is nobody's mistake");
+  eq(fix("Sofre| e| canta", "Sofre canta").text, "Sofre| e| canta", "a word the lyrics leave out isn't swallowed");
+  written("<i>vo|ce</i>", "você", "<i>vo|ce</i>", "marked-up words are left alone");
+  const twice = fix("vo|ce| não| es|ta| so|zi|no", LYRICS);
+  eq(fix(twice.text, LYRICS).text, twice.text, "checking twice changes nothing more");
+
+  const grid = [[0, 24, 60, "sung", true], [48, 24, 62, "sung", false]];
+  eq(vocalsFromGrid(grid, { lyrics: ["a", "b"], unsure: [1] }).lines[0].notes.map((n) => n.length), [4, 5], "a word to look at is marked as a guess");
 }
 
 console.log(`${checks} checks`);

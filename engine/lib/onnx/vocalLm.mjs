@@ -8,7 +8,9 @@
 // words. The aligner then re-places the segment's syllables at the times its
 // lines are sung (vocalAlign.mjs). When the notes stop short of the lines,
 // the segment ends at the first word they didn't finish and the next segment
-// starts there, so the model hears that word again.
+// starts there, so the model hears that word again. The finished take's words
+// are then checked against the pasted lyrics and cut into the language's
+// syllables (shared/lyricFix.js); its notes stay where they are.
 //
 // Graphs (models manifest roles): lm-speech-encoder (log-mel -> frames that
 // stand in for the prompt's audio pads), lm-ears (the 7-channel beat mels ->
@@ -24,6 +26,7 @@ import { createTokenizer } from "./qwenTokenizer.mjs";
 import { asrFrames, cutSegments, logMel128, nextCut, segmentClip, vocalEnergy, vocalWave16 } from "./vocalLmAudio.mjs";
 import { beatIndex, endSegment, letters, loadAligner, oneVoice, segmentAligner, similarity, slotSeconds } from "./vocalAlign.mjs";
 import { makeRng } from "./transcribe.mjs";
+import { fixWords } from "../../../shared/lyricFix.js";
 import { MAX_LONG_SONG_BEATS, windowParams, windowSchedule, sliceBeatMel } from "./slidingWindow.mjs";
 
 export const VOCAL_LM_FORMAT = "vocal_lm_v1";
@@ -766,6 +769,17 @@ export async function writeVocalTake({
     kept.push(i);
   });
   const take = { grid: kept.map((i) => sorted[i]), pieces: kept.map((i) => sortedPieces[i]) };
+  // its words as the lyrics spell them, cut where the language cuts them
+  const checked = fixWords({ pieces: take.pieces, kinds: take.grid.map((x) => x[3]), lyrics: hasLyrics ? settings.lyrics : "", language });
+  take.pieces = checked.pieces;
+  for (const i of checked.slides) {
+    take.grid[i][3] = "slide";
+    take.grid[i][4] = false;
+  }
+  const unsure = [...new Set(checked.unsure.flatMap((word) => word.notes))];
+  if (checked.fixed.length || checked.recut || unsure.length) {
+    say(`vocal LM: words checked: ${checked.fixed.length} spelled as the lyrics, ${checked.recut} cut into other syllables, ${checked.unsure.length} to look at`);
+  }
   // the last word on the board
   live?.aligned(boardBeats(take.grid, take.pieces, 0, nBeats), [0, nBeats]);
   onProgress?.({ fraction: 1, phase: "align", beat: nBeats });
@@ -775,6 +789,8 @@ export async function writeVocalTake({
     grid: take.grid,
     lyrics: piecesToLyrics(take.pieces, kinds),
     pieces: take.pieces,
+    unsure,
+    words: { fixed: checked.fixed.length, recut: checked.recut, unsure: checked.unsure.length },
     segments: perSegment,
     language,
     lyricsGiven: hasLyrics,
