@@ -23,6 +23,10 @@
     "vocals": {
       "hub": "Dvaro/autochart-vocals",
       "revision": "54930ec65d06fff5967f1e3873cd10aa3571f018"
+    },
+    "basic-pitch": {
+      "github": "spotify/basic-pitch",
+      "revision": "9991303bba609a3b93089d13ec80d1d495083596"
     }
   },
   "components": [
@@ -1432,6 +1436,50 @@
           "source": "bundled-license"
         }
       ]
+    },
+    {
+      "id": "basic-pitch-1",
+      "repo": "basic-pitch",
+      "kind": "pitch-model",
+      "label": "Basic Pitch",
+      "version": "0.4.0",
+      "channel": "experimental",
+      "license": "Apache-2.0",
+      "source": "upstream",
+      "attribution": {
+        "title": "Basic Pitch polyphonic note transcription model (ONNX, icassp_2022)",
+        "creator": "Spotify AB",
+        "source": "https://github.com/spotify/basic-pitch, basic_pitch/saved_models/icassp_2022/nmp.onnx at v0.4.0",
+        "license": "Apache-2.0",
+        "licenseUri": "https://www.apache.org/licenses/LICENSE-2.0",
+        "modified": "Not modified."
+      },
+      "licenseNotice": "engine/licenses/basic-pitch-notice.txt",
+      "licenseFiles": [
+        "licenses/basic-pitch-notice.txt",
+        "licenses/apache-2.0.txt"
+      ],
+      "files": [
+        {
+          "path": "basic-pitch-1/nmp.onnx",
+          "remotePath": "basic_pitch/saved_models/icassp_2022/nmp.onnx",
+          "size": 230444,
+          "sha256": "2c3c1d144bfa61ad236e92e169c13535c880469a12a047d4e73451f2c059a0ec",
+          "source": "remote"
+        },
+        {
+          "path": "licenses/basic-pitch-notice.txt",
+          "size": 1844,
+          "sha256": "8489c2e0495e72330ca7d0ba08bdc41f97020c6e39276a3544a4c15a4471933e",
+          "source": "bundled-license"
+        },
+        {
+          "path": "licenses/apache-2.0.txt",
+          "size": 11358,
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "source": "bundled-license"
+        }
+      ]
     }
   ],
   "packs": [
@@ -1654,6 +1702,16 @@
       "downloadFileCount": 3,
       "components": [
         "beat-this-ft4-1"
+      ]
+    },
+    {
+      "id": "basic-pitch",
+      "label": "Basic Pitch harmony voices",
+      "channel": "experimental",
+      "downloadBytes": 230444,
+      "downloadFileCount": 1,
+      "components": [
+        "basic-pitch-1"
       ]
     }
   ],

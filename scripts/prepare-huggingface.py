@@ -604,6 +604,11 @@ def build_catalog(source, cache, revisions):
     for name, repo in spec["repos"].items():
         revision = revisions.get(name, (old_repos.get(name) or {}).get("revision", ""))
         repos[name] = {"hub": repo["hub"], "revision": revision}
+    # Upstream repos the hand-kept components download from (Basic Pitch on
+    # GitHub) aren't published here: they stay as they are.
+    for name, repo in old_repos.items():
+        if name not in repos and repo.get("github"):
+            repos[name] = repo
     generated_packs = []
     for pack in spec["packs"]:
         unique = {f["sha256"]: f["size"] for cid in closure(by_id, pack["components"])

@@ -19,7 +19,9 @@ import { msg, t } from "../../i18n/index.js";
 import { modelLabel } from "../../data/humanLabels.js";
 import { generatorDifficultyIds } from "../../services/projectRun.js";
 import { SEPARATIONS, SEPARATION_LABELS, STEMHQ } from "../../data/separationChoice.js";
-import { HARMONIES_HELP, VOICE_PARTS } from "../../data/harmonies.js";
+import { HARMONIES_HELP, PITCH_PACK_ID, VOICE_PARTS } from "../../data/harmonies.js";
+import { installAssets } from "../../services/modelSetup.js";
+import { packDownloadSizes } from "../../data/generationCatalog.js";
 import { FINAL_SLOT_ORDER } from "../../services/finalChart.js";
 
 // Songs whose vocals went on without lyrics after the warning (Console's lyricsGate).
@@ -242,6 +244,11 @@ export default function Console({ project, parts = null }) {
   // able to run, Generate queues a lead run and a backing run.
   const harmonies = onVocals && partModel && project.harmoniesFor ? project.harmoniesFor() : null;
   const voicesRun = Boolean(harmonies?.on && harmonies.available);
+  // Basic Pitch (a small catalog download) hears the backing's second voice
+  // for H3; harmonies run without it, the backing in one voice.
+  const pitchPack = voicesRun ? project.setupStatus?.scan?.packs?.find((pack) => pack.id === PITCH_PACK_ID) || null : null;
+  const pitchMissing = Boolean(pitchPack && !pitchPack.ready);
+  const pitchDownloading = Boolean(project.installingPacks?.includes(PITCH_PACK_ID));
   const generateVoices = async () => {
     if (await lyricsGate()) project.generateVoices(parts.lyrics.forModel);
   };
@@ -387,7 +394,21 @@ export default function Console({ project, parts = null }) {
                   })}
                 </div>
                 {harmonies.on && (harmonies.available
-                  ? <p className="settings-card-sub" role="status">{t("Slower: the vocal is split into lead and backing once per song (about a minute), then the vocals model runs on each.")}</p>
+                  ? <>
+                    <p className="settings-card-sub" role="status">{t("Slower: the vocal is split into lead and backing once per song (about a minute), then the vocals model runs on each.")}</p>
+                    {pitchMissing && (
+                      <p className="model-plate-warning" role="status">
+                        {pitchDownloading
+                          ? t("Downloading Basic Pitch…")
+                          : t("Without Basic Pitch the backing vocals stay one voice (no H3).")}
+                        {!pitchDownloading && pitchPack.downloadable !== false && (
+                          <> <button type="button" className="field-link" onClick={() => installAssets(PITCH_PACK_ID).catch(() => {})} disabled={lock}>
+                            {t("Download it ({size})", { size: packDownloadSizes(pitchPack).own })}
+                          </button></>
+                        )}
+                      </p>
+                    )}
+                  </>
                   : <p className="model-plate-warning" role="status">{t(harmonies.reason)} {t("Generate makes Vocals only until then.")}</p>)}
               </div>
             )}

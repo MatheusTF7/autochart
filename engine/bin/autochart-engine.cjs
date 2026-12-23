@@ -1081,28 +1081,34 @@ async function stemhqHeardMix(onnxLib, fullMono, info) {
 // line splits into its upper voice (lead) and lower voice (harm3). Without
 // the component the take keeps one voice; harmony.missing says so.
 const PITCH_COMPONENT = "basic-pitch-1";
+const PITCH_GRAPH = "nmp.onnx";
 async function harmonyVoices(onnxLib, job, info, vocals, log) {
   if (!vocals || info?.vocalSource !== "backing" || !info.vocalsPath) return { vocals, harmony: null };
-  let folder = null;
+  // The catalog's basic-pitch-1 holds Spotify's graph as published
+  // (nmp.onnx); a local build may name another in a manifest.json.
+  let graph = null;
   for (const root of onnxLib.modelRoots(ENGINE_ROOT, job)) {
-    if (fsSync.existsSync(path.join(root, PITCH_COMPONENT, "manifest.json"))) {
-      folder = path.join(root, PITCH_COMPONENT);
+    const folder = path.join(root, PITCH_COMPONENT);
+    const manifestFile = path.join(folder, "manifest.json");
+    const named = fsSync.existsSync(manifestFile)
+      ? path.basename(String(JSON.parse(fsSync.readFileSync(manifestFile, "utf8")).graphs?.pitch?.file || ""))
+      : "";
+    const candidate = path.join(folder, named || PITCH_GRAPH);
+    if (fsSync.existsSync(candidate)) {
+      graph = candidate;
       break;
     }
   }
-  if (!folder) {
+  if (!graph) {
     log(`harmonies: no ${PITCH_COMPONENT} model: the backing take keeps one voice`);
     return { vocals, harmony: { notes: 0, harm3: 0, raised: 0, missing: PITCH_COMPONENT } };
   }
   const t0 = Date.now();
-  const component = JSON.parse(await fs.readFile(path.join(folder, "manifest.json"), "utf8"));
-  const file = path.basename(String(component.graphs?.pitch?.file || ""));
-  if (!file) throw new Error(`harmonies: ${folder} names no pitch graph`);
   const decoded = await onnxLib.decodeStereoF32(info.vocalsPath, { sampleRate: onnxLib.PITCH_RATE });
   const mono = onnxLib.averageMono(decoded.left, decoded.right);
   const undo = 1 / info.gain;
   if (undo !== 1) for (let i = 0; i < mono.length; i += 1) mono[i] *= undo;
-  const session = await onnxLib.loadPitchSession(path.join(folder, file));
+  const session = await onnxLib.loadPitchSession(graph);
   const act = await onnxLib.pitchActivations(session, mono);
   const { vocals: split, stats } = onnxLib.splitHarmonyVoices(vocals, act);
   log(`harmonies: ${stats.harm3} of ${stats.notes} backing notes sing two voices (${stats.raised} moved to the upper voice), in ${((Date.now() - t0) / 1000).toFixed(1)}s`);

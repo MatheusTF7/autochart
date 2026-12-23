@@ -104,11 +104,15 @@ function validateCatalogRepos(catalog) {
   if (typeof catalog.repos !== "object" || Array.isArray(catalog.repos)) throw new Error("Pinned catalog repos must be an object.");
   for (const [name, repo] of Object.entries(catalog.repos)) {
     if (!COMPONENT_ID_PATTERN.test(name)) throw new Error(`Pinned catalog repo name is not valid: ${name}`);
-    if (!repo || typeof repo !== "object" || !HUB_NAME_PATTERN.test(String(repo.hub || ""))) {
+    // A Hugging Face repo (hub), or an upstream's GitHub repo (github), which
+    // is only ever read at a pinned commit.
+    const github = repo && typeof repo === "object" && repo.github != null;
+    if (!repo || typeof repo !== "object" || !HUB_NAME_PATTERN.test(String((github ? repo.github : repo.hub) || "")) || (github && repo.hub != null)) {
       throw new Error(`Pinned catalog repo ${name} has no valid hub name.`);
     }
     const revision = String(repo.revision ?? "");
     if (revision && !REVISION_PATTERN.test(revision)) throw new Error(`Pinned catalog repo ${name} revision must be a full commit hash.`);
+    if (github && !revision) throw new Error(`Pinned catalog repo ${name} must pin a GitHub commit.`);
   }
 }
 
@@ -817,6 +821,13 @@ function validatePinnedCatalog(catalog, modelsRoot) {
         }
       }
       resolveContainedChild(modelsRoot, normalizedPath);
+      if (file.remotePath != null) {
+        const remotePath = String(file.remotePath);
+        if (source !== FILE_SOURCE_REMOTE) throw new Error(`Pinned file ${normalizedPath} names a remote path but isn't downloaded.`);
+        if (!remotePath || remotePath.includes(":") || normalizeRelativePath(remotePath) !== remotePath) {
+          throw new Error(`Pinned file ${normalizedPath} has a remote path that is not canonical: ${remotePath}`);
+        }
+      }
       if (source === FILE_SOURCE_REMOTE && hasOwnFolder(component) && !normalizedPath.startsWith(`${componentId}/`)) {
         throw new Error(`Pinned file ${normalizedPath} is outside its component folder ${componentId}/.`);
       }
@@ -1032,7 +1043,7 @@ function remoteFileUrl(catalog, component, file, override, model) {
     return { base: DEFAULT_ASSET_BASE_URL, url: assetUrl(DEFAULT_ASSET_BASE_URL, file.path) };
   }
   const base = model.repoBaseUrl(catalog, componentRepoName(component), forced);
-  return base ? { base, url: assetUrl(base, file.path) } : null;
+  return base ? { base, url: assetUrl(base, model.remoteFilePath(file, forced)) } : null;
 }
 
 let activeInstalls = 0;

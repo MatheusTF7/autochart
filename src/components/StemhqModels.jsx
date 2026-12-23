@@ -51,6 +51,29 @@ function VocalSplitModel({ management, locked }) {
   </>;
 }
 
+const PITCH_HELP = msg("Hears where the backing vocals sing two voices at once, so harmonies fill H3 too. Without it the backing vocals stay one voice (H2). Spotify's model, Apache 2.0.");
+
+// Basic Pitch's row (a catalog download: engine/catalog.json basic-pitch-1).
+// pitch: { pack (the setup scan's), installing, removing, install, remove }.
+function PitchModel({ pitch, locked }) {
+  const pack = pitch?.pack;
+  if (!pack) return null;
+  const size = pack.ready ? formatSize(pack.bytes || pack.downloadBytes || 0) : formatSize(pack.missingOwnBytes ?? pack.downloadBytes ?? 0);
+  return <div className="model-line">
+    <span className="model-badge stemhq wide" aria-hidden="true">BP</span>
+    <div className="model-row-copy">
+      <div className="model-row-name"><b>Basic Pitch</b><i className="ms-info" role="img" aria-label={t(PITCH_HELP)} title={t(PITCH_HELP)}><I.info /></i></div>
+      <small role="status">{pitch.installing ? t("Downloading…") : pack.ready ? t("Ready") : pack.status === "partial" ? t("Partial download") : t("Not downloaded")}{size && ` · ${size}`}</small>
+    </div>
+    <div className="model-row-action">
+      {!pack.ready && <button className="settings-secondary model-action" onClick={pitch.install} disabled={locked || pack.downloadable === false}>
+        {pitch.installing ? t("Downloading…") : t("Download model")}
+      </button>}
+      {(pack.ready || pack.status === "partial") && <button className="settings-secondary model-remove" onClick={pitch.remove} disabled={locked} aria-label={t("Remove Basic Pitch")} title={t("Remove Basic Pitch")}><I.trash /></button>}
+    </div>
+  </div>;
+}
+
 const STEMHQ_EXPORT_HELP = msg("With Mute a part on a miss on, each part's file is the BS-RoFormer SW stem. A song without them is separated first, about a minute for a 5-minute song. Off, the export uses the model's stems.");
 
 function issues(details) {
@@ -118,7 +141,7 @@ export function StemhqDiagnostics({ management }) {
   </div>;
 }
 
-export function StemhqModel({ management, settings, onChange, busy = false }) {
+export function StemhqModel({ management, settings, onChange, busy = false, pitch = null }) {
   const { details, setup, checking, operating, preparing, error, notice } = management;
   const locked = Boolean(busy || checking || operating || preparing);
   if (!stemhqShown(details)) return null;
@@ -152,6 +175,7 @@ export function StemhqModel({ management, settings, onChange, busy = false }) {
       </div>
     </div>
     <VocalSplitModel management={management} locked={locked} />
+    <PitchModel pitch={pitch} locked={locked} />
     {problems[0] && <p id="settings-stemhq-issue" className="settings-card-sub warn" role="status">{problems[0]}</p>}
     {setup.phase === "failed" && (setup.errorCode === "canceled"
       ? <p className="settings-card-sub" role="status">{t("SW preparation canceled. What was already installed stays; prepare again to continue.")}</p>

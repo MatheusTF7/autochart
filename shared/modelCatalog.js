@@ -11,6 +11,9 @@
 
 export const LEGACY_REPO = "legacy";
 export const HUB_URL = "https://huggingface.co";
+// A component published by its own authors on GitHub (Basic Pitch): its repo
+// names `github` (owner/name) and a pinned commit instead of a hub.
+export const GITHUB_RAW_URL = "https://raw.githubusercontent.com";
 
 const list = (value) => (Array.isArray(value) ? value.map((item) => String(item || "").trim()).filter(Boolean) : []);
 
@@ -111,9 +114,20 @@ export function repoBaseUrl(catalog, repoName, override = "") {
   if (forced) return forced;
   const repo = catalog?.repos?.[repoName];
   const hub = String(repo?.hub || "").trim();
+  const github = String(repo?.github || "").trim();
   const revision = String(repo?.revision || "").trim();
-  if (!hub || !revision) return null;
+  if (!revision) return null;
+  if (github) return `${GITHUB_RAW_URL}/${github}/${revision}`;
+  if (!hub) return null;
   return `${HUB_URL}/${hub}/resolve/${revision}`;
+}
+
+// A file's path in its repo: the catalog path, unless the file says where its
+// upstream keeps it (`remotePath`, a repo that isn't laid out by component).
+// A forced base (a mirror, a test server) holds every file at its catalog path.
+export function remoteFilePath(file, override = "") {
+  if (String(override || "").trim()) return String(file?.path || "");
+  return String(file?.remotePath || file?.path || "");
 }
 
 export function encodeCatalogPath(filePath) {
@@ -122,7 +136,7 @@ export function encodeCatalogPath(filePath) {
 
 export function fileUrl(catalog, component, file, override = "") {
   const base = repoBaseUrl(catalog, componentRepo(component), override);
-  return base ? `${base}/${encodeCatalogPath(file.path)}` : null;
+  return base ? `${base}/${encodeCatalogPath(remoteFilePath(file, override))}` : null;
 }
 
 // What fetching `ids` would still download: the asked components' own files
@@ -177,8 +191,11 @@ export function componentFolders(component) {
 // the components it requires, and the optional ones a newer model can use. An
 // old model lends its own optional components to nothing (a newer model that
 // requires one keeps it).
+// A component no other one uses (Basic Pitch) is a model of its own, kept
+// until its own pack is removed, not a shared part left behind.
 export function componentsToKeep(catalog, presentIds, { byId = componentsById(catalog) } = {}) {
-  const anchors = [...presentIds].filter((id) => (byId.get(id)?.generatorIds || []).length || !componentHasOwnFolder(byId.get(id)));
+  const shared = sharedComponentIds(catalog);
+  const anchors = [...presentIds].filter((id) => (byId.get(id)?.generatorIds || []).length || !componentHasOwnFolder(byId.get(id)) || (byId.has(id) && !shared.has(id)));
   const keep = new Set(componentClosure(catalog, anchors, { byId }));
   for (const id of [...keep]) {
     if (!componentHasOwnFolder(byId.get(id))) continue;

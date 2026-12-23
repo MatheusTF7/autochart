@@ -2106,4 +2106,10 @@ export default {
   "Runs the vocals model on the lead singer, then on the backing vocals": "Ejecuta el modelo de voces en la voz principal y luego en los coros",
   "Generate vocals and harmonies": "Generar voces y armonías",
   "Generate harmonies": "Generar armonías",
+  "Hears where the backing vocals sing two voices at once, so harmonies fill H3 too. Without it the backing vocals stay one voice (H2). Spotify's model, Apache 2.0.": "Oye dónde los coros cantan dos voces a la vez, para que las armonías llenen también H3. Sin él los coros quedan en una sola voz (H2). Modelo de Spotify, Apache 2.0.",
+  "Remove Basic Pitch": "Quitar Basic Pitch",
+  "Downloading Basic Pitch…": "Descargando Basic Pitch…",
+  "Without Basic Pitch the backing vocals stay one voice (no H3).": "Sin Basic Pitch los coros quedan en una sola voz (sin H3).",
+  "Download it ({size})": "Descargar ({size})",
+  "Remove Basic Pitch? Harmonies then keep the backing vocals in one voice (H2, no H3). Your charts stay.": "¿Quitar Basic Pitch? Las armonías dejarán los coros en una sola voz (H2, sin H3). Tus charts se quedan.",
 };

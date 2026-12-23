@@ -191,6 +191,19 @@ async function testCatalogPaths(root) {
     pass();
   }
 
+  // A GitHub repo must pin a commit, a remote path must be canonical and only
+  // a downloaded file names one.
+  const githubCatalog = (repo, file) => ({ ...pinnedCatalog([validFile, file]), repos: { up: repo }, components: [{ ...pinnedCatalog([validFile, file]).components[0], repo: "up" }] });
+  const remote = { path: "test-component/m.onnx", remotePath: "models/m.onnx", source: "remote", size: 1, sha256: sha256(Buffer.from("x")) };
+  installer.validatePinnedCatalog(githubCatalog({ github: "owner/name", revision: "a".repeat(40) }, remote), root);
+  assert.throws(() => installer.validatePinnedCatalog(githubCatalog({ github: "owner/name" }, remote), root), /commit/);
+  assert.throws(() => installer.validatePinnedCatalog(githubCatalog({ github: "owner/name", hub: "x/y", revision: "a".repeat(40) }, remote), root));
+  assert.throws(() => installer.validatePinnedCatalog(githubCatalog({ github: "not a repo", revision: "a".repeat(40) }, remote), root));
+  for (const bad of ["../escape.onnx", "/abs.onnx", "a/./b.onnx", "a:b.onnx", ""]) {
+    assert.throws(() => installer.validatePinnedCatalog(githubCatalog({ github: "owner/name", revision: "a".repeat(40) }, { ...remote, remotePath: bad }), root));
+  }
+  assert.throws(() => installer.validatePinnedCatalog(pinnedCatalog([{ ...validFile, remotePath: "x.txt" }]), root), /remote path/);
+  pass();
   assert.throws(() => installer.validatePinnedCatalog(pinnedCatalog([{ path: "licenses/notice.txt", sha256: validFile.sha256 }]), root));
   pass();
   assert.throws(() => installer.validatePinnedCatalog(pinnedCatalog([{ path: "licenses/notice.txt", size: body.length }]), root));
@@ -1007,6 +1020,20 @@ async function testSharedFileCopies(root) {
     shipped.repos.audio.revision ? `https://huggingface.co/${shipped.repos.audio.hub}/resolve/${shipped.repos.audio.revision}/md-beat-1/a%20b.onnx` : null
   );
   assert.equal(model.fileUrl(shipped, { repo: "audio" }, { path: "md-beat-1/x.onnx" }, "http://127.0.0.1:9/"), "http://127.0.0.1:9/md-beat-1/x.onnx");
+  pass();
+  // An upstream's GitHub repo (Basic Pitch): its file comes from where the
+  // upstream keeps it, at the pinned commit; a mirror holds it at its catalog path.
+  const pitch = shipped.components.find((component) => component.id === "basic-pitch-1");
+  const graph = pitch.files.find((file) => file.source === "remote");
+  assert.equal(model.fileUrl(shipped, pitch, graph, ""), `https://raw.githubusercontent.com/spotify/basic-pitch/${shipped.repos["basic-pitch"].revision}/basic_pitch/saved_models/icassp_2022/nmp.onnx`);
+  assert.equal(model.fileUrl(shipped, pitch, graph, "http://127.0.0.1:9"), "http://127.0.0.1:9/basic-pitch-1/nmp.onnx");
+  assert.equal(model.repoBaseUrl({ repos: { up: { github: "a/b", revision: "" } } }, "up"), null, "an unpinned GitHub repo isn't downloadable");
+  pass();
+  // A model of its own (no other component uses it) stays when another pack goes.
+  const present = ["vocals-0.6b-1", "melsplit-1", "mel-80-1", "md-beat-1", "vocal-aligner-1", "beat-this-ft4-1", "basic-pitch-1"];
+  assert(!model.componentsToRemove(shipped, ["vocals-0.6b-1"], present).removed.includes("basic-pitch-1"));
+  assert(model.componentsToRemove(shipped, ["vocals-0.6b-1"], present).removed.includes("beat-this-ft4-1"), "a shared part nothing kept uses still goes");
+  assert.deepEqual(model.componentsToRemove(shipped, ["basic-pitch-1"], present).removed, ["basic-pitch-1"]);
   pass();
 }
 

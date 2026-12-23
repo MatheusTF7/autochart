@@ -44,6 +44,7 @@ import { SITE_LINKS } from "../data/siteLinks.js";
 import { electronPlatform, isWebApp } from "../services/runtimeBridge.js";
 import { useStemhqManagement } from "../hooks/useStemhqManagement.js";
 import { StemhqModel, StemhqDiagnostics } from "../components/StemhqModels.jsx";
+import { PITCH_PACK_ID } from "../data/harmonies.js";
 import StorageSettings from "../components/StorageSettings.jsx";
 import { playCountInPreview, stopCountInPreview } from "../services/countInPreview.js";
 
@@ -997,7 +998,13 @@ export default function Settings() {
 
             <div className="model-list">
               {MODEL_GENERATIONS.map(modelGroup)}
-              {!web && <StemhqModel management={stemhq} settings={settings} busy={Boolean(busy)} onChange={(patch) => void updateModelPreference(patch)} />}
+              {!web && <StemhqModel management={stemhq} settings={settings} busy={Boolean(busy)} onChange={(patch) => void updateModelPreference(patch)} pitch={{
+                pack: (setup?.packs || []).find((item) => item.id === PITCH_PACK_ID) || null,
+                installing: busy === `installing-${PITCH_PACK_ID}`,
+                removing: busy === `removing-${PITCH_PACK_ID}`,
+                install: () => void installModels({ id: PITCH_PACK_ID, packId: PITCH_PACK_ID }),
+                remove: () => void removeDownloads({ packId: PITCH_PACK_ID }, t("Remove Basic Pitch? Harmonies then keep the backing vocals in one voice (H2, no H3). Your charts stay.")),
+              }} />}
             </div>
 
             {(busy.startsWith("installing-") || installProgress) && <InstallProgress progress={installProgress} />}

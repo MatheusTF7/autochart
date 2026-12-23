@@ -19,6 +19,7 @@ const { pipeline } = require("stream/promises");
 const ROOT = path.resolve(__dirname, "..");
 const CATALOG_PATH = path.join(ROOT, "engine", "catalog.json");
 const HUB_URL = "https://huggingface.co";
+const GITHUB_RAW_URL = "https://raw.githubusercontent.com";
 
 function parseArgs(argv) {
   const args = { out: path.join(ROOT, "local-models"), only: null, jobs: 3, verify: false };
@@ -38,7 +39,10 @@ function parseArgs(argv) {
 
 function repoBaseUrl(catalog, repoName) {
   const repo = catalog.repos?.[repoName];
-  if (!repo?.hub || !repo?.revision) return null;
+  if (!repo?.revision) return null;
+  // An upstream's GitHub repo (Basic Pitch), at its pinned commit.
+  if (repo.github) return `${GITHUB_RAW_URL}/${repo.github}/${repo.revision}`;
+  if (!repo.hub) return null;
   return `${HUB_URL}/${repo.hub}/resolve/${repo.revision}`;
 }
 
@@ -84,7 +88,7 @@ function collectFiles(catalog, only) {
     for (const file of component.files || []) {
       if (file.source !== "remote" || byPath.has(file.path)) continue;
       if (!base) throw new Error(`Component ${component.id} has no published repo.`);
-      byPath.set(file.path, { ...file, component: component.id, url: `${base}/${encodePath(file.path)}` });
+      byPath.set(file.path, { ...file, component: component.id, url: `${base}/${encodePath(file.remotePath || file.path)}` });
     }
   }
   return [...byPath.values()];

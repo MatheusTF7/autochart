@@ -326,7 +326,9 @@ async function vocalPartRun(status) {
     assert.equal(result.generation?.vocalSourceAsked, undefined);
     // A backing take is split into its voices (Basic Pitch), or keeps one
     // without the basic-pitch-1 component.
-    assert.match(first.log, /harmonies: (\d+ of \d+ backing notes sing two voices|no basic-pitch-1 model)/);
+    // Basic Pitch as the catalog installs it (basic-pitch-1/nmp.onnx, no manifest) is found and run.
+    const pitchInstalled = fs.existsSync(path.join(modelsFolder, "basic-pitch-1", "nmp.onnx"));
+    assert.match(first.log, pitchInstalled ? /harmonies: \d+ of \d+ backing notes sing two voices/ : /harmonies: no basic-pitch-1 model/);
     assert.ok([1, 2].includes(result.generation?.harmonyVoices), "the take says how many voices it sings");
     const report = JSON.parse(fs.readFileSync(path.join(outputDir, "chart", "full_song_report.json"), "utf8"));
     assert.ok(report.harmonies && typeof report.harmonies.harm3 === "number");

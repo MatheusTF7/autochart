@@ -15,6 +15,10 @@ export const VOICE_PARTS = Object.freeze([
   { id: "harmonies", name: msg("Harmonies") },
 ]);
 export const DEFAULT_VOICE_PICKS = Object.freeze(["vocals"]);
+// The catalog pack with Basic Pitch (engine/catalog.json, basic-pitch-1): it
+// hears where the backing vocals sing two voices at once (H3). Without it
+// harmonies still run, the backing take in one voice (H2).
+export const PITCH_PACK_ID = "basic-pitch";
 const PICKS_KEY = "autochart.vocalParts";
 
 // The part of the vocal a run hears, as a take's settings record it.
