@@ -2,8 +2,8 @@
 // desktop app writes (notes.chart, song.ini, audio, art), downloaded as one
 // .sng (or a .zip, per Settings) or, where the browser can write to folders,
 // saved straight into one.
-// There is no FFmpeg here, so audio the games can't read is written as WAV and
-// media is copied as-is instead of converted.
+// There is no FFmpeg here, so audio that needs writing is encoded by the browser
+// (gameAudio.js) and other media is copied as-is instead of converted.
 
 import { exportChartMetadata } from "../../shared/chartProvenance.js";
 import { buildSongIni } from "../../shared/songIni.js";
@@ -24,6 +24,7 @@ import { count } from "./usageCounts.js";
 import { exportCounts } from "../../shared/usageFields.js";
 import { getAppSettings } from "../services/appSettings.js";
 import { getSongRecord } from "../services/songLibrary.js";
+import { gameAudioFile } from "./gameAudio.js";
 
 const GAME_AUDIO = new Set(["ogg", "mp3", "opus", "wav"]);
 
@@ -36,9 +37,9 @@ function countExport(record, format) {
 }
 // The files an export writes under one of their names (as the desktop
 // export's CLONE_HERO_ASSET_NAMES). Saving again replaces them all, so a
-// file from an earlier save (song.ogg next to a new song.wav, or a part stem
+// file from an earlier save (song.wav next to a new song.opus, or a part stem
 // from a "Mute a part on a miss" save) can't linger.
-const MANAGED_FILE = /^(?:notes\.(?:chart|mid|midi)|song\.(?:ini|ogg|mp3|opus|wav|flac|m4a|aac|aiff?|mp4)|(?:guitar|bass|drums|vocals|keys|rhythm)(?:_\d+)?\.(?:ogg|wav)|album\.(?:png|jpe?g)|background\.(?:png|jpe?g|webp|mp4)|video\.(?:mp4|webm|ogv))$/i;
+const MANAGED_FILE = /^(?:notes\.(?:chart|mid|midi)|song\.(?:ini|ogg|mp3|opus|wav|flac|m4a|aac|aiff?|mp4)|(?:guitar|bass|drums|vocals|keys|rhythm)(?:_\d+)?\.(?:ogg|mp3|opus|wav)|album\.(?:png|jpe?g)|background\.(?:png|jpe?g|webp|mp4)|video\.(?:mp4|webm|ogv))$/i;
 const VIDEO = new Set(["webm", "mp4"]);
 
 function extOf(name = "", mime = "") {
@@ -60,23 +61,6 @@ export function cloneHeroFolderName(meta = {}, { copy = false } = {}) {
   return safeFolderName(copy ? `${base} (Autochart)` : base);
 }
 
-function wavFromDecoded({ left, right, sampleRate }) {
-  const frames = left.length;
-  const buffer = new ArrayBuffer(44 + frames * 4);
-  const view = new DataView(buffer);
-  const text = (at, s) => { for (let i = 0; i < s.length; i += 1) view.setUint8(at + i, s.charCodeAt(i)); };
-  text(0, "RIFF"); view.setUint32(4, 36 + frames * 4, true); text(8, "WAVE");
-  text(12, "fmt "); view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 2, true);
-  view.setUint32(24, sampleRate, true); view.setUint32(28, sampleRate * 4, true); view.setUint16(32, 4, true); view.setUint16(34, 16, true);
-  text(36, "data"); view.setUint32(40, frames * 4, true);
-  const pcm = new Int16Array(buffer, 44, frames * 2);
-  for (let i = 0; i < frames; i += 1) {
-    pcm[2 * i] = Math.max(-1, Math.min(1, left[i])) * 0x7fff;
-    pcm[2 * i + 1] = Math.max(-1, Math.min(1, right[i])) * 0x7fff;
-  }
-  return new Blob([buffer], { type: "audio/wav" });
-}
-
 // Lead-in silence goes in front of the song's own audio, so the padded copy a
 // run stored in this browser isn't needed (it may have been cleared).
 function withLeadIn({ left, right, sampleRate }, leadInMs) {
@@ -89,13 +73,27 @@ function withLeadIn({ left, right, sampleRate }, leadInMs) {
   return { left: padded(left), right: right === left ? padded(left) : padded(right), sampleRate };
 }
 
+// One stored audio file under its exported name: copied where the games read it
+// and it needs no silence in front, encoded otherwise. A WAV is encoded for its
+// size, and copied where the browser can't.
+async function exportedAudio(base, blob, ext, leadInMs) {
+  const copy = !leadInMs && GAME_AUDIO.has(ext) ? { name: `${base}.${ext}`, data: blob } : null;
+  if (copy && ext !== "wav") return copy;
+  try {
+    const decoded = await decodeAudioFile(await blob.arrayBuffer());
+    const file = await gameAudioFile(base, leadInMs ? withLeadIn(decoded, leadInMs) : decoded);
+    return copy && file.name.endsWith(".wav") ? copy : file;
+  } catch (err) {
+    if (copy) return copy;
+    throw err;
+  }
+}
+
 async function songAudio(record, leadInMs) {
   const blob = record._blobs?.audio;
   if (!blob) throw new Error(t("Add song audio before exporting to Clone Hero / YARG."));
   const ext = extOf(record.assets?.audio || blob.name, blob.type);
-  if (!leadInMs && GAME_AUDIO.has(ext)) return { name: `song.${ext}`, data: blob };
-  const decoded = await decodeAudioFile(await blob.arrayBuffer());
-  return { name: "song.wav", data: wavFromDecoded(leadInMs ? withLeadIn(decoded, leadInMs) : decoded) };
+  return exportedAudio("song", blob, ext, leadInMs);
 }
 
 async function decodeOggChannels(bytes, channels, sampleRate) {
@@ -138,13 +136,7 @@ async function realFolderStemAudio(record, leadInMs) {
       if (usedNames.has(destBase)) destBase = `${destBase}_${index + 1}`;
       usedNames.add(destBase);
       const ext = extOf(entry.name || blob.name, blob.type);
-      if (!leadInMs && GAME_AUDIO.has(ext)) {
-        files.push({ name: `${destBase}.${ext}`, data: blob });
-      } else {
-        const decoded = await decodeAudioFile(await blob.arrayBuffer());
-        const audio = leadInMs ? withLeadIn(decoded, leadInMs) : decoded;
-        files.push({ name: `${destBase}.wav`, data: wavFromDecoded(audio) });
-      }
+      files.push(await exportedAudio(destBase, blob, ext, leadInMs));
       if (destBase === "song") wroteSong = true;
     }
     if (!["backing", "other"].includes(key)) stems.push(key);
@@ -155,9 +147,9 @@ async function realFolderStemAudio(record, leadInMs) {
     const decoded = await decodeAudioFile(await mixBlob.arrayBuffer());
     const zero = { left: new Float32Array(decoded.left.length), right: new Float32Array(decoded.left.length), sampleRate: decoded.sampleRate };
     const audio = leadInMs ? withLeadIn(zero, leadInMs) : zero;
-    files.push({ name: "song.wav", data: wavFromDecoded(audio) });
+    files.push(gameAudioFile("song", audio));
   }
-  return { files, stems, realStems: Object.keys(declaration.stems || {}) };
+  return { files: await Promise.all(files), stems, realStems: Object.keys(declaration.stems || {}) };
 }
 
 async function realMoggStemAudio(record, leadInMs) {
@@ -192,12 +184,12 @@ async function realMoggStemAudio(record, leadInMs) {
   const stemIds = [];
   for (const [id, stem] of Object.entries(built.stems)) {
     const audio = paddedAndPanned(stem.left, stem.right, leadInMs, built.mix.sampleRate);
-    files.push({ name: `${id}.wav`, data: wavFromDecoded(audio) });
+    files.push(gameAudioFile(id, audio));
     stemIds.push(id);
   }
   const rest = paddedAndPanned(restLeft, restRight, leadInMs, built.mix.sampleRate);
-  files.push({ name: "song.wav", data: wavFromDecoded(rest) });
-  return { files, stems: stemIds, realStems: Object.keys(declaration.map?.stems || {}) };
+  files.push(gameAudioFile("song", rest));
+  return { files: await Promise.all(files), stems: stemIds, realStems: Object.keys(declaration.map?.stems || {}) };
 }
 
 async function realStemAudioFiles(record, leadInMs) {
@@ -269,11 +261,11 @@ async function splitExportAudio(record, version, leadInMs, { chartText, parts, s
 // The files of a stem export: the song minus its stems, then one file per
 // part. Games play every file at once and turn a part's own down on a miss.
 function stemAudioFiles(split) {
-  const files = [{ name: "song.wav", data: wavFromDecoded({ ...split.rest, sampleRate: SPLIT_RATE }) }];
+  const files = [gameAudioFile("song", { ...split.rest, sampleRate: SPLIT_RATE })];
   for (const [name, audio] of Object.entries(split.stems)) {
-    files.push({ name: `${name}.wav`, data: wavFromDecoded({ ...audio, sampleRate: SPLIT_RATE }) });
+    files.push(gameAudioFile(name, { ...audio, sampleRate: SPLIT_RATE }));
   }
-  return files;
+  return Promise.all(files);
 }
 
 // The files of a song's Clone Hero folder for one chart version.
@@ -329,7 +321,7 @@ export async function cloneHeroFiles(songId, versionId = null) {
       }).catch(() => null);
     }
     if (stemAudio) {
-      files.push(...stemAudioFiles(stemAudio));
+      files.push(...(await stemAudioFiles(stemAudio)));
       songStems = Object.keys(stemAudio.stems);
     } else {
       files.push(await songAudio(record, leadInMs));

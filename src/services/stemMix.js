@@ -23,7 +23,7 @@ export function sumStereo(decoded) {
   return { left, right, sampleRate: rate };
 }
 
-// 16-bit WAV, as the browser export writes its audio.
+// 16-bit WAV, as the browser export writes its audio where it can't encode Opus.
 export function wavBlob({ left, right, sampleRate }) {
   const frames = left.length;
   const buffer = new ArrayBuffer(44 + frames * 4);

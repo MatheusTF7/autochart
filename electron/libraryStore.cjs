@@ -57,7 +57,7 @@ const CLONE_HERO_ASSET_NAMES = [
   "video.ogv",
 ];
 const CLONE_HERO_ASSET_SET = new Set(CLONE_HERO_ASSET_NAMES);
-const CLONE_HERO_MANAGED_RE = /^(?:notes\.(?:chart|mid|midi)|song\.(?:ini|ogg|mp3|opus|wav|flac|m4a|aac|aiff?|mp4)|(?:guitar|bass|drums|vocals|keys|rhythm)(?:_\d+)?\.(?:ogg|wav)|album\.(?:png|jpe?g)|background\.(?:png|jpe?g|webp|mp4)|video\.(?:mp4|webm|ogv))$/i;
+const CLONE_HERO_MANAGED_RE = /^(?:notes\.(?:chart|mid|midi)|song\.(?:ini|ogg|mp3|opus|wav|flac|m4a|aac|aiff?|mp4)|(?:guitar|bass|drums|vocals|keys|rhythm)(?:_\d+)?\.(?:ogg|mp3|opus|wav)|album\.(?:png|jpe?g)|background\.(?:png|jpe?g|webp|mp4)|video\.(?:mp4|webm|ogv))$/i;
 
 function isCloneHeroManagedAsset(name) {
   const lower = String(name || "").toLowerCase();

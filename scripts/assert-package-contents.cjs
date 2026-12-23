@@ -185,6 +185,7 @@ function isAllowedAppFile(relative, platform, arch, distAllowlist = new Set()) {
     "shared/finalSlots.js",
     "shared/projectFile.js",
     "shared/chartDelay.js",
+    "shared/countIn.js",
     "shared/timingSignature.js",
     "shared/librarySummary.js",
     "shared/partTake.js",

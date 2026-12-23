@@ -500,7 +500,8 @@ models from the same pinned repositories as the desktop app, or from
 `VITE_AUTOCHART_MODELS_URL` when set. `npm run web:build` writes `dist-web/`
 with the isolation headers in a generated `_headers` file for the static
 host. Browser checks: `npm run test:web-model-store`,
-`npm run test:web-model-download`, `npm run test:web-audio`.
+`npm run test:web-model-download`, `npm run test:web-audio`,
+`npm run test:web-export-audio`.
 
 Models live in Cache Storage (`modelStore.mjs`) and separations in the
 origin private file system (`stemStore.mjs`), so phones can run short of
