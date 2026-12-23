@@ -324,6 +324,13 @@ async function vocalPartRun(status) {
     assert.equal(result.generation?.separation, "stemhq");
     assert.equal(result.generation?.vocalSource, "backing", "the take says which part it heard");
     assert.equal(result.generation?.vocalSourceAsked, undefined);
+    // A backing take is split into its voices (Basic Pitch), or keeps one
+    // without the basic-pitch-1 component.
+    assert.match(first.log, /harmonies: (\d+ of \d+ backing notes sing two voices|no basic-pitch-1 model)/);
+    assert.ok([1, 2].includes(result.generation?.harmonyVoices), "the take says how many voices it sings");
+    const report = JSON.parse(fs.readFileSync(path.join(outputDir, "chart", "full_song_report.json"), "utf8"));
+    assert.ok(report.harmonies && typeof report.harmonies.harm3 === "number");
+    assert.equal(report.vocals.lines[0].id, "lead");
     const songDir = path.join(workspace, stemhq.STEM_CACHE_SUBDIR);
     const dir = path.join(songDir, fs.readdirSync(songDir)[0]);
     const separation = stemhq.readSeparation(dir);

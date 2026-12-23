@@ -1075,6 +1075,40 @@ async function stemhqHeardMix(onnxLib, fullMono, info) {
   return withoutOtherVocal(Float32Array.from(fullMono), other);
 }
 
+// The backing's voices (engine/lib/onnx/harmonyPitch.mjs): for a take that
+// heard the backing vocals, Basic Pitch (the basic-pitch-1 component, found
+// in the job's model roots) hears which notes sound at once, and the take's
+// line splits into its upper voice (lead) and lower voice (harm3). Without
+// the component the take keeps one voice; harmony.missing says so.
+const PITCH_COMPONENT = "basic-pitch-1";
+async function harmonyVoices(onnxLib, job, info, vocals, log) {
+  if (!vocals || info?.vocalSource !== "backing" || !info.vocalsPath) return { vocals, harmony: null };
+  let folder = null;
+  for (const root of onnxLib.modelRoots(ENGINE_ROOT, job)) {
+    if (fsSync.existsSync(path.join(root, PITCH_COMPONENT, "manifest.json"))) {
+      folder = path.join(root, PITCH_COMPONENT);
+      break;
+    }
+  }
+  if (!folder) {
+    log(`harmonies: no ${PITCH_COMPONENT} model: the backing take keeps one voice`);
+    return { vocals, harmony: { notes: 0, harm3: 0, raised: 0, missing: PITCH_COMPONENT } };
+  }
+  const t0 = Date.now();
+  const component = JSON.parse(await fs.readFile(path.join(folder, "manifest.json"), "utf8"));
+  const file = path.basename(String(component.graphs?.pitch?.file || ""));
+  if (!file) throw new Error(`harmonies: ${folder} names no pitch graph`);
+  const decoded = await onnxLib.decodeStereoF32(info.vocalsPath, { sampleRate: onnxLib.PITCH_RATE });
+  const mono = onnxLib.averageMono(decoded.left, decoded.right);
+  const undo = 1 / info.gain;
+  if (undo !== 1) for (let i = 0; i < mono.length; i += 1) mono[i] *= undo;
+  const session = await onnxLib.loadPitchSession(path.join(folder, file));
+  const act = await onnxLib.pitchActivations(session, mono);
+  const { vocals: split, stats } = onnxLib.splitHarmonyVoices(vocals, act);
+  log(`harmonies: ${stats.harm3} of ${stats.notes} backing notes sing two voices (${stats.raised} moved to the upper voice), in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
+  return { vocals: split, harmony: stats };
+}
+
 async function stemhqVocalY16(onnxLib, info) {
   const decoded = await onnxLib.decodeStereoF32(info.vocalsPath, { sampleRate: 16000 });
   const mono = onnxLib.averageMono(decoded.left, decoded.right);
@@ -1849,7 +1883,11 @@ async function generateOnnx(job, jobPath, { lifecycle = createGenerationLifecycl
       tokenFormat: onnxLib.drumTokenFormatOf(manifest),
       vocalTake: transcription.vocalTake || null,
     });
-    const { text: chartText, noteLineCount, events, issues, vocals } = chart;
+    const { text: chartText, noteLineCount, events, issues } = chart;
+    // A backing take sings the backing's two voices where it has two
+    // (engine/lib/onnx/harmonyPitch.mjs): its lead line and a harm3 line.
+    const { vocals, harmony } = await harmonyVoices(onnxLib, job, demucsStage?.stemhq, chart.vocals,
+      (message) => emit({ type: "log", stage: "chart", stream: "stdout", message }));
     await writeVerifiedAtomic(chartPath, chartText, {
       rootDirectory: outputDir,
       label: "Chart output",
@@ -1910,6 +1948,7 @@ async function generateOnnx(job, jobPath, { lifecycle = createGenerationLifecycl
         // A model that writes words: whether lyrics were pasted, the language
         // and the lines it wrote.
         ...(transcription.lyrics ? { lyrics: transcription.lyrics } : {}),
+        ...(harmony ? { harmonies: harmony } : {}),
       },
     });
     fullReport.generatedStats = await chartTimingStats(chartPath);
@@ -1930,6 +1969,8 @@ async function generateOnnx(job, jobPath, { lifecycle = createGenerationLifecycl
       ...(ranStemhq ? { separation: "stemhq" } : {}),
       ...(heard?.vocalSource && heard.vocalSource !== "vocals" ? { vocalSource: heard.vocalSource } : {}),
       ...(heard?.vocalSourceAsked ? { vocalSourceAsked: heard.vocalSourceAsked } : {}),
+      // How many voices a backing take sings (2: its harm3 line has notes).
+      ...(harmony ? { harmonyVoices: harmony.harm3 > 0 ? 2 : 1 } : {}),
     };
     const chartResult = {
       schemaVersion: 1,

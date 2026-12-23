@@ -165,4 +165,19 @@ const emptyHarm1 = exportNotesFile(chartText, withSlots({ vocals: "solo", harm1:
 const reread = readMidiVocals(emptyHarm1.data);
 assert(!reread.independentParts, "empty HARM1 isn't a part of its own");
 assert(!reread.lines.some((line) => line.id === "harm1"));
+// A backing take split into its voices (engine/lib/onnx/harmonyPitch.mjs):
+// its lead line (the upper voice) fills H2 and its harm3 line (the lower
+// voice, same times and syllables) fills H3 from the same take.
+{
+  const backing = makeTake("backing", [[192, 96, 67, "faz"], [576, 96, 69, "so-"], [768, 96, 69, "rrir"]]);
+  backing.vocals.lines.push({ id: "harm3", notes: [[576, 96, 65, "so-"], [768, 96, 64, "rrir"]], phrases: [], star: [], percussion: [] });
+  const song = { ...record, parts: { vocals: { ...record.parts.vocals, takes: [...record.parts.vocals.takes, backing],
+    voiceSlots: { vocals: "solo", harm1: "solo", harm2: "backing", harm3: "backing" } } } };
+  const harmonies = midiTracks(song);
+  assert.deepEqual([...harmonies.keys()], ["PART VOCALS", "HARM1", "HARM2", "HARM3"]);
+  assert.deepEqual(sung(harmonies.get("HARM2")).map((note) => [note.tick, note.key]), [[192, 67], [576, 69], [768, 69]], "H2: the backing take's upper voice");
+  assert.deepEqual(sung(harmonies.get("HARM3")).map((note) => [note.tick, note.key]), [[576, 65], [768, 64]], "H3: its lower voice");
+  assert(harmonies.get("HARM3").events.some((event) => event.text === "rrir"), "H3 sings the same syllables");
+}
+
 console.log("Vocal parts export, timing, assignments, generation and persistence passed");
