@@ -392,6 +392,15 @@ export function VocalEditRail({ project, ed }) {
         >
           <I.chevRight aria-hidden="true" /> {t("Fit the rest from here")}
         </button>
+        <button
+          className="settings-secondary vedit-rest-btn vedit-check-words"
+          onClick={ed.checkTakeWords}
+          disabled={!ed.canCheckWords}
+          title={t("Spell this take's words as the lyrics do and fix how they split into syllables. The notes don't move, and words that may be wrong are marked to check.")}
+        >
+          <I.check aria-hidden="true" /> {t("Correct words")}
+        </button>
+        {ed.checkNotice && <p className="vedit-singers-note" role="status">{ed.checkNotice}</p>}
       </section>
 
       <LinesToCheck ed={ed} selectedLine={phrase?.index ?? -1} hasWords={hasWords} />

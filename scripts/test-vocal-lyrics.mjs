@@ -12,7 +12,7 @@ import {
   parseLyrics, guessLanguage, syllabify, lineSyllables, phraseRanges, fitLyrics, lyricsText,
   setLyric, pushWords, deleteNote, placeNote, splitWord, pullWords, mergeNext, splitNote, setHold, setTalky, setPitch, clearGuesses, lineIssues,
   setTiming, timingBounds, joinNext, placeStroke, strokeSegments, cutNote, fitRest, stretchNote, stretchBounds,
-  lineWords, fitLine, joinBack, timedLyricsVocals, timedLyricLines, matchedLyricsVocals,
+  lineWords, fitLine, joinBack, checkWords, timedLyricsVocals, timedLyricLines, matchedLyricsVocals,
 } from "../src/lib/chart/lyrics.js";
 import { lrcRows, lrcText, chipText, readTime, rowAtTime, rowStamp } from "../src/lib/chart/lrcRows.js";
 import { buildVocalTrack, plainLyric } from "../src/lib/chart/vocals.js";
@@ -24,6 +24,8 @@ import {
 import { wordCuts } from "../shared/syllables.js";
 import { fixWords, lyricWords } from "../shared/lyricFix.js";
 import { vocalsFromGrid } from "../engine/lib/onnx/vocalTokens.mjs";
+import { endSegment, segmentAligner } from "../engine/lib/onnx/vocalAlign.mjs";
+import { installHost } from "../engine/lib/onnx/runtime.mjs";
 import { exportNotesFile } from "../shared/vocalsExport.js";
 import { LM_PROMPT_LANGUAGE } from "../engine/lib/onnx/vocalLm.mjs";
 
@@ -981,8 +983,72 @@ eq(LM_PROMPT_LANGUAGE.ja, "Spanish", "japanese is prompted as Spanish");
   const twice = fix("vo|ce| não| es|ta| so|zi|no", LYRICS);
   eq(fix(twice.text, LYRICS).text, twice.text, "checking twice changes nothing more");
 
+  // the editor's button: the same check on a saved take
+  const take = vocals([...run(0, ["Vo-", "ce", "não", "es-", "ta", "so-", "zi-", "+", "no?"]), ...run(1920, ["Meu#", "son-#", "ho#", "é§pa-", "ssar", "Ah^", "deu", "xá=", "lo"])], [[0, 1800], [1920, 1800]]);
+  const before = JSON.stringify(take);
+  const done = checkWords(take, `${LYRICS} ah deu xá-lo`, { lang: "pt" });
+  eq(words(done.vocals), ["Vo-", "cê", "não", "es-", "tá", "so-", "zi-", "+", "nho?", "Meu#", "so-#", "nho#", "é§pas-", "sar", "Ah^", "deu", "xá=", "lo"], "a saved take's words");
+  eq(done.vocals.lines[0].notes.map((n) => n.slice(0, 3)), take.lines[0].notes.map((n) => n.slice(0, 3)), "its notes don't move");
+  eq(JSON.stringify(take), before, "the take given isn't changed");
+  eq([done.fixed, done.recut], [3, 2], "what it did");
+  ok(checkWords(done.vocals, `${LYRICS} ah deu xá-lo`, { lang: "pt" }).vocals === done.vocals, "nothing left to do gives the same vocals");
+  const doubt = checkWords(vocals(run(0, ["Você", "não", "fi-", "ca", "so-", "zi-", "nho"]), [[0, 1400]]), LYRICS, { lang: "pt" });
+  eq(marks(doubt.vocals), [0, 0, 1, 1, 0, 0, 0], "a doubtful word is marked to check");
+  eq(words(checkWords(vocals(run(0, ["", "+", "#"]), [[0, 600]]), LYRICS, { lang: "pt" }).vocals), ["", "+", "#"], "a take with no words stays so");
+
   const grid = [[0, 24, 60, "sung", true], [48, 24, 62, "sung", false]];
   eq(vocalsFromGrid(grid, { lyrics: ["a", "b"], unsure: [1] }).lines[0].notes.map((n) => n.length), [4, 5], "a word to look at is marked as a guess");
+}
+
+// --- syllables the notes leave out (vocalAlign.mjs) --------------------------
+{
+  // An aligner that hears exactly the letters it's told: heard is the sung
+  // text as [letter, second], at 50 frames a second.
+  installHost({ tensor: (type, data, dims) => ({ type, data, dims }) });
+  const CHARS = "-aienoutsrmkldghybpwcvjzf'qx";
+  const FPS = 50;
+  const BEATS = Float64Array.from({ length: 41 }, (_, i) => i * 0.5); // 120 bpm, 20 s
+  const place = async ({ sung, grid, pieces, lines, nBeats = 40 }) => {
+    const session = {
+      run: async ({ wav }) => {
+        const frames = Math.round((wav.dims[1] / 16000) * FPS);
+        const logp = new Float32Array(frames * CHARS.length).fill(-12);
+        for (let f = 0; f < frames; f += 1) logp[f * CHARS.length] = 0;
+        for (const [text, from, step = 0.06] of sung) {
+          [...text].forEach((c, i) => {
+            const f = Math.round((from + i * step) * FPS);
+            logp[f * CHARS.length] = -12;
+            logp[f * CHARS.length + CHARS.indexOf(c)] = 0;
+          });
+        }
+        return { logp: { dims: [1, frames, CHARS.length], getData: async () => logp } };
+      },
+    };
+    const out = await endSegment({
+      aligner: segmentAligner(session), y16: new Float32Array(20 * 16000), beatTimes: BEATS, nBeats, b0: 0, b1: 40, ownFrom: 0, midline: false,
+      lines, language: "pt", grid: grid.map(([sec, kind]) => [sec * 96, 12, 60, kind, false]), pieces,
+    });
+    assert.equal(out.alignError, null);
+    return out.grid.map((g, i) => `${(g[0] / 96).toFixed(1)}${out.pieces[i] ?? "+"}`).join("|");
+  };
+  const sung = "sung";
+  const slide = "slide";
+  // "sozinho" stops at "zi", then notes held with no words
+  const alone = { grid: [[1, sung], [1.5, sung], [2, slide], [2.5, slide], [4, sung], [4.5, sung]], pieces: [" so", "zi", null, null, " vo", "cê"], lines: ["sozinho", "você"] };
+  eq(await place({ ...alone, sung: [["so", 1], ["zi", 1.5], ["nho", 2.5], ["vo", 4], ["ce", 4.5]] }),
+    "1.0 so|1.5zi|2.0+|2.5nho|4.0 vo|4.5cê", "the rest of the word goes on the held note it's sung on");
+  eq(await place({ ...alone, pieces: [" co", "ra", null, null, " vo", "cê"], lines: ["coração", "você"], sung: [["co", 1], ["ra", 1.5], ["cao", 2], ["vo", 4], ["ce", 4.5]] }),
+    "1.0 co|1.5ra|2.0ção|2.5+|4.0 vo|4.5cê", "an equal letter later in the word doesn't hide a missing syllable");
+  // a word the notes skip
+  const skipped = { grid: [[1, sung], [2, slide], [3, sung]], pieces: [" vem", null, " mim"], lines: ["vem pra mim"] };
+  eq(await place({ ...skipped, sung: [["vem", 1], ["pra", 2], ["mim", 3]] }), "1.0 vem|2.0 pra|3.0 mim", "a skipped word that is clearly sung");
+  eq(await place({ ...skipped, sung: [["vem", 1], ["mim", 3]] }), "1.0 vem|2.0+|3.0 mim", "a skipped word nobody sings stays out");
+  // nothing missing: nothing changes
+  eq(await place({ ...alone, grid: [...alone.grid.slice(0, 2), [2.5, sung], ...alone.grid.slice(4)], pieces: [" so", "zi", "nho", " vo", "cê"], sung: [["so", 1], ["zi", 1.5], ["nho", 2.5], ["vo", 4], ["ce", 4.5]] }),
+    "1.0 so|1.5zi|2.5nho|4.0 vo|4.5cê", "a whole word stays as it was");
+  // more song to come: the next segment hears the unfinished word again
+  eq(await place({ ...skipped, nBeats: 80, pieces: [" vem", null, " pra"], lines: ["vem pra mim"], sung: [["vem", 1], ["pra", 3], ["mim", 4]] }),
+    "1.0 vem|2.0+|3.0 pra", "words after the last one written are left to the next segment");
 }
 
 console.log(`${checks} checks`);

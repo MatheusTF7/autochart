@@ -4,6 +4,7 @@ import { lineSpan, moveSingerLine, singerGroup, singersOfSpan } from "../../../.
 import { stripRichTextTags } from "../../../lib/play/yarg/utility/richTextUtils.js";
 import { applyLyricScript, isJapaneseText } from "../../../../shared/jaLyrics.js";
 import {
+  checkWords,
   clearGuesses,
   fitLyrics,
   fitLine,
@@ -851,6 +852,34 @@ export default function useVocalEditor(project, parts, highwayRef, active) {
     return apply((d) => fitRest(d, lyricsSource, selected, { lang: lang || undefined, slideTicks, readings }).vocals);
   }, [selected, lyricsSource, project.songParts, slideTicks, apply]);
 
+  // The words as the lyrics spell them, cut into syllables, on the notes they
+  // are on. The lyrics are the song's, or the ones the take was made with.
+  const [checkNotice, setCheckNotice] = useState("");
+  useEffect(() => setCheckNotice(""), [doc]);
+  const checkTakeWords = useCallback(() => {
+    let root = take;
+    const seen = new Set();
+    while (root && !root.settings?.generation?.resolved?.lyrics && root.parentId && !seen.has(root.id)) {
+      seen.add(root.id);
+      root = vocals.takes.find((item) => item.id === root.parentId) || null;
+    }
+    const text = songLyrics || root?.settings?.generation?.resolved?.lyrics || "";
+    const lang = project.songParts?.vocals?.lyricsLang || undefined;
+    let result = null;
+    const changed = apply((d) => {
+      result = checkWords(d, text, { lang });
+      return result.vocals;
+    });
+    if (!result) return;
+    const words = result.fixed + result.recut;
+    const said = !changed || !words
+      ? t("No words to correct.")
+      : tn(words, "{count} word corrected.", "{count} words corrected.");
+    const look = result.unsure ? ` ${tn(result.unsure, "{count} to check.", "{count} to check.")}` : "";
+    // after the effect that clears the notice of the words before
+    setTimeout(() => setCheckNotice(said + look), 0);
+  }, [take, vocals.takes, songLyrics, project.songParts, apply]);
+
   // A line's words as text, and a line typed as text.
   const lineText = useCallback((index) => (doc ? lineWords(doc, index) : ""), [doc]);
   const setLineText = useCallback((index, text) => {
@@ -1082,6 +1111,9 @@ export default function useVocalEditor(project, parts, highwayRef, active) {
     cutAt,
     stretch,
     fitFromHere,
+    checkTakeWords,
+    canCheckWords: wordedLines > 0 && !japanese,
+    checkNotice,
     lineText,
     setLineText,
     canFitRest: Boolean(lyricsSource.trim()),

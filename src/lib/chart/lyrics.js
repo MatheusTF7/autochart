@@ -15,6 +15,7 @@ import { VOCALS_FORMAT, plainLyric } from "./vocals.js";
 import { getLyricFlags, LyricSymbolFlags } from "../play/yarg/chart/tracks/lyrics/lyricSymbols.js";
 import { isJapaneseText } from "../../../shared/jaLyrics.js";
 import { syllabify } from "../../../shared/syllables.js";
+import { fixWords } from "../../../shared/lyricFix.js";
 import { vocalStarPowerForLine } from "../../../shared/starPowerRules.js";
 
 const PITCH_MIN = 36;
@@ -797,6 +798,54 @@ export function fitLyrics(vocals, text, { lang, readings = null } = {}) {
   }
   const flagged = fitOnto(vocals, ctx.notes, ctx.ranges, lyricLines, timed);
   return { vocals: finish(vocals, ctx), lang: useLang, lines: lyricLines.length, flagged };
+}
+
+// The take's own words checked against the lyrics, as the vocals generator
+// checks the ones it writes (shared/lyricFix.js): spelled as the lyrics spell
+// them, cut into syllables, the doubtful ones marked as guesses. The notes
+// keep their times and pitches, and a note nothing changes on keeps its lyric
+// as it is. Returns { vocals, fixed, recut, unsure } (counts of words).
+export function checkWords(vocals, text, { lang } = {}) {
+  const none = { vocals, fixed: 0, recut: 0, unsure: 0 };
+  const ctx = context(vocals);
+  if (!ctx) return none;
+  const { notes } = ctx;
+  let goesOn = false;
+  const read = notes.map((note) => {
+    const raw = lyricOf(note).trim();
+    if (isSlide(raw)) return { piece: null, kind: "slide" };
+    const [, body, join, talky] = raw.match(/^(.*?)([-=]?)(#?)$/su);
+    const kind = talky ? "talky" : "sung";
+    if (!body) return { piece: "", kind, join, talky };
+    const piece = (goesOn ? "" : " ") + body.replaceAll("§", " ") + (join === "=" ? "-" : "");
+    goesOn = join !== "";
+    return { piece, kind, join, talky };
+  });
+  const checked = fixWords({
+    pieces: read.map((note) => note.piece),
+    kinds: read.map((note) => note.kind),
+    lyrics: text,
+    language: lang || guessLanguage(text || lyricsText(vocals)),
+  });
+  // from the last note back: whether the next word part starts a word
+  let next = " ";
+  for (let i = notes.length - 1; i >= 0; i -= 1) {
+    const piece = checked.pieces[i];
+    const was = read[i];
+    if (piece == null) {
+      if (was.piece != null) put(notes[i], "+");
+      continue;
+    }
+    if (!piece) continue;
+    const join = next.startsWith(" ") ? "" : piece.endsWith("-") ? "=" : "-";
+    if (piece !== was.piece || join !== was.join) {
+      const body = piece.trim().replace(/-$/, "").replaceAll(" ", "§");
+      put(notes[i], body + join + was.talky);
+    }
+    next = piece;
+  }
+  for (const word of checked.unsure) for (const i of word.notes) notes[i][4] = 1;
+  return { vocals: finish(vocals, ctx), fixed: checked.fixed.length, recut: checked.recut, unsure: checked.unsure.length };
 }
 
 // One line's words as plain text, syllables of a word joined with hyphens:

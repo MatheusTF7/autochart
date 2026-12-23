@@ -730,7 +730,7 @@ export async function writeVocalTake({
     const raw = parseLmChart(seg.chartIds, (t) => tokenizer.decode(t));
     live?.segment(si, "align");
     const end = await endSegment({
-      aligner, y16, beatTimes, nBeats, b0, b1, lines, ownFrom, midline,
+      aligner, y16, beatTimes, nBeats, b0, b1, lines, ownFrom, midline, language,
       grid: raw.grid.map((x) => [x[0] + b0 * TICKS_PER_BEAT, ...x.slice(1)]), pieces: raw.pieces,
     });
     if (end.alignError && !alignFailed) say(`vocal LM: aligner failed (${String(end.alignError?.message || end.alignError).split("\n")[0]}); keeping the model's placement`);

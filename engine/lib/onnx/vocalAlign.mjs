@@ -9,12 +9,16 @@
 // a slide (a held continuation), a syllable on a slide makes it a sung note,
 // and a syllable with no note near gets a new one, pitched like its nearest
 // note. Phrase starts travel with their syllable.
+// The notes sometimes leave out a syllable the lines have ("so", "zi" and then
+// only slides, under "sozinho"): it is sung on the note nearest its time too
+// (missingSyllables).
 // The lines' own word times also say where a segment stopped short of its
 // lines (firstUnfinished), so the next one can start there and hear them again.
 // Free of Node APIs: shared with the browser engine.
 
 import { createGraphSession, runSession, tensor } from "./runtime.mjs";
 import { LM_SAMPLE_RATE } from "./vocalLmAudio.mjs";
+import { syllabify } from "../../../shared/syllables.js";
 
 // The aligner's characters (blank 0).
 const ALIGN_CHARS = "-aienoutsrmkldghybpwcvjzf'qx";
@@ -34,6 +38,13 @@ const STAR_PENALTY = 2.0;
 // Added notes sit at least this far from a kept note and each other, when there's room.
 const MIN_GAP_S = 0.06;
 const TAG = /<[^>]*>/g;
+// How clearly the aligner must hear the letters of a syllable the notes leave
+// out (their mean log-probability). On 6 songs, 90% of the sung syllables were
+// over -3.4 and 90% of made-up ones under -3.1. The rest of a word the notes
+// start only has to be possible (nh and lh are heard poorly); a whole word has
+// to be clear.
+const HEARD_REST = -6;
+const HEARD_WORD = -1.2;
 
 // A piece's letters with its markup tags left out.
 export const pieceLetters = (piece) => letters(String(piece).replace(TAG, " "));
@@ -325,16 +336,19 @@ const byKey = (a, b) => a[0][0] - b[0][0] || a[0][1] - b[0][1] || a[0][2] - b[0]
 
 // The notes re-placed. grid: [slot, length, pitch, kind, phrase] per note;
 // pieces: each note's text (null for slides); segments: [[s0, s1]] seconds;
-// sylTimes(si, pieces) -> { tau, w } | null (a segment left as is).
+// sylTimes(si, pieces) -> { tau, w, extra } | null (a segment left as is);
+// extra: syllables no note has, [{ at (they go before pieces[at]), text, tau,
+// lstart }].
 // Letterless pieces ("?") ride on the syllable before; added notes in a run
 // are spread between the kept notes around them; an emptied note an added
-// one lands on goes. Returns { grid, pieces } in time order, one voice.
+// one lands on goes. Returns { grid, pieces, extra } in time order, one voice;
+// extra: whether each piece is one of the syllables no note had.
 export async function placeAll(grid, pieces, beatTimes, segments, sylTimes) {
   const t = grid.map((g) => slotSeconds(g[0], beatTimes));
   const beatIndex = Array.from(beatTimes, (_, i) => i);
   const tickOf = (sec) => roundHalfEven(interp(sec, beatTimes, beatIndex) * TICKS_PER_BEAT);
   const texts = [...pieces];
-  const out = grid.map((g, i) => [[...g], texts[i]]);
+  const out = grid.map((g, i) => [[...g], texts[i], false]);
   // sort key: time, then the edit path's order
   const key = grid.map((_, i) => [t[i], 1e9, i]);
   const add = [];
@@ -377,12 +391,21 @@ export async function placeAll(grid, pieces, beatTimes, segments, sylTimes) {
       w = keepK.map((k) => w[k]);
       if (lstart) lstart = keepK.map((k) => lstart[k]);
     }
-    const starts = new Set();
-    syl.forEach((i, k) => {
-      if (lstart != null ? (lstart[k] || (grid[i][4] && String(texts[i] || "").startsWith(" "))) : grid[i][4]) {
-        starts.add(k);
-      }
-    });
+    // the syllables in order: the notes' own, and the ones no note has
+    const sung = syl.map((i, k) => ({
+      text: texts[i],
+      tau: tau[k],
+      w: w[k],
+      extra: false,
+      start: lstart != null ? (lstart[k] || (grid[i][4] && String(texts[i] || "").startsWith(" "))) : grid[i][4],
+    }));
+    for (const x of [...(res.extra || [])].reverse()) {
+      // at counts the pieces asked about; the ones dropped above are gone
+      const at = res.w.slice(0, x.at).filter((v) => v > 0).length;
+      sung.splice(at, 0, { text: x.text, tau: x.tau, w: 1, extra: true, start: x.lstart });
+    }
+    tau = sung.map((x) => x.tau);
+    w = sung.map((x) => x.w);
     for (const i of idx) out[i][0][4] = false;
     tau = tau.map((x) => Math.min(Math.max(x, s0), s1 - 1e-3));
     const kinds = idx.map((i) => (grid[i][3] === "slide" ? 1 : grid[i][3] === "talky" ? 2 : 0));
@@ -415,8 +438,9 @@ export async function placeAll(grid, pieces, beatTimes, segments, sylTimes) {
     ops.forEach((op, j) => {
       if (op[0] === "m") {
         const i = idx[op[2]];
-        out[i][1] = texts[syl[op[1]]];
-        out[i][0][4] = starts.has(op[1]);
+        out[i][1] = sung[op[1]].text;
+        out[i][2] = sung[op[1]].extra;
+        out[i][0][4] = Boolean(sung[op[1]].start);
         if (out[i][0][3] === "slide") out[i][0][3] = "sung";
         key[i] = [t[i], si, j];
         first = false;
@@ -435,12 +459,12 @@ export async function placeAll(grid, pieces, beatTimes, segments, sylTimes) {
         }
         const g = [...grid[near]];
         g[0] = tickOf(pos[j]);
-        g[4] = starts.has(k);
+        g[4] = Boolean(sung[k].start);
         // a talky neighbour has no pitch
         g[3] = grid[near][3] === "talky" ? "talky" : "sung";
         // no longer than the gap to the next heard syllable
         if (k + 1 < tau.length && w[k + 1] > 0) g[1] = Math.max(6, Math.min(g[1], tickOf(Math.max(tau[k + 1], pos[j])) - g[0]));
-        add.push([[pos[j], si, j], g, texts[syl[k]]]);
+        add.push([[pos[j], si, j], g, sung[k].text, sung[k].extra]);
         added.push(pos[j]);
         first = false;
       }
@@ -453,9 +477,9 @@ export async function placeAll(grid, pieces, beatTimes, segments, sylTimes) {
       });
     }
   }
-  const all = [...out.flatMap(([g, p], i) => (drop.has(i) ? [] : [[key[i], g, p]])), ...add];
+  const all = [...out.flatMap(([g, p, x], i) => (drop.has(i) ? [] : [[key[i], g, p, x]])), ...add];
   all.sort(byKey);
-  return { grid: oneVoice(all.map((x) => x[1])), pieces: all.map((x) => x[2]) };
+  return { grid: oneVoice(all.map((x) => x[1])), pieces: all.map((x) => x[2]), extra: all.map((x) => Boolean(x[3])) };
 }
 
 // The last beat at or before sec (-1 before the first).
@@ -480,18 +504,29 @@ const EPS = 1e-6;
 // inside a line (its first note continues the phrase).
 // Returns { grid, pieces (kept), next (beat), why, cutAt (s), lines (the
 // lines it finished), midline, alignError }.
-export async function endSegment({ aligner, y16, beatTimes, nBeats, b0, b1, lines, grid: g, pieces: p, ownFrom, midline }) {
+export async function endSegment({ aligner, y16, beatTimes, nBeats, b0, b1, lines, grid: g, pieces: p, ownFrom, midline, language = "" }) {
   const s0 = beatTimes[b0];
   const s1 = beatTimes[b1];
   let onsets = null;
   let placed = { grid: g, pieces: p };
   let alignError = null;
+  const { k, at: cpos, words } = firstUnfinished(lines, p.filter(Boolean));
+  // the beat a restart at the unfinished word's own time (the aligner heard
+  // every line, not only the notes' text) would start on, or null
+  const restartBeat = () => {
+    if (k == null || b1 >= nBeats || !onsets || !Number.isFinite(onsets[k])) return null;
+    const rb = beatIndex(beatTimes, onsets[k] + 1e-3);
+    return rb < b1 && beatTimes[rb] - s0 >= MIN_ADVANCE_S ? rb : null;
+  };
   try {
     if (g.length) {
       placed = await placeAll(g, p, beatTimes, [[s0, s1]], async (_si, pcs) => {
-        const r = await aligner.lineTimes(y16, s0, s1, lines, pcs);
-        if (r) onsets = r.onsets;
-        return r;
+        const r = await aligner.lineTimes(y16, s0, s1, lines, pcs, language);
+        if (!r) return r;
+        onsets = r.onsets;
+        // from the first unfinished word on, the next segment hears them again
+        const until = k != null && b1 < nBeats ? k : Infinity;
+        return { ...r, extra: (r.extra || []).filter((x) => x.word < until) };
       });
     } else if (lines.length) {
       // no notes: the lines' times still say where to start again
@@ -506,11 +541,9 @@ export async function endSegment({ aligner, y16, beatTimes, nBeats, b0, b1, line
   let next = b1;
   let why = "cut";
   let cutAt = s1;
-  const { k, at: cpos, words } = firstUnfinished(lines, p.filter(Boolean));
   if (k != null && b1 < nBeats && onsets && k < onsets.length && Number.isFinite(onsets[k])) {
-    // the unfinished word's own time (the aligner heard every line, not only the notes' text)
-    const rb = beatIndex(beatTimes, onsets[k] + 1e-3);
-    if (rb < b1 && beatTimes[rb] - s0 >= MIN_ADVANCE_S) {
+    const rb = restartBeat();
+    if (rb != null) {
       next = rb;
       cutAt = Math.min(beatTimes[rb], onsets[k] - 0.08);
     }
@@ -520,7 +553,7 @@ export async function endSegment({ aligner, y16, beatTimes, nBeats, b0, b1, line
     if (cpos != null) {
       let acc = 0;
       for (const i of filled) {
-        const n = pieceLetters(placed.pieces[i]).length;
+        const n = placed.extra?.[i] ? 0 : pieceLetters(placed.pieces[i]).length;
         if (acc + n > cpos) { rb = beatIndex(beatTimes, t2[i] + 1e-3); break; }
         acc += n;
       }
@@ -539,7 +572,7 @@ export async function endSegment({ aligner, y16, beatTimes, nBeats, b0, b1, line
     let acc = 0;
     const late = new Set();
     placed.pieces.forEach((q, i) => {
-      if (!q) return;
+      if (!q || placed.extra?.[i]) return;
       if (acc >= cpos) late.add(i);
       acc += pieceLetters(q).length;
     });
@@ -593,10 +626,11 @@ export async function loadAligner(manifest, device, log = null) {
 // letters, and the notes' syllables through them.
 export function segmentAligner(session) {
   let calls = 0;
-  // Each char's start time (s) in the clip [s0 - margin, s1 + margin], or
-  // null; a last catch-all token takes the singing after the last char.
+  // Each char's start time (s) in the clip [s0 - margin, s1 + margin] and how
+  // clearly it is heard there (log-probability), or null; a last catch-all
+  // token takes the singing after the last char.
   const charTimes = async (y16, s0, s1, chars) => {
-    if (!chars.length) return [];
+    if (!chars.length) return { times: [], heard: [] };
     const a = Math.trunc(Math.max(0, s0 - MARGIN_S) * LM_SAMPLE_RATE);
     const b = Math.trunc(Math.min(y16.length, (s1 + MARGIN_S) * LM_SAMPLE_RATE));
     const clip = y16.slice(a, b);
@@ -617,18 +651,75 @@ export function segmentAligner(session) {
     if (!path) return null;
     const fr = clip.length / LM_SAMPLE_RATE / frames;
     const times = [];
+    const heard = [];
     for (let f = 0; f < frames; f += 1) {
-      if (path[f] !== 0 && (f === 0 || path[f] !== path[f - 1])) times.push(a / LM_SAMPLE_RATE + f * fr);
+      if (path[f] === 0) continue;
+      const p = lp[f * wide + path[f]];
+      if (f === 0 || path[f] !== path[f - 1]) {
+        times.push(a / LM_SAMPLE_RATE + f * fr);
+        heard.push(p);
+      } else {
+        heard[heard.length - 1] = Math.max(heard[heard.length - 1], p);
+      }
     }
-    return times.slice(0, chars.length);
+    return { times: times.slice(0, chars.length), heard: heard.slice(0, chars.length) };
   };
 
-  // { tau, w, onsets, lstart } for a segment's note syllables (pcs), aligned through
+  // The syllables of the lines no piece has any letter of, where the aligner
+  // hears them: the rest of a word the pieces started, or a whole word between
+  // two they have (or after the last). found: each piece letter's place in the
+  // lines' letters (lineChars); owner: its piece.
+  const missingSyllables = (words, lineChars, lineOwner, found, owner, { times, heard }, language) => {
+    // of two equal letters, the one right after the letter before: the "a" of
+    // "ra" is coração's first, not the one in "ção"
+    const mapped = [...found];
+    for (let j = 1; j < mapped.length; j += 1) {
+      const x = mapped[j - 1] + 1;
+      if (mapped[j] > x && x > 0 && lineChars[x] === lineChars[mapped[j]] && lineOwner[x] === lineOwner[x - 1]) mapped[j] = x;
+    }
+    const has = new Array(lineOwner.length).fill(false);
+    mapped.forEach((x) => { if (x >= 0) has[x] = true; });
+    const out = [];
+    let from = 0;
+    words.forEach(([li, word], wi) => {
+      const n = letters(word).length;
+      const started = has.slice(from, from + n).some(Boolean);
+      const first = wi === 0 || words[wi - 1][0] !== li;
+      const syllables = [];
+      let c = from;
+      for (const text of syllabify(word, language || "en")) {
+        const m = letters(text).length;
+        // letters the aligner can't read ride on the syllable before
+        if (!m && syllables.length) syllables[syllables.length - 1].text += text;
+        else syllables.push({ text, at: c, n: m });
+        c += m;
+      }
+      const lost = syllables.filter((x) => x.n && !has.slice(x.at, x.at + x.n).some(Boolean));
+      const clear = lost.length && lost.every((x) => {
+        const mean = heard.slice(x.at, x.at + x.n).reduce((sum, p) => sum + p, 0) / x.n;
+        return mean >= (started ? HEARD_REST : HEARD_WORD);
+      });
+      if (clear) {
+        for (const x of lost) {
+          // before the first piece whose letters come later
+          let at = 0;
+          mapped.forEach((to, j) => { if (to >= 0 && to < x.at) at = Math.max(at, owner[j] + 1); });
+          const begins = x === syllables[0];
+          out.push({ at, word: wi, text: (begins ? " " : "") + x.text, tau: times[x.at], lstart: begins && first });
+        }
+      }
+      from += n;
+    });
+    return out;
+  };
+
+  // { tau, w, onsets, lstart, extra } for a segment's note syllables (pcs), aligned through
   // the lines the model wrote for it; onsets: each lineWords(lines) word's
-  // time (NaN when unknown); lstart: whether each piece begins a line.
+  // time (NaN when unknown); lstart: whether each piece begins a line; extra:
+  // the lines' syllables no piece has (placeAll).
   // Falls back to the syllables' own letters when fewer than 60% of them map
   // onto the lines'. null when the clip is too short.
-  const lineTimes = async (y16, s0, s1, lines, pcs) => {
+  const lineTimes = async (y16, s0, s1, lines, pcs, language = "") => {
     const chars = [];
     const owner = [];
     pcs.forEach((p, k) => { for (const c of letters(p)) { chars.push(c); owner.push(k); } });
@@ -638,6 +729,7 @@ export function segmentAligner(session) {
     words.forEach(([, word], wi) => { for (const c of letters(word)) { lineChars.push(c); lineOwner.push(wi); } });
     const onsets = new Array(words.length).fill(NaN);
     let ct = null;
+    let extra = [];
     const mapped = lineChars.length ? mapChars(chars.join(""), lineChars.join("")) : chars.map(() => -1);
     const lfirst = new Set();
     for (let wi = 0; wi < words.length; wi += 1) {
@@ -655,8 +747,10 @@ export function segmentAligner(session) {
       }
     }
     if (lineChars.length && (!chars.length || mapped.filter((x) => x >= 0).length >= 0.6 * chars.length)) {
-      const lt = await charTimes(y16, s0, s1, lineChars);
-      if (lt) {
+      const found = await charTimes(y16, s0, s1, lineChars);
+      if (found) {
+        const lt = found.times;
+        if (chars.length) extra = missingSyllables(words, lineChars, lineOwner, mapped, owner, found, language);
         for (let x = lt.length - 1; x >= 0; x -= 1) onsets[lineOwner[x]] = lt[x];
         ct = mapped.map((x) => (x >= 0 ? lt[x] : NaN));
       }
@@ -664,7 +758,7 @@ export function segmentAligner(session) {
     if (!ct) {
       lstart = null;
       if (!chars.length) return { tau: [], w: [], onsets, lstart: null };
-      ct = await charTimes(y16, s0, s1, chars);
+      ct = (await charTimes(y16, s0, s1, chars))?.times;
       if (!ct) return null;
     }
     const tau = new Array(pcs.length).fill(NaN);
@@ -675,7 +769,7 @@ export function segmentAligner(session) {
       if (Number.isNaN(tau[k])) tau[k] = last;
       last = tau[k];
     }
-    return { tau, w, onsets, lstart };
+    return { tau, w, onsets, lstart, extra };
   };
   return { lineTimes, get calls() { return calls; } };
 }
