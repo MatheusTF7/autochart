@@ -19,6 +19,7 @@ import {
   pullWords,
   pushWords,
   deleteNote,
+  deleteWithWords,
   placeNote,
   placeStroke,
   cutNote,
@@ -601,18 +602,19 @@ export default function useVocalEditor(project, parts, highwayRef, active) {
   const eachPicked = useCallback((op) => apply((d) => picked.reduce((acc, index) => op(acc, index), d)), [apply, picked]);
   // Notes taken out, last first so the indices hold. One picked note
   // gone leaves the pick on the note after it.
-  // withWords: the notes' words go with them (a cut), else they move on.
-  const removeNotes = useCallback((indices, { withWords = false } = {}) => {
+  // Their words go with them; keepWords (Shift+Del, for a note nobody sings
+  // that took a word) moves the words on to the notes after instead.
+  const removeNotes = useCallback((indices, { keepWords = false } = {}) => {
     const list = [...new Set(indices)].filter((index) => notes[index]).sort((a, b) => b - a);
     if (!list.length) return false;
-    const ok = apply((d) => list.reduce((acc, index) => deleteNote(withWords ? setLyric(acc, index, "") : acc, index), d));
+    const ok = apply((d) => (keepWords ? list.reduce(deleteNote, d) : deleteWithWords(d, list)));
     if (!ok) return false;
     setTyping(null);
     if (list.length === 1 && selected === list[0] && notes.length > 1) setSelected(Math.min(list[0], notes.length - 2));
     else setSelected(null);
     return true;
   }, [apply, notes, selected, setSelected]);
-  const removePicked = useCallback(() => removeNotes(picked), [removeNotes, picked]);
+  const removePicked = useCallback((options) => removeNotes(picked, options), [removeNotes, picked]);
 
   // Cut the note at the playhead when it's inside it, else in its middle.
   const splitHere = useCallback((index) => {
@@ -644,6 +646,7 @@ export default function useVocalEditor(project, parts, highwayRef, active) {
       }
       case "clear": return eachPicked((d, i) => setLyric(d, i, ""));
       case "remove": return removePicked();
+      case "removeKeepWords": return removePicked({ keepWords: true });
       case "up": return eachPicked((d, i) => shiftPitch(d, i, 1));
       case "down": return eachPicked((d, i) => shiftPitch(d, i, -1));
       case "octaveUp": return eachPicked((d, i) => shiftPitch(d, i, 12));
@@ -954,8 +957,7 @@ export default function useVocalEditor(project, parts, highwayRef, active) {
       if (shortcut === "selectAll") pickMany(notes.map((_, index) => index));
       else if (shortcut === "copy") copyPicked();
       else if (shortcut === "cut") {
-        // The cut words are on the clipboard, so they don't move on.
-        if (copyPicked("cut")) removeNotes(picked, { withWords: true });
+        if (copyPicked("cut")) removeNotes(picked);
       } else if (shortcut === "paste") paste();
       else if (shortcut === "duplicate") duplicate();
       return;
@@ -1014,8 +1016,8 @@ export default function useVocalEditor(project, parts, highwayRef, active) {
     const keys = {
       ArrowUp: e.shiftKey ? "octaveUp" : "up",
       ArrowDown: e.shiftKey ? "octaveDown" : "down",
-      Delete: "remove",
-      Backspace: "remove",
+      Delete: e.shiftKey ? "removeKeepWords" : "remove",
+      Backspace: e.shiftKey ? "removeKeepWords" : "remove",
       "+": "hold",
       "#": "talky",
     };

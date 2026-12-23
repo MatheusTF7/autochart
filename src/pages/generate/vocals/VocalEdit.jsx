@@ -190,7 +190,8 @@ function VocalHelp() {
         <dt><Kbd>Alt</Kbd> <Kbd>←</Kbd> <Kbd>→</Kbd></dt><dd>{t("Move the selected notes in time (Shift: finer)")}</dd>
         <dt><Kbd>↑</Kbd> <Kbd>↓</Kbd></dt><dd>{t("Pitch up or down (Shift: an octave)")}</dd>
         <dt><Kbd>+</Kbd> <Kbd>#</Kbd></dt><dd>{t("Slide or Spoken on the selected notes")}</dd>
-        <dt><Kbd>{t("Del")}</Kbd></dt><dd>{t("Delete the selected notes; their words move on")}</dd>
+        <dt><Kbd>{t("Del")}</Kbd></dt><dd>{t("Delete the selected notes and their words")}</dd>
+        <dt><Kbd>Shift</Kbd> <Kbd>{t("Del")}</Kbd></dt><dd>{t("Delete the selected notes; their words move on")}</dd>
         <dt><Kbd>Ctrl</Kbd> <Kbd>A</Kbd> <Kbd>C</Kbd> <Kbd>X</Kbd> <Kbd>V</Kbd></dt><dd>{t("Select all, copy, cut, paste")}</dd>
         <dt><Kbd>Ctrl</Kbd> <Kbd>D</Kbd></dt><dd>{t("Duplicate the selection after itself")}</dd>
         <dt>{t("Pasting")}</dt><dd>{t("The copy follows the pointer: click the roll to put it down, Enter puts it at the ghost, Esc or right-click lets go")}</dd>
@@ -355,7 +356,7 @@ export function VocalEditRail({ project, ed }) {
             data-tone="danger"
             disabled={note == null}
             onClick={() => ed.tool("remove")}
-            title={t("Delete the selected notes; their words move on (Del)")}
+            title={t("Delete the selected notes and their words (Del). Shift+Del moves the words on to the next notes")}
           >
             <I.trash /> {t("Delete note")}
           </button>

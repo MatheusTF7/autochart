@@ -1475,6 +1475,43 @@ export function deleteNote(vocals, noteIndex) {
   return { ...vocals, lines: vocals.lines.map((line, i) => (i === ctx.li ? { ...line, notes, phrases } : line)) };
 }
 
+// Notes taken out with their words: every other note keeps its time and its own
+// syllable. Where that cuts into a word, the part left ends as a word of its
+// own ("co-" of "co-ra-ção" is "co", so it doesn't run into the next word), and
+// a slide whose syllable went is left with no word, for the line to be checked,
+// instead of holding the word before.
+export function deleteWithWords(vocals, indices) {
+  const ctx = context(vocals);
+  const gone = new Set((indices || []).filter((index) => ctx?.notes[index]));
+  if (!gone.size) return vocals;
+  const { notes } = ctx;
+  const words = notes.map(lyricOf);
+  const joins = (lyric) => /[-=][#^*]*$/.test(lyric.trim());
+  for (const { first, last } of ctx.ranges) {
+    let owner = -1; // the note whose syllable a slide here holds
+    for (let i = first; i <= last; i += 1) {
+      if (!isSlide(words[i])) owner = i;
+      else if (gone.has(owner) && !gone.has(i)) put(notes[i], "");
+    }
+  }
+  for (let i = 0; i < notes.length; i += 1) {
+    if (gone.has(i) || !joins(words[i])) continue;
+    // The next syllable left, if the word still reaches it.
+    let next = i + 1;
+    let cut = false;
+    while (next < notes.length && (gone.has(next) || isSlide(words[next]))) {
+      if (gone.has(next) && !isSlide(words[next])) {
+        cut = true;
+        if (!joins(words[next]) || words[next].includes("§")) break;
+      }
+      next += 1;
+    }
+    if (cut && (next >= notes.length || gone.has(next))) notes[i][3] = words[i].replace(/[-=](?=[#^*]*\s*$)/, "");
+  }
+  for (const index of gone) put(notes[index], "");
+  return [...gone].sort((a, b) => b - a).reduce(deleteNote, withNotes(vocals, ctx.li, notes));
+}
+
 // How far a note's ends may be stretched: back to just after the start of
 // the note before (which gets shorter), on to the start of the next phrase
 // (the notes in between get shorter, or go into this one).

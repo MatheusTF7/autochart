@@ -10,7 +10,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import {
   parseLyrics, guessLanguage, syllabify, lineSyllables, phraseRanges, fitLyrics, lyricsText,
-  setLyric, pushWords, deleteNote, placeNote, splitWord, pullWords, mergeNext, splitNote, setHold, setTalky, setPitch, clearGuesses, lineIssues,
+  setLyric, pushWords, deleteNote, deleteWithWords, placeNote, splitWord, pullWords, mergeNext, splitNote, setHold, setTalky, setPitch, clearGuesses, lineIssues,
   setTiming, timingBounds, joinNext, placeStroke, strokeSegments, cutNote, fitRest, stretchNote, stretchBounds,
   lineWords, fitLine, joinBack, checkWords, timedLyricsVocals, timedLyricLines, matchedLyricsVocals,
 } from "../src/lib/chart/lyrics.js";
@@ -606,13 +606,36 @@ eq(LM_PROMPT_LANGUAGE.ja, "Spanish", "japanese is prompted as Spanish");
     eq(placeNote(unpitched, 384, 0, -1).index, -1, "not on another note's tick");
     eq(placeNote(unpitched, 500, 96, 64).vocals.lines[0].notes[2].slice(0, 3), [500, 96, 64], "a pitched note is still pitched");
   }
-  // Cut: the cut notes' words go with them (they're on the clipboard), as
-  // the editor clears each word before it deletes the note.
+  // Deleting (and cutting) in the editor: the notes' words go with them, and
+  // no other note changes. Keeping the words is deleteNote's.
   {
-    const base = vocals(run(0, ["one", "two", "three"]), [[0, 3 * 192]]);
-    const cut = deleteNote(setLyric(base, 0, ""), 0);
-    eq(words(cut), ["two", "three"], "cutting a note doesn't move its word on");
-    eq(words(deleteNote(base, 0)), ["one", "two§three"], "deleting one moves the words on");
+    const line = (list) => vocals(run(0, list), [[0, list.length * 192]]);
+    const base = line(["one", "two", "three"]);
+    eq(words(deleteWithWords(base, [0])), ["two", "three"], "deleting a note doesn't move its word on");
+    eq(words(deleteNote(base, 0)), ["one", "two§three"], "keeping its word moves the words on");
+    eq(deleteWithWords(base, []), base, "nothing picked, nothing changes");
+    // A choir over the lead's held word, up to the line's end and in the next one.
+    const choir = vocals([...run(0, ["pai-", "xão", "faz", "sor-", "rir"]), ...run(8 * 192, ["ou", "faz", "cho-", "rar"]), ...run(16 * 192, ["vem", "cá"])],
+      [[0, 5 * 192], [8 * 192, 4 * 192], [16 * 192, 2 * 192]]);
+    const before = JSON.stringify(choir);
+    const lead = deleteWithWords(choir, [8, 2, 3, 4, 5, 6, 7]);
+    eq(JSON.stringify(choir), before, "the take it came from is untouched");
+    eq(lead.lines[0].notes, choir.lines[0].notes.filter((_, i) => i < 2 || i > 8), "every other note keeps its time, pitch and syllable");
+    eq(lead.lines[0].phrases, [[0, 5 * 192], [16 * 192, 2 * 192]], "a line left with no notes goes, the others stay");
+    const held = stretchNote(lead, 1, 192, 4 * 192);
+    eq(held.lines[0].notes[1].slice(0, 2), [192, 4 * 192], "the lead's note can be held again over the gap");
+    eq(words(held), ["pai-", "xão", "vem", "cá"], "with no word moved");
+    // Into a word: what's left of it is a word of its own.
+    eq(words(deleteWithWords(line(["co-", "ra-", "ção", "vem"]), [1, 2])), ["co", "vem"], "a word's end gone: it doesn't run into the next word");
+    eq(words(deleteWithWords(line(["co-", "+", "ra-", "ção", "vem"]), [2, 3])), ["co", "+", "vem"], "past its slide too");
+    eq(words(deleteWithWords(line(["co-", "ra-", "ção", "vem"]), [1])), ["co-", "ção", "vem"], "its middle gone: it's still one word");
+    eq(words(deleteWithWords(line(["co-", "ra-", "ção", "vem"]), [0])), ["ra-", "ção", "vem"], "its start gone");
+    eq(words(deleteWithWords(line(["hey-#", "ho#", "a"]), [1])), ["hey#", "a"], "a spoken mark stays");
+    eq(words(deleteWithWords(line(["a-", "b"]), [1])), ["a"], "the song's last note");
+    // Slides.
+    eq(words(deleteWithWords(line(["a", "b", "+", "+", "c"]), [1])), ["a", "", "", "c"], "a slide whose syllable went holds no other word");
+    eq(words(deleteWithWords(line(["a", "+", "+", "c"]), [1])), ["a", "+", "c"], "a slide alone just goes");
+    eq(words(deleteWithWords(line(["a", "b", "+", "c"]), [1, 2])), ["a", "c"], "a syllable and its slide go together");
   }
 
   // Drawing a stroke, and cutting a note.
