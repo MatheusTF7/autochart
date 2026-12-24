@@ -67,7 +67,7 @@ YARG's `CacheHandler.RunScan` and each entry's `LoadChart`. This harness
 covers guitar `.chart` exports only. All eight cases passed on Linux x64:
 Easy/Medium/Hard/Expert, a combined final chart, 480-PPQ
 timing with a negative offset, padded audio with a delayed video, and an export
-packed as a `.sng` (the browser version's default) with an extra unknown file. Assertions
+packed as a `.sng` (the browser version's default, a choice on desktop) with an extra unknown file. Assertions
 cover metadata with Unicode/quotes/backslashes, durations, offsets, note types,
 chord frets, sustain ticks, tempo-map times, and video selection. Every case
 starts with conflicting MIDI files in the destination.

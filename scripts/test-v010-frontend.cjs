@@ -38,6 +38,10 @@ function assert(condition, message) {
     assert(chSave.saveLabel === "Save to Clone Hero / YARG", "game-library save action does not name Clone Hero / YARG");
     assert(chSave.savingLabel === "Saving to Clone Hero / YARG…", "game-library busy action does not name Clone Hero / YARG");
     assert(chSave.savedLabel === "Saved to Clone Hero / YARG", "game-library success action does not name Clone Hero / YARG");
+    const sngSave = saveFormats.libraryFormat("sng", "desktop");
+    assert(sngSave.id === "sng" && sngSave.folderKey === chSave.folderKey, "a .sng doesn't save into the Clone Hero folder on desktop");
+    assert(saveFormats.normalizeFormatId("sng", "export", "desktop") === "sng", "a .sng can't be the desktop export default");
+    assert(saveFormats.defaultFormatId("library", "desktop") === "folder" && saveFormats.defaultFormatId("export", "desktop") === "folder", "the song folder is no longer the desktop default");
     for (const id of ["rb3-xbox360", "rb3-ps3"]) {
       const rbSave = saveFormats.libraryFormat(id, "desktop");
       assert(rbSave.id === id && rbSave.saveLabel === "Save to Rock Band 3", `${id} is not a desktop Save format`);
@@ -76,7 +80,7 @@ function assert(condition, message) {
     if (browserWindow === undefined) delete global.window;
     else global.window = browserWindow;
     const exportFormats = await bundle("src/data/exportFormats.js", temp);
-    assert(JSON.stringify(exportFormats.batchFormatsFor("desktop").map((format) => format.id)) === JSON.stringify(["folder", "rb3-pack", "rb3-con-each", "rb3-ps3-pack"]), "desktop batch formats missing");
+    assert(JSON.stringify(exportFormats.batchFormatsFor("desktop").map((format) => format.id)) === JSON.stringify(["folder", "sng", "rb3-pack", "rb3-con-each", "rb3-ps3-pack"]), "desktop batch formats missing");
     assert(JSON.stringify(exportFormats.batchFormatsFor("web").map((format) => format.id)) === JSON.stringify(["folder"]), "Rock Band batch formats must stay hidden on web");
     assert(exportFormats.defaultFormatId("batch", "desktop") === "folder", "desktop batch default");
     assert(exportFormats.defaultFormatId("batch", "web") === "folder", "web batch default");

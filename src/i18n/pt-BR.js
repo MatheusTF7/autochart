@@ -2146,4 +2146,8 @@ export default {
   "Every singer sings this line: it goes into every singer's take": "Todos os cantores cantam esta linha: ela vai para o take de cada cantor",
   "Only singer {n} sings this line: it moves to that singer's take (H{n})": "Só o cantor {n} canta esta linha: ela passa para o take desse cantor (H{n})",
   "Couldn't open the video export. Reload Autochart and try again.": "Não foi possível abrir a exportação de vídeo. Recarregue o Autochart e tente novamente.",
+  "One file per song": "Um arquivo por música",
+  "Save song file": "Salvar arquivo da música",
+  "The older copy in the other format went to the trash.": "A cópia anterior no outro formato foi para a lixeira.",
+  "An older copy in the other format is still in the folder, so the song may show up twice.": "Ainda há uma cópia anterior no outro formato na pasta, então a música pode aparecer duas vezes.",
 };

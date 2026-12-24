@@ -1491,9 +1491,37 @@ function registerIpcHandlers() {
     return { ok: true, canceled: true };
   });
 
+  const exportSongSngWithDialog = async (event, { songId, versionId, albumArt, labels }) => {
+    if (!songId) throw new Error("No project selected to export.");
+    const win = BrowserWindow.fromWebContents(event.sender) ?? BrowserWindow.getFocusedWindow();
+    const context = await libraryContext();
+    const song = await libraryStore.getSong(context, songId);
+    const result = await dialog.showSaveDialog(win ?? undefined, {
+      ...dialogLabels(labels, "Save song file", "Save"),
+      defaultPath: path.join(app.getPath("documents"), `${libraryStore.cloneHeroSongFolderName(song)}.sng`),
+      filters: [{ name: "Clone Hero / YARG", extensions: ["sng"] }],
+    });
+    if (result.canceled || !result.filePath) return { canceled: true };
+    // The dialog asked before replacing the file it returned, not one whose
+    // name gets its extension here.
+    const named = /\.sng$/i.test(result.filePath);
+    const dest = named ? result.filePath : `${result.filePath}.sng`;
+    const settings = await readAppSettings();
+    let out;
+    try {
+      await assertWritableFolder(path.dirname(dest));
+      out = await libraryStore.exportSongToSng(context, songId, dest, exportOptions(event, settings, { versionId, albumArt, overwrite: named }));
+    } catch (err) {
+      throw await annotateWriteFailure(err, path.dirname(dest));
+    }
+    countSongExport(context, songId, "sng");
+    return { canceled: false, path: out.path, format: out.format, message: `Exported to ${out.path}` };
+  };
+
   ipcMain.handle("library:exportSong", async (event, payload) => {
     const normalized = normalizeExportPayload(payload);
     if (isRb3ExportFormat(normalized.format)) return exportSongRb3WithDialog(event, normalized);
+    if (normalized.format === "sng") return exportSongSngWithDialog(event, normalized);
     const { songId, versionId, albumArt, labels } = normalized;
     if (!songId) throw new Error("No project selected to export.");
     const win = BrowserWindow.getFocusedWindow();
@@ -1587,11 +1615,11 @@ function registerIpcHandlers() {
     let out;
     try {
       await assertWritableFolder(exportGrant.folder);
-      out = await libraryStore.exportSongIntoFolder(context, songId, exportGrant.folder, exportGrant.taken, exportOptions(event, settings, { versionId, albumArt }));
+      out = await libraryStore.exportSongIntoFolder(context, songId, exportGrant.folder, exportGrant.taken, exportOptions(event, settings, { versionId, albumArt, format }));
     } catch (err) {
       throw await annotateWriteFailure(err, exportGrant.folder);
     }
-    countSongExport(context, songId, "folder");
+    countSongExport(context, songId, format === "sng" ? "sng" : "folder");
     return { path: out.path, format: out.format };
   });
 
@@ -1627,7 +1655,7 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle("library:saveSongToCloneHeroLibrary", async (event, payload = {}) => {
-    const { songId, versionId, albumArt } = normalizeExportPayload(payload);
+    const { songId, versionId, albumArt, format } = normalizeExportPayload(payload);
     if (!songId) throw new Error("No project selected to save.");
 
     const settings = await readAppSettings();
@@ -1642,7 +1670,12 @@ function registerIpcHandlers() {
         await libraryContext(),
         songId,
         settings.cloneHeroLibraryFolder,
-        exportOptions(event, settings, { versionId, albumArt })
+        exportOptions(event, settings, {
+          versionId,
+          albumArt,
+          format,
+          discard: (target) => retryWindowsTransient(() => shell.trashItem(target), { retryUncodedTrashError: true }),
+        })
       );
     } catch (err) {
       throw await annotateWriteFailure(err, settings.cloneHeroLibraryFolder);
@@ -1651,6 +1684,7 @@ function registerIpcHandlers() {
     return {
       path: out.path,
       format: out.format,
+      otherCopy: out.otherCopy,
       message: `Saved Autochart copy to Clone Hero / YARG library: ${out.path}`,
     };
   });

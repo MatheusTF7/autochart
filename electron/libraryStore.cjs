@@ -9,6 +9,7 @@ const { ffmpegOutput } = require("./ffmpegOutput.cjs");
 const { isStrictChild, safeFolderName, strictFileName } = require("./pathSafety.cjs");
 const { fsyncDirectory: syncDirectory, fsyncHandle, promoteStagedFile, streamVerifiedToStaging } = require("./fileSafety.cjs");
 const { writeStemAudio, writeStemFileAudio } = require("./stemExport.cjs");
+const { packSngFolder, readSngIni } = require("./sngExport.cjs");
 const { retryWindowsTransient } = require("./windowsFs.cjs");
 const {
   ROLE_POLICY,
@@ -2172,9 +2173,61 @@ async function keepExportCache(context, id, snapshotDir) {
 }
 
 async function exportSongToFolder(userDataPath, songId, destDir, options = {}) {
+  return exportFromSnapshot(userDataPath, songId, (snapshot) =>
+    exportSnapshotToFolder(userDataPath, songId, snapshot, destDir, options));
+}
+
+// A .sng already at an export's destination, and whether Autochart wrote it.
+async function sngDestinationState(destFile) {
+  let stat;
+  try {
+    stat = await fs.lstat(destFile);
+  } catch (err) {
+    if (err?.code === "ENOENT") return null;
+    throw err;
+  }
+  if (stat.isSymbolicLink()) throw new Error(`Export destination cannot be a symbolic link: ${destFile}`);
+  if (!stat.isFile()) throw new Error(`Export destination must be a file: ${destFile}`);
+  return { device: stat.dev, inode: stat.ino, size: stat.size, modified: stat.mtimeMs };
+}
+
+async function isAutochartSng(filePath) {
+  const ini = await readSngIni(filePath);
+  return Boolean(ini) && isAutochartExportIni(ini);
+}
+
+// The song folder an export writes, as one .sng file. The folder is made
+// inside the project's snapshot, so the games never see it. `overwrite` is
+// for a file the user agreed to replace; otherwise only an earlier Autochart
+// export is replaced.
+async function exportSongToSng(userDataPath, songId, destFile, options = {}) {
+  const resolved = path.resolve(destFile);
+  const before = await sngDestinationState(resolved);
+  if (before && !options.overwrite && !(await isAutochartSng(resolved))) {
+    throw new Error(
+      `"${path.basename(resolved)}" is a song that was not exported by Autochart. ` +
+      "Choose a different folder so it is not replaced."
+    );
+  }
+  return exportFromSnapshot(userDataPath, songId, async (snapshot) => {
+    const folder = path.join(snapshot.dir, "sng-export");
+    const result = await exportSnapshotToFolder(userDataPath, songId, snapshot, folder, options);
+    await fs.mkdir(path.dirname(resolved), { recursive: true });
+    await packSngFolder(folder, resolved, {
+      beforeReplace: async () => {
+        if (JSON.stringify(await sngDestinationState(resolved)) !== JSON.stringify(before)) {
+          throw new Error("Export destination changed while the replacement was being prepared.");
+        }
+      },
+    });
+    return { ...result, path: resolved };
+  });
+}
+
+async function exportFromSnapshot(userDataPath, songId, run) {
   const snapshot = await snapshotProjectForExport(userDataPath, songId);
   try {
-    const result = await exportSnapshotToFolder(userDataPath, songId, snapshot, destDir, options);
+    const result = await run(snapshot);
     try {
       await keepExportCache(userDataPath, songId, snapshot.dir);
     } catch (err) {
@@ -2433,10 +2486,45 @@ async function saveSongToCloneHeroLibrary(userDataPath, songId, cloneHeroLibrary
   if (!libraryFolder) throw new Error("Choose a Clone Hero / YARG library folder in Settings first.");
   const song = await getSong(userDataPath, songId);
   const destDir = path.join(libraryFolder, cloneHeroSongFolderName(song, { copy: true }));
-  return exportSongToFolder(userDataPath, songId, destDir, options);
+  const destFile = `${destDir}.sng`;
+  const sng = options.format === "sng";
+  const result = sng
+    ? await exportSongToSng(userDataPath, songId, destFile, options)
+    : await exportSongToFolder(userDataPath, songId, destDir, options);
+  return { ...result, otherCopy: await discardOtherCopy(sng ? destDir : destFile, options.discard) };
 }
 
-// Export all: a song folder inside the picked folder. `taken` holds the names
+// The games list a song saved as a folder and as a .sng twice, so saving one
+// discards the other (`discard`: the app moves it to the trash). Only a copy
+// that is all Autochart's goes: anything else in it keeps it. Returns
+// "removed", "kept", or "" when there was none.
+async function discardOtherCopy(target, discard) {
+  let stat;
+  try {
+    stat = await fs.lstat(target);
+  } catch {
+    return "";
+  }
+  try {
+    if (stat.isSymbolicLink() || !discard) return "kept";
+    if (stat.isDirectory()) {
+      const { isProjectFileName } = await import("../shared/projectFile.js");
+      const entries = await fs.readdir(target, { withFileTypes: true });
+      const ours = (entry) => entry.isFile() && (isCloneHeroManagedAsset(entry.name) || isProjectFileName(entry.name));
+      if (!entries.some((entry) => entry.name.toLowerCase() === "song.ini") || !entries.every(ours)) return "kept";
+      await assertReplaceableExportDestination(target);
+    } else if (!stat.isFile() || !(await isAutochartSng(target))) {
+      return "kept";
+    }
+    await discard(target);
+    return "removed";
+  } catch (err) {
+    console.warn(`[library] Could not remove the song's other copy: ${err?.message || err}`);
+    return "kept";
+  }
+}
+
+// Export all: a song folder (or .sng) inside the picked folder. `taken` holds the names
 // already used, so two projects with the same name both come out.
 async function exportSongIntoFolder(userDataPath, songId, folder, taken, options = {}) {
   const song = await getSong(userDataPath, songId);
@@ -2444,7 +2532,10 @@ async function exportSongIntoFolder(userDataPath, songId, folder, taken, options
   let name = base;
   for (let n = 2; taken.has(name.toLowerCase()); n += 1) name = `${base} (${n})`;
   taken.add(name.toLowerCase());
-  return exportSongToFolder(userDataPath, songId, path.join(folder, name), options);
+  const dest = path.join(folder, name);
+  return options.format === "sng"
+    ? exportSongToSng(userDataPath, songId, `${dest}.sng`, options)
+    : exportSongToFolder(userDataPath, songId, dest, options);
 }
 
 module.exports = {
@@ -2466,6 +2557,8 @@ module.exports = {
   getAssetSource,
   getMediaAssetSource,
   exportSongToFolder,
+  exportSongToSng,
+  cloneHeroSongFolderName,
   saveSongToCloneHeroLibrary,
   exportSongIntoFolder,
   _exportInternals: {

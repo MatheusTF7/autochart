@@ -6,7 +6,7 @@
 //   u64 metadata length, u64 count, { i32 key length, key, i32 value length, value }...
 //   u64 index length, u64 count, { u8 name length, name, u64 size, u64 offset from file start }...
 //   u64 data length, the masked files
-// Shared by the browser export and the song import. Kept dependency-free.
+// Shared by the browser and desktop exports and the song import. Kept dependency-free.
 
 const MAGIC = "SNGPKG";
 const VERSION = 1;
@@ -20,9 +20,14 @@ function maskTable(mask) {
   return table;
 }
 
-function maskInPlace(bytes, table) {
-  for (let i = 0; i < bytes.length; i += 1) bytes[i] ^= table[i & 0xff];
+function maskInPlace(bytes, table, offset = 0) {
+  for (let i = 0; i < bytes.length; i += 1) bytes[i] ^= table[(offset + i) & 0xff];
   return bytes;
+}
+
+/** Masks part of a file in place; `offset` is where the part starts in the file. */
+export function maskSngBytes(bytes, mask, offset = 0) {
+  return maskInPlace(bytes, maskTable(mask), offset);
 }
 
 // The format keeps metadata INI-safe: no line breaks or semicolons, and no
@@ -58,13 +63,11 @@ export function sngMetadataToIni(pairs) {
 }
 
 /**
- * Builds a .sng from metadata pairs ([key, value]) and files ({ name, bytes:
- * Uint8Array }). Returns the package as a list of Uint8Array parts, so a large
- * song is never copied into one buffer; the files' bytes are masked in place.
+ * Everything of a .sng before its files' data, from metadata pairs ([key,
+ * value]) and files ({ name, size }). The masked files follow in this order.
  */
-export function buildSng(metadata, files, { mask = null } = {}) {
+export function sngHead(metadata, files, xorMask) {
   const encoder = new TextEncoder();
-  const xorMask = mask || globalThis.crypto.getRandomValues(new Uint8Array(16));
   const pairs = metadata.map(([key, value]) => [encoder.encode(metadataText(key, { key: true })), encoder.encode(metadataText(value))]);
   const names = files.map((file) => {
     const name = encoder.encode(String(file.name));
@@ -73,7 +76,7 @@ export function buildSng(metadata, files, { mask = null } = {}) {
   });
   const metadataBytes = 8 + pairs.reduce((sum, [key, value]) => sum + 8 + key.length + value.length, 0);
   const indexBytes = 8 + names.reduce((sum, name) => sum + 1 + name.length + 16, 0);
-  const dataBytes = files.reduce((sum, file) => sum + file.bytes.length, 0);
+  const dataBytes = files.reduce((sum, file) => sum + file.size, 0);
   const head = new Uint8Array(HEADER_BYTES + 8 + metadataBytes + 8 + indexBytes + 8);
   const view = new DataView(head.buffer);
   let at = 0;
@@ -96,12 +99,22 @@ export function buildSng(metadata, files, { mask = null } = {}) {
   let offset = head.length;
   files.forEach((file, i) => {
     u8(names[i].length); raw(names[i]);
-    u64(file.bytes.length);
+    u64(file.size);
     u64(offset);
-    offset += file.bytes.length;
+    offset += file.size;
   });
   u64(dataBytes);
+  return head;
+}
 
+/**
+ * Builds a .sng from metadata pairs ([key, value]) and files ({ name, bytes:
+ * Uint8Array }). Returns the package as a list of Uint8Array parts, so a large
+ * song is never copied into one buffer; the files' bytes are masked in place.
+ */
+export function buildSng(metadata, files, { mask = null } = {}) {
+  const xorMask = mask || globalThis.crypto.getRandomValues(new Uint8Array(16));
+  const head = sngHead(metadata, files.map((file) => ({ name: file.name, size: file.bytes.length })), xorMask);
   const table = maskTable(xorMask);
   return [head, ...files.map((file) => maskInPlace(file.bytes, table))];
 }

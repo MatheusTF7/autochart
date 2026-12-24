@@ -483,6 +483,10 @@ function exportRb3Ps3Labels() {
   return { title: t("Choose folder for Rock Band 3 PS3 export"), buttonLabel: t("Export here") };
 }
 
+function exportSngLabels() {
+  return { title: t("Save song file"), buttonLabel: t("Save") };
+}
+
 function exportRb3PackLabels() {
   return { title: t("Save Rock Band 3 pack"), buttonLabel: t("Save") };
 }
@@ -569,7 +573,7 @@ export async function exportChart(songId, versionId = null, format = null, optio
       const nameMsg = nameWarning ? ` · ${nameWarning}` : "";
       return result.path ? { ...result, message: `${t("Exported to {path}", { path: result.path })}${filledMsg}${nameMsg}` } : result;
     }
-    const result = await invokeLibraryExport("exportSong", { songId, versionId, format, labels: exportFolderLabels() });
+    const result = await invokeLibraryExport("exportSong", { songId, versionId, format, labels: format === "sng" ? exportSngLabels() : exportFolderLabels() });
     if (result.canceled) {
       return { canceled: true, message: t("Export canceled.") };
     }
@@ -625,7 +629,13 @@ export async function saveChartToGameLibrary(songId, versionId = null, formatId 
   const filledMsg = filledCount
     ? ` · ${tn(filledCount, "Filled {count} difficulty by copying", "Filled {count} difficulties by copying", { count: filledCount })}`
     : "";
-  return { ...result, message: `${t("Saved final chart to {library}: {path}", { library, path: result?.path || "" })}${filledMsg}` };
+  // The same song saved before in the other format would show up twice.
+  const copyMsg = result?.otherCopy === "removed"
+    ? ` · ${t("The older copy in the other format went to the trash.")}`
+    : result?.otherCopy === "kept"
+      ? ` · ${t("An older copy in the other format is still in the folder, so the song may show up twice.")}`
+      : "";
+  return { ...result, message: `${t("Saved final chart to {library}: {path}", { library, path: result?.path || "" })}${filledMsg}${copyMsg}` };
 }
 
 // Export all: one folder picked once, then each song into it.

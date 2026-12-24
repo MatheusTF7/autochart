@@ -129,8 +129,8 @@ an imported song. The generated-chart checks do not certify those cases.
 
 ## Project file
 
-Every export (desktop folder, Clone Hero / YARG library save, browser
-`.sng`, ZIP or folder) also writes `autochart.json` and the exported
+Every export (desktop folder or `.sng`, Clone Hero / YARG library save,
+browser `.sng`, ZIP or folder) also writes `autochart.json` and the exported
 take's separation as mel tables, `autochart-tables-<stem set>.bin`
 (`shared/projectFile.js`; tables are described in
 `docs/engine-integration.md`). The games ignore these files.

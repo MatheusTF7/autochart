@@ -92,8 +92,8 @@ async function main() {
       exportTaken = new Set();
       return { canceled: false, grant: "grant", path: exportFolder };
     });
-    ipcMain.handle("library:exportSongToChosenFolder", (_event, { songId, versionId }) =>
-      library.exportSongIntoFolder(context, songId, exportFolder, exportTaken, { versionId }));
+    ipcMain.handle("library:exportSongToChosenFolder", (_event, { songId, versionId, format }) =>
+      library.exportSongIntoFolder(context, songId, exportFolder, exportTaken, { versionId, format }));
 
     // Deterministic LRCLIB fixture responses.
     ipcMain.handle("lyrics:request", (_event, name, params) => {
@@ -864,6 +864,23 @@ async function main() {
     stemhqReadyNow = false;
     await evaluate(`window.__queueTest.loadStemhqStatus({ refresh: true }).then(() => true)`);
     await waitFor(() => evaluate(`!document.querySelector('.q-part[data-part="vocals"] .q-part-gear')`), "no vocals gear once the tool isn't ready");
+
+    // Export all, as .sng files and as folders: the same songs either way.
+    const exportAll = async (label) => {
+      await evaluate('document.querySelector(".queue-export-btn").click()');
+      await waitFor(() => evaluate('Boolean(document.querySelector(".export-menu-pick"))'), "the Export all menu");
+      await evaluate(`[...document.querySelectorAll(".export-menu-pick")].find(b => b.querySelector(".export-menu-label").textContent === ${JSON.stringify(label)}).click()`);
+      await waitFor(async () => (await fs.readdir(exportFolder)).length > 0
+        && evaluate('!window.__queueTest.getQueue().saving && /^Exported /.test(window.__queueTest.getQueue().note)'), `${label} export`);
+      const names = (await fs.readdir(exportFolder)).sort();
+      for (const name of names) await fs.rm(path.join(exportFolder, name), { recursive: true });
+      return names;
+    };
+    const sngNames = await exportAll("Song file");
+    const folderNames = await exportAll("Song folder");
+    assert.ok(sngNames.length && sngNames.every((name) => name.endsWith(".sng")), `Export all wrote ${sngNames}`);
+    assert.deepEqual(sngNames.map((name) => name.slice(0, -4)), folderNames, "a different set of songs per format");
+    console.log("Export all: .sng files and song folders passed");
 
     assert.deepEqual(errors, [], "renderer errors");
     console.log("generation queue: multi-part panel, lyrics, song-by-song, pause, auto-save, recovery and restore passed");

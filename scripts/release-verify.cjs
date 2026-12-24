@@ -583,6 +583,7 @@ async function main() {
     await runNode("Transactional export harness", "scripts/test-transactional-export.cjs");
     await runNode("Clone Hero export compatibility", "scripts/test-clone-hero-export.cjs");
     await runNode("Reopening an export with stems", "scripts/test-export-stems-reopen.cjs");
+    await runNode("Exporting a .sng", "scripts/test-sng-export.cjs");
     await runNode("Standard multitrack folder import", "scripts/test-multitrack-import.cjs");
     await runNode("Rock Band file formats", "scripts/test-rb-formats.mjs");
     await runNode("Rock Band import", "scripts/test-rb-import.mjs");
