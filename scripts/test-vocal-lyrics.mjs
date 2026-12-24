@@ -27,7 +27,7 @@ import { vocalsFromGrid } from "../engine/lib/onnx/vocalTokens.mjs";
 import { endSegment, segmentAligner } from "../engine/lib/onnx/vocalAlign.mjs";
 import { installHost } from "../engine/lib/onnx/runtime.mjs";
 import { exportNotesFile } from "../shared/vocalsExport.js";
-import { LM_PROMPT_LANGUAGE, parseLmChart, pitchOdds } from "../engine/lib/onnx/vocalLm.mjs";
+import { LM_PROMPT_LANGUAGE, parseLmChart, pitchOdds, settleTextless } from "../engine/lib/onnx/vocalLm.mjs";
 
 const require = createRequire(import.meta.url);
 
@@ -1045,6 +1045,16 @@ eq(LM_PROMPT_LANGUAGE.ja, "Spanish", "japanese is prompted as Spanish");
   const ids = [id(0), id(7), id(55 + 24), id(153), id(7 + 24), id(3), id(6)];
   eq(parseLmChart(ids, () => " a", new Map([[2, 0.5]])).grid, [[0, 1, 60, "sung", false, 0.5], [24, 48, 0, "talky", false]], "a note keeps its odds");
   eq(parseLmChart(ids, () => " a").grid[0].length, 5, "none asked for, none there");
+
+  // notes left with no text: a sung one carries the syllable before it on, a
+  // spoken one (it has no pitch) goes, as does one with nothing sung before it
+  const row = [
+    [0, 6, 60, "sung", true], [6, 6, 61, "sung", true], [12, 6, 0, "talky", false], [18, 6, 0, "onset", false],
+    [24, 6, 62, "slide", false], [30, 6, 0, "talky", false], [200, 6, 64, "sung", false],
+  ];
+  eq(settleTextless(row, [" teu", null, null, null, null, " hey", null], row.map((x) => x[0] / 96)), [0, 1, 4, 5], "a spoken note with no word goes");
+  eq(row[1], [6, 6, 61, "slide", false], "a sung one is a slide at its own pitch");
+  eq(row[5][3], "talky", "a spoken word stays");
 }
 
 // --- syllables the notes leave out (vocalAlign.mjs) --------------------------

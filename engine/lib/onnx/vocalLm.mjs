@@ -407,6 +407,26 @@ export function piecesToLyrics(pieces, kinds) {
   });
 }
 
+// The notes to keep, as indices. A restart can land inside a held syllable:
+// the notes before the new segment's first syllable come out without text; they
+// carry on the syllable before them (made slides here), or go when nothing is
+// sung just before. A spoken note with no text has no pitch to carry a
+// syllable on to, so it goes too.
+export function settleTextless(grid, pieces, times) {
+  const kept = [];
+  grid.forEach((x, i) => {
+    if (x[3] !== "slide" && !(pieces[i] || "").trim()) {
+      const last = kept[kept.length - 1];
+      if (last == null || times[i] - times[last] >= 1.5 || grid[last][3] === "talky") return;
+      if (x[3] !== "sung") return;
+      x[3] = "slide";
+      x[4] = false;
+    }
+    kept.push(i);
+  });
+  return kept;
+}
+
 // The live board's notes for one beat: [position, pitch, length, kind
 // (0 sung, 1 slide, 2 talky, 3 onset), phrase] and each note's syllable.
 const BOARD_KIND = { sung: 0, slide: 1, talky: 2, onset: 3 };
@@ -768,23 +788,12 @@ export async function writeVocalTake({
   }
   const decodeSeconds = (Date.now() - tDecode) / 1000;
 
-  // In time order, one voice. A restart can land inside a held syllable: the
-  // notes before the new segment's first syllable come out without text; they
-  // carry on the syllable before them (slides), or go when nothing is sung just before.
+  // in time order, one voice
   const order = grid.map((_, i) => i).sort((a, b) => grid[a][0] - grid[b][0]);
   const sorted = oneVoice(order.map((i) => [...grid[i]]));
   const sortedPieces = order.map((i) => pieces[i]);
   const times = sorted.map((x) => slotSeconds(x[0], beatTimes));
-  const kept = [];
-  sorted.forEach((x, i) => {
-    if (x[3] !== "slide" && !(sortedPieces[i] || "").trim()) {
-      const last = kept[kept.length - 1];
-      if (last == null || times[i] - times[last] >= 1.5 || sorted[last][3] === "talky") return;
-      x[3] = "slide";
-      x[4] = false;
-    }
-    kept.push(i);
-  });
+  const kept = settleTextless(sorted, sortedPieces, times);
   const take = { grid: kept.map((i) => sorted[i]), pieces: kept.map((i) => sortedPieces[i]) };
   // its words as the lyrics spell them, cut where the language cuts them
   const checked = fixWords({ pieces: take.pieces, kinds: take.grid.map((x) => x[3]), lyrics: hasLyrics ? settings.lyrics : "", language });
