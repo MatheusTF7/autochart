@@ -754,6 +754,12 @@ export default function Library({
       if (!getQueue().items.length) setQueueOpen(false);
       return;
     }
+    // A finished song opens: taking it out here, a second click would queue it
+    // again from scratch. Shift-click or Clear finished takes it out.
+    if (!event?.shiftKey && queueMarks(getQueue()).get(songId) === "done") {
+      pickRef.current.open(songId);
+      return;
+    }
     if (event?.shiftKey && from >= 0 && to >= 0) addRange();
     else toggleInQueue(recordFor(songId));
     pickAnchor.current = songId;
@@ -780,6 +786,7 @@ export default function Library({
       setImportError(err.message || String(err));
     }
   };
+  pickRef.current.open = handleOpen;
 
   const handleDeleteProject = async (songId) => {
     const song = songs.find((item) => item.id === songId);

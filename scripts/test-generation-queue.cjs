@@ -322,6 +322,7 @@ async function main() {
     // 5. Start queue: verify song-by-song order, pause-after-song, style knobs, lyrics in vocals job, and auto-save after last part.
     await click("Start");
     await expectJobs(1, "first job started");
+    assert.equal(await evaluate('JSON.parse(localStorage.getItem("autochart.generationQueue.v2")).running'), true, "a running queue wasn't saved as running");
     assert.deepEqual(awake.at(-1), true, "keepAwake enabled");
     const firstSongId = jobs[0].payload.audio.projectId;
     // Arm "Pause after this song" so the queue stops cleanly after finishing all parts of song 1.
@@ -383,6 +384,19 @@ async function main() {
     await waitFor(() => hasButton("Start"), "stopped after CPU retry check");
     console.log("recovery: carry on after failure, Stop and Retry on CPU passed");
 
+    // A click on a finished song's tile opens its project and leaves the queue alone.
+    const rowsBeforeOpen = await evaluate('document.querySelectorAll(".q-row").length');
+    const jobsBeforeOpen = jobs.length;
+    await evaluate(`document.querySelector('.tile[data-song-id="${firstSongId}"] .tile-select').click()`);
+    await waitFor(() => hasButton("Generate chart"), "finished song's project open from its tile");
+    await evaluate('document.querySelector(".rail-item[title=Library]").click()');
+    await waitFor(() => evaluate('Boolean(document.querySelector(".queue-panel"))'), "queue panel after the finished song's project");
+    assert.equal(await evaluate('document.querySelectorAll(".q-row").length'), rowsBeforeOpen, "opening a finished song changed the queue");
+    assert.equal(jobs.length, jobsBeforeOpen, "opening a finished song started a job");
+    const savedQueue = await evaluate('localStorage.getItem("autochart.generationQueue.v2")');
+    assert.ok(JSON.parse(savedQueue).items.find((item) => item.songId === firstSongId).runs.every((run) => run.status === "done"), "the finished song lost its finished runs");
+    console.log("a finished song's tile opens its project passed");
+
     // 7. Clear finished removes song 1 and keeps unfinished songs.
     await click("Clear finished");
     await waitFor(() => evaluate('document.querySelectorAll(".q-row").length === 2'), "Clear finished removed completed song");
@@ -392,7 +406,18 @@ async function main() {
     await win.webContents.reload();
     await waitFor(() => evaluate('Boolean(document.querySelector(".rail-item[title=Library]"))'), "rail after reload");
     await evaluate('document.querySelector(".rail-item[title=Library]").click()');
-    await waitFor(() => evaluate('Boolean(document.querySelector(".queue-panel"))'), "queue panel open again after reload");
+    await waitFor(() => evaluate('document.querySelector(".queue-toggle-count")?.textContent === "2"'), "the Queue button counts the restored songs");
+    assert.equal(await evaluate('Boolean(document.querySelector(".queue-panel"))'), false, "the queue panel opened by itself after the reload");
+    // Closed while charting, it opens by itself.
+    assert.equal(await evaluate('JSON.parse(localStorage.getItem("autochart.generationQueue.v2")).running'), false, "an idle queue was saved as running");
+    await evaluate(`(() => {
+      const key = "autochart.generationQueue.v2";
+      localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)), running: true }));
+    })()`);
+    await win.webContents.reload();
+    await waitFor(() => evaluate('Boolean(document.querySelector(".rail-item[title=Library]"))'), "rail after the interrupted reload");
+    await evaluate('document.querySelector(".rail-item[title=Library]").click()');
+    await waitFor(() => evaluate('Boolean(document.querySelector(".queue-panel"))'), "queue panel open after closing mid-generation");
     await waitFor(() => evaluate('document.querySelectorAll(".q-row").length === 2'), "restored 2 songs after reload");
     assert.equal(jobs.length, jobsBeforeReload, "reload auto-started a job");
     console.log("clear finished and reload restore passed");
@@ -614,6 +639,8 @@ async function main() {
     await win.webContents.reload();
     await waitFor(() => evaluate('Boolean(document.querySelector(".rail-item[title=Library]"))'), "rail after the reload");
     await evaluate('document.querySelector(".rail-item[title=Library]").click()');
+    await waitFor(() => evaluate('Boolean(document.querySelector(".queue-toggle-btn"))'), "Library Queue button after the reload");
+    await evaluate('document.querySelector(".queue-toggle-btn").click()');
     await waitFor(() => evaluate(`Boolean(document.querySelector('.q-row[data-song-id="delta"] .q-row-title'))`), "Delta in the queue after the reload");
     await evaluate(`document.querySelector('.q-row[data-song-id="delta"] .q-row-title').click()`);
     await waitFor(() => evaluate(`Boolean(${pill("Drums")})`), "Delta's project open again");

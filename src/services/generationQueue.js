@@ -308,6 +308,8 @@ function normalizePartOverrides(raw) {
 function persist() {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      // Still set at the next start when the app closed mid-generation.
+      running: state.running,
       settings: state.settings,
       items: state.items.map((item) => ({
         songId: item.songId,
@@ -434,6 +436,9 @@ function itemFromRecord(record) {
 }
 
 // The queue comes back after a restart, waiting to be started again.
+// Its panel opens only when the app closed while it was charting. Songs that
+// merely wait don't open it: with the panel open a click on a song queues it,
+// so opening for them added songs by accident. The Queue button counts them.
 function ensureLoaded() {
   if (loaded) return;
   loaded = true;
@@ -459,7 +464,8 @@ function ensureLoaded() {
         parts,
         saveWhenDone: Boolean(saved.settings?.saveWhenDone),
       },
-      open: items.some((item) => item.runs.some((run) => run.status === "waiting")),
+      open: saved.running === true
+        && items.some((item) => item.runs.some((run) => run.status === "waiting")),
     };
   } catch {
     // A damaged saved queue starts empty.
@@ -1847,7 +1853,7 @@ export async function startQueue(options = null) {
   state.stopping = false;
   state.pauseAfterSong = false;
   state.note = "";
-  emit();
+  changed();
   keepAwake(true);
   const unsubscribe = subscribeGenerationEvents(handleEvent);
   try {
