@@ -8984,6 +8984,9 @@ html.is-dragging-take * { cursor: grabbing !important; }
   box-shadow: 0 0 0 var(--bw) var(--surface), 0 0 0 calc(var(--bw) * 2) var(--purple-bri);
 }
 .vnote.is-drag { z-index: 4; cursor: grabbing; opacity: .9; }
+/* The model wasn't sure of the pitch: dashed, so a guessed word's solid ring
+   and the selection's still show. */
+.vnote.is-doubt { outline: 2px dashed var(--amber-fg); outline-offset: 2px; }
 /* The ends stretch the note. */
 .vnote-edge {
   position: absolute;

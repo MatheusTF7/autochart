@@ -160,10 +160,12 @@ function syncFromLines(syncLines = []) {
 // lyrics: each note's syllable (Rock Band's "Hel-", "lo", "+", "word#"), from
 // a model that writes words; without them sung notes are blank. unsure: the
 // notes whose word the pasted lyrics disagree with, marked as the editor marks
-// a guess (a 1 after the lyric).
+// a guess (a 1 after the lyric). unsurePitch: the notes whose pitch the model
+// wasn't sure of (a 2 there; 3 for both).
 const BLANK_LYRIC = { slide: "+", sung: "", talky: "#", onset: "#" };
-export function vocalsFromGrid(grid, { resolution = 192, syncLines = [], offset = 0, lyrics = null, unsure = null } = {}) {
+export function vocalsFromGrid(grid, { resolution = 192, syncLines = [], offset = 0, lyrics = null, unsure = null, unsurePitch = null } = {}) {
   const guessed = new Set(unsure || []);
+  const offPitch = new Set(unsurePitch || []);
   const sync = syncFromLines(syncLines);
   const tick = (slot) => Math.round((slot * resolution) / TICKS_PER_BEAT);
   const notes = grid.map(([slot, length, pitch, kind], k) => {
@@ -171,7 +173,8 @@ export function vocalsFromGrid(grid, { resolution = 192, syncLines = [], offset 
     const end = tick(slot + Math.max(kind === "onset" ? ONSET_TICKS : length, 1));
     let lyric = lyrics?.[k] ?? BLANK_LYRIC[kind];
     if (kind === "onset" && !lyric.endsWith("#")) lyric += "#";
-    return [start, Math.max(1, end - start), kind === "sung" || kind === "slide" ? pitch : TALKY_PITCH, lyric, ...(guessed.has(k) ? [1] : [])];
+    const mark = (guessed.has(k) ? 1 : 0) + (offPitch.has(k) ? 2 : 0);
+    return [start, Math.max(1, end - start), kind === "sung" || kind === "slide" ? pitch : TALKY_PITCH, lyric, ...(mark ? [mark] : [])];
   });
   const starts = grid.map((note, k) => (note[4] ? k : -1)).filter((k) => k >= 0);
   const phrases = [];
@@ -195,8 +198,8 @@ export function vocalsFromGrid(grid, { resolution = 192, syncLines = [], offset 
 // The take's .chart: [Song], the tempo map, and the phrases in [Events]
 // (Clone Hero's phrase_start / phrase_end). The pitched notes are in the
 // saved vocals form; a .chart can't hold them.
-export function vocalChartText(grid, { resolution = 192, syncLines = [], offset = 0, title, artist, charter, lyrics = null, unsure = null } = {}) {
-  const vocals = vocalsFromGrid(grid, { resolution, syncLines, offset, lyrics, unsure });
+export function vocalChartText(grid, { resolution = 192, syncLines = [], offset = 0, title, artist, charter, lyrics = null, unsure = null, unsurePitch = null } = {}) {
+  const vocals = vocalsFromGrid(grid, { resolution, syncLines, offset, lyrics, unsure, unsurePitch });
   const globalEvents = [];
   for (const [start, length] of vocals.lines[0].phrases) {
     globalEvents.push({ tick: start, text: 'E "phrase_start"' }, { tick: start + length, text: 'E "phrase_end"' });

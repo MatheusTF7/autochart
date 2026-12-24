@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { t } from "../../../i18n/index.js";
-import { minNoteTicks, strokeSegments, stretchBounds, timingBounds } from "../../../lib/chart/lyrics.js";
+import { minNoteTicks, pitchDoubted, strokeSegments, stretchBounds, timingBounds, wordGuessed } from "../../../lib/chart/lyrics.js";
 import { drawStemWave } from "../../../highway/stemDraw.js";
 import { stemStyleFor, useStemStyles } from "../../../highway/stemStyle.js";
 import { loopMarkDragFor, loopMarkDragMove, loopMarkEdgeAt, loopMarkIndexAt, loopMarkPreview } from "../edit/rollFrame.js";
@@ -936,14 +936,15 @@ export default function VocalRoll({ ed, highwayRef, active, stem = null }) {
                     (lyric.talky ? " is-talky" : "") +
                     (empty ? " is-empty" : "") +
                     (outside ? " is-out" : "") +
-                    (raw[4] ? " is-guess" : "") +
+                    (wordGuessed(raw) ? " is-guess" : "") +
+                    (pitchDoubted(raw) ? " is-doubt" : "") +
                     (ed.pickedSet.has(index) ? " is-sel" : "") +
                     (erase?.has(index) ? " is-erase" : "") +
                     (dragging(index) ? " is-drag" : "") +
                     (drag?.index === index && drag.mode !== "move" ? " is-sizing" : "")
                   }
                   style={{ left, top: y(pitch) - height / 2, width: w, height }}
-                  title={`${lyric.slide ? t("Slide: type to give it its own word") : lyric.text || t("No word yet")}${pitch >= 0 ? ` · ${pitchName(pitch)}` : ""}`}
+                  title={`${lyric.slide ? t("Slide: type to give it its own word") : lyric.text || t("No word yet")}${pitch >= 0 ? ` · ${pitchName(pitch)}` : ""}${pitchDoubted(raw) ? ` · ${t("Pitch to check")}` : ""}`}
                   data-index={index}
                   onPointerDown={(e) => onNoteDown(e, index)}
                   onPointerMove={onNoteMove}

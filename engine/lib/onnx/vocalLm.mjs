@@ -51,6 +51,10 @@ const SOURCES = ["official", "custom", "timing"];
 // which the aligner can't read. Change the ja value to try another name.
 export const LM_PROMPT_LANGUAGE = { en: "English", es: "Spanish", pt: "Portuguese", ja: "Spanish" };
 export const LM_LANGUAGES = { en: "English", es: "Spanish", pt: "Portuguese" };
+// A pitch the model gave less than this share of its odds, among every pitch
+// the note could have had, is marked to check in the editor. Against official
+// charts, pitches above it were right 85% of the time and the rest about half.
+const SURE_PITCH = 0.9;
 const FALLBACK_TEMPERATURES = [0.2, 0.4, 0.6, 0.8, 1.0];
 
 export function isVocalLmModel(manifest) {
@@ -317,10 +321,20 @@ async function encodeSpeech(lm, clip) {
   return { frames: data, count: n };
 }
 
+// The odds the model gave the pitch it wrote: v (a note or slide token) among
+// the pitches of its kind.
+export function pitchOdds(logits, v) {
+  const base = isSlide(v) ? V.slide : V.note;
+  let total = 0;
+  for (let i = 0; i < N_PITCH; i += 1) total += Math.exp(logits[base + i] - logits[v]);
+  return 1 / total;
+}
+
 // Chart ids (from the first BEAT) -> notes [slot, length, pitch, kind,
 // phrase] and each note's text piece (null for slides): a note needs a POS,
-// a missing LEN means one beat, a note stops at the next.
-export function parseLmChart(ids, decode) {
+// a missing LEN means one beat, a note stops at the next. odds: the pitch
+// odds by position in ids; the notes then carry theirs as a 6th item.
+export function parseLmChart(ids, decode, odds = null) {
   const grid = [];
   const pieces = [];
   let b = -1;
@@ -354,11 +368,12 @@ export function parseLmChart(ids, decode) {
       const kind = v === V.onset ? "onset" : v === V.talky ? "talky" : isSlide(v) ? "slide" : "sung";
       const pitch = kind === "slide" ? PITCH_LO + v - V.slide : kind === "sung" ? PITCH_LO + v - V.note : 0;
       let length = kind === "onset" ? 0 : TICKS_PER_BEAT;
+      const sure = odds?.get(i);
       if (kind !== "onset" && i + 1 < ids.length && isLen(ids[i + 1] - FIRST_VOCAL)) {
         length = LEN_TICKS[ids[i + 1] - FIRST_VOCAL - V.len];
         i += 1;
       }
-      grid.push([b * TICKS_PER_BEAT + pos, length, pitch, kind, phrase]);
+      grid.push([b * TICKS_PER_BEAT + pos, length, pitch, kind, phrase, ...(sure == null ? [] : [sure])]);
       pieces.push(kind === "slide" ? null : " la");
       if (kind !== "slide") text = [];
       pos = null;
@@ -620,6 +635,7 @@ export async function writeVocalTake({
     const writeChart = async (temperature, sampler) => {
       live?.segment(si, "notes");
       const out = [];
+      const odds = new Map();
       let mode = "pre";
       let beat = b0;
       let lastPos = -1;
@@ -635,7 +651,7 @@ export async function writeVocalTake({
       const finish = () => {
         if (st !== start) disposePast(st.past);
         out.push(FIRST_VOCAL + V.end);
-        return out;
+        return { ids: out, odds };
       };
       for (let n = 0; n < stage.maxTokens; n += 1) {
         const t = forced.length ? forced.shift() : await decoder.choose(st, GRAMMAR[mode], { temperature, rng: sampler, lastPos });
@@ -659,6 +675,7 @@ export async function writeVocalTake({
           mode = "phrase";
         } else if (t >= FIRST_VOCAL && (isNote(v) || isSlide(v) || v === V.talky)) {
           mode = "head";
+          if (v !== V.talky) odds.set(out.length, pitchOdds(st.vocal, v));
         } else if (t >= FIRST_VOCAL && v === V.onset) {
           mode = "text0";
         } else if (t >= FIRST_VOCAL && isLen(v)) {
@@ -683,7 +700,7 @@ export async function writeVocalTake({
       const v = t - FIRST_VOCAL;
       return t >= FIRST_VOCAL && (v === V.onset || v === V.talky || isNote(v) || isSlide(v));
     });
-    let chartIds = await writeChart(0, null);
+    let { ids: chartIds, odds } = await writeChart(0, null);
     let chartFallback = 0;
     // one word is enough to write the notes again
     const hasWords = tokenizer.decode(lineIds).split(/\s+/).some((w) => /\p{L}/u.test(w));
@@ -691,8 +708,8 @@ export async function writeVocalTake({
       for (const temperature of FALLBACK_TEMPERATURES) {
         live?.segment(si, "retry-notes");
         const again = await writeChart(temperature, rng);
-        if (hasHead(again)) {
-          chartIds = again;
+        if (hasHead(again.ids)) {
+          ({ ids: chartIds, odds } = again);
           chartFallback = temperature;
           break;
         }
@@ -701,7 +718,7 @@ export async function writeVocalTake({
     disposePast(start.past);
     tokenCount += lineIds.length;
     trace?.({ index: si, system, prompt: ids, lineIds, chartIds, frames: speech.count });
-    return { lineIds, chartIds, linesFallback, chartFallback, seconds };
+    return { lineIds, chartIds, odds, linesFallback, chartFallback, seconds };
   };
 
   // The segments one after another; each ends where endSegment says
@@ -727,7 +744,7 @@ export async function writeVocalTake({
     const system = systemText(tokenizer, lyricWindow(cursor), written.slice(-2), stage.maxLyricsTokens);
     const seg = await writeSegment(si, b0, b1, system);
     const lines = lineTexts(seg.lineIds);
-    const raw = parseLmChart(seg.chartIds, (t) => tokenizer.decode(t));
+    const raw = parseLmChart(seg.chartIds, (t) => tokenizer.decode(t), seg.odds);
     live?.segment(si, "align");
     const end = await endSegment({
       aligner, y16, beatTimes, nBeats, b0, b1, lines, ownFrom, midline, language,
@@ -777,6 +794,10 @@ export async function writeVocalTake({
     take.grid[i][4] = false;
   }
   const unsure = [...new Set(checked.unsure.flatMap((word) => word.notes))];
+  // the notes whose pitch the model wasn't sure of; the odds have done their job
+  const unsurePitch = take.grid.flatMap((x, i) => ((x[3] === "sung" || x[3] === "slide") && x[5] < SURE_PITCH ? [i] : []));
+  take.grid = take.grid.map((x) => x.slice(0, 5));
+  if (unsurePitch.length) say(`vocal LM: ${unsurePitch.length} of ${take.grid.length} pitches to look at`);
   if (checked.fixed.length || checked.recut || unsure.length) {
     say(`vocal LM: words checked: ${checked.fixed.length} spelled as the lyrics, ${checked.recut} cut into other syllables, ${checked.unsure.length} to look at`);
   }
@@ -790,6 +811,7 @@ export async function writeVocalTake({
     lyrics: piecesToLyrics(take.pieces, kinds),
     pieces: take.pieces,
     unsure,
+    unsurePitch,
     words: { fixed: checked.fixed.length, recut: checked.recut, unsure: checked.unsure.length },
     segments: perSegment,
     language,

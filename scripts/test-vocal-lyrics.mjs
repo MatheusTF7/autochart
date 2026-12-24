@@ -12,7 +12,7 @@ import {
   parseLyrics, guessLanguage, syllabify, lineSyllables, phraseRanges, fitLyrics, lyricsText,
   setLyric, pushWords, deleteNote, deleteWithWords, placeNote, splitWord, pullWords, mergeNext, splitNote, setHold, setTalky, setPitch, clearGuesses, lineIssues,
   setTiming, timingBounds, joinNext, placeStroke, strokeSegments, cutNote, fitRest, stretchNote, stretchBounds,
-  lineWords, fitLine, joinBack, checkWords, timedLyricsVocals, timedLyricLines, matchedLyricsVocals,
+  lineWords, fitLine, joinBack, checkWords, timedLyricsVocals, timedLyricLines, matchedLyricsVocals, clearPitchDoubts,
 } from "../src/lib/chart/lyrics.js";
 import { lrcRows, lrcText, chipText, readTime, rowAtTime, rowStamp } from "../src/lib/chart/lrcRows.js";
 import { buildVocalTrack, plainLyric } from "../src/lib/chart/vocals.js";
@@ -27,7 +27,7 @@ import { vocalsFromGrid } from "../engine/lib/onnx/vocalTokens.mjs";
 import { endSegment, segmentAligner } from "../engine/lib/onnx/vocalAlign.mjs";
 import { installHost } from "../engine/lib/onnx/runtime.mjs";
 import { exportNotesFile } from "../shared/vocalsExport.js";
-import { LM_PROMPT_LANGUAGE } from "../engine/lib/onnx/vocalLm.mjs";
+import { LM_PROMPT_LANGUAGE, parseLmChart, pitchOdds } from "../engine/lib/onnx/vocalLm.mjs";
 
 const require = createRequire(import.meta.url);
 
@@ -60,7 +60,7 @@ function run(start, lyrics, pitch = 60) {
 // A bare chart for export checks.
 const CHART_FOR_LYRICS = "[Song]\n{\n  Resolution = 192\n}\n[SyncTrack]\n{\n  0 = B 120000\n}\n[Events]\n{\n}\n[ExpertSingle]\n{\n  0 = N 0 0\n}\n";
 const words = (v) => v.lines[0].notes.map((n) => n[3]);
-const marks = (v) => v.lines[0].notes.map((n) => (n[4] === 1 ? 1 : 0));
+const marks = (v) => v.lines[0].notes.map((n) => n[4] || 0);
 
 // --- parseLyrics ---------------------------------------------------------
 {
@@ -1021,6 +1021,30 @@ eq(LM_PROMPT_LANGUAGE.ja, "Spanish", "japanese is prompted as Spanish");
 
   const grid = [[0, 24, 60, "sung", true], [48, 24, 62, "sung", false]];
   eq(vocalsFromGrid(grid, { lyrics: ["a", "b"], unsure: [1] }).lines[0].notes.map((n) => n.length), [4, 5], "a word to look at is marked as a guess");
+  eq(marks(vocalsFromGrid(grid, { lyrics: ["a", "b"], unsure: [1], unsurePitch: [0, 1] })), [2, 3], "a pitch to look at has its own mark");
+
+  // the pitch mark (2) and the word mark (1) come and go apart
+  const both = vocals([[0, 192, 60, "a", 3], [192, 192, 62, "b", 2], [384, 192, 64, "c", 1]], [[0, 600]]);
+  eq(marks(setLyric(both, 0, "x")), [2, 2, 1], "typing a word leaves the pitch mark");
+  eq(marks(setPitch(both, 1, 63)), [3, 0, 1], "a new pitch clears it");
+  eq(marks(setTiming(both, 0, 0, 100, 61)), [1, 2, 1], "so does a drag to another pitch, and the word stays marked");
+  eq(marks(setTiming(both, 0, 0, 100, 60)), [3, 2, 1], "a drag in time keeps both");
+  eq(marks(clearGuesses(both, 0)), [2, 2, 0], "looks right is about the words");
+  eq(marks(clearPitchDoubts(both, [0, 1])), [1, 0, 1], "the pitch is right");
+  ok(clearPitchDoubts(both, [2]) === both, "nothing to clear gives the same vocals");
+  eq(marks(cutNote(both, 1, 288).vocals), [3, 2, 2, 1], "both halves of a cut note have its pitch");
+  eq(lineIssues(vocals([[0, 192, 60, "a", 2]], [[0, 200]])), [], "a pitch to check isn't a line to check");
+
+  // the odds a pitch had, carried by its note
+  const logits = new Float32Array(184);
+  logits[55 + 24] = 10;
+  ok(pitchOdds(logits, 55 + 24) > 0.99, "a clear pitch");
+  logits[55 + 25] = 10;
+  ok(Math.abs(pitchOdds(logits, 55 + 24) - 0.5) < 0.01, "two pitches as likely");
+  const id = (v) => 151705 + v;
+  const ids = [id(0), id(7), id(55 + 24), id(153), id(7 + 24), id(3), id(6)];
+  eq(parseLmChart(ids, () => " a", new Map([[2, 0.5]])).grid, [[0, 1, 60, "sung", false, 0.5], [24, 48, 0, "talky", false]], "a note keeps its odds");
+  eq(parseLmChart(ids, () => " a").grid[0].length, 5, "none asked for, none there");
 }
 
 // --- syllables the notes leave out (vocalAlign.mjs) --------------------------

@@ -405,6 +405,7 @@ export function VocalEditRail({ project, ed }) {
       </section>
 
       <LinesToCheck ed={ed} selectedLine={phrase?.index ?? -1} hasWords={hasWords} />
+      <PitchesToCheck ed={ed} />
     </aside>
   );
 }
@@ -597,6 +598,32 @@ function LinesToCheck({ ed, selectedLine, hasWords }) {
       ) : (
         <p className="insp-sub">{hasWords ? t("Every line has its words.") : t("Add lyrics to put words on the notes.")}</p>
       )}
+    </section>
+  );
+}
+
+// The notes whose pitch the model wasn't sure of, one after another. Takes
+// made before the model said so, and takes with none left, have no card.
+function PitchesToCheck({ ed }) {
+  if (!ed.pitchChecks.length) return null;
+  return (
+    <section className="insp-card vedit-check vedit-pitches">
+      <div className="insp-eyebrow">
+        {t("PITCHES TO CHECK")}
+        <span className="vedit-check-count">{ed.pitchChecks.length}</span>
+        <button className="insp-link vedit-next" onClick={ed.nextPitch} title={t("Next pitch to check")}>
+          {t("Next")} <I.chevRight />
+        </button>
+      </div>
+      <p className="insp-sub">{t("The model wasn't sure of these notes, the ones with a dashed outline. Listen, then move the note or keep it.")}</p>
+      <button
+        className="settings-secondary vedit-rest-btn"
+        onClick={ed.pitchRight}
+        disabled={!ed.pickedPitches.length}
+        title={t("Clear the mark on the selected notes and go to the next one")}
+      >
+        <I.check aria-hidden="true" /> {t("Pitch is right")}
+      </button>
     </section>
   );
 }

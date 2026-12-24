@@ -7,7 +7,8 @@
 // vocals.js); only the lead line is ever changed.
 //
 // A note is [tick, length, pitch, lyric], with an optional 5th item: 1 when
-// the fitter had to guess there. Every function takes a vocals object and
+// the fitter had to guess its word, 2 when the model wasn't sure of its pitch
+// (3 for both). An edit to one drops its mark and leaves the other. Every function takes a vocals object and
 // returns a new one; one that changes nothing returns the same object.
 
 import { buildTempoMap } from "./tempoMap.js";
@@ -274,10 +275,19 @@ const isFree = (lyric) => lyric.trim() === "" || lyric.trim() === "+";
 const isTalky = (lyric) => Boolean(getLyricFlags(lyric) & LyricSymbolFlags.NonPitched);
 const hasWord = (lyric) => plainLyric(lyric).replace(/\s+/g, "") !== "";
 
+const WORD_GUESS = 1;
+const PITCH_DOUBT = 2;
+export const wordGuessed = (note) => Boolean(note[4] & WORD_GUESS);
+export const pitchDoubted = (note) => Boolean(note[4] & PITCH_DOUBT);
+
+function setMarks(note, bits) {
+  if (bits) note[4] = bits;
+  else if (note.length > 4) note.length = 4;
+}
+
 function put(note, lyric, guess = false) {
   note[3] = lyric;
-  if (guess) note[4] = 1;
-  else if (note.length > 4) note.length = 4;
+  setMarks(note, (guess ? WORD_GUESS : 0) | (note[4] & PITCH_DOUBT));
 }
 
 const rangeAt = (ranges, i) => ranges.find((r) => i >= r.first && i <= r.last) || null;
@@ -461,7 +471,7 @@ function fitPhrase(notes, range, syllables, resolution, keepSlide = null) {
   // again, so fitting twice gives the same words as fitting once.
   // `keepSlide` (when given) says which slides came with the take; the rest,
   // left by edits, are open too.
-  const kept = (i) => isSlide(lyricOf(notes[i])) && !notes[i][4] && (!keepSlide || keepSlide(i));
+  const kept = (i) => isSlide(lyricOf(notes[i])) && !wordGuessed(notes[i]) && (!keepSlide || keepSlide(i));
   for (let i = range.first; i <= range.last; i += 1) {
     const lyric = lyricOf(notes[i]);
     talky.set(i, isTalky(lyric));
@@ -562,7 +572,7 @@ function readLines(text, lang, readings = null) {
 // positions in `ranges` that needed a guess or whose counts didn't match.
 function fitOnto(vocals, notes, ranges, lyricLines, timed, keepSlide = null) {
   const resolution = vocals.resolution || 192;
-  const kept = (i) => isSlide(lyricOf(notes[i])) && !notes[i][4] && (!keepSlide || keepSlide(i));
+  const kept = (i) => isSlide(lyricOf(notes[i])) && !wordGuessed(notes[i]) && (!keepSlide || keepSlide(i));
   for (const r of ranges) {
     r.slotCount = 0;
     for (let i = r.first; i <= r.last; i += 1) if (!kept(i)) r.slotCount += 1;
@@ -586,7 +596,7 @@ function fitOnto(vocals, notes, ranges, lyricLines, timed, keepSlide = null) {
   ranges.forEach((r, j) => {
     const mismatch = fitPhrase(notes, r, perPhrase[j] || [], resolution, keepSlide);
     let guessed = false;
-    for (let i = r.first; i <= r.last; i += 1) if (notes[i][4] === 1) guessed = true;
+    for (let i = r.first; i <= r.last; i += 1) if (wordGuessed(notes[i])) guessed = true;
     if (mismatch || guessed) flagged.push(j);
   });
   return flagged;
@@ -844,7 +854,7 @@ export function checkWords(vocals, text, { lang } = {}) {
     }
     next = piece;
   }
-  for (const word of checked.unsure) for (const i of word.notes) notes[i][4] = 1;
+  for (const word of checked.unsure) for (const i of word.notes) setMarks(notes[i], notes[i][4] | WORD_GUESS);
   return { vocals: finish(vocals, ctx), fixed: checked.fixed.length, recut: checked.recut, unsure: checked.unsure.length };
 }
 
@@ -910,11 +920,11 @@ export function fitLine(vocals, phraseIndex, text, { lang } = {}) {
   let last = -1;
   for (let i = r.first; i <= r.last; i += 1) {
     const now = lyricOf(notes[i]);
-    if (/=$/.test(old[i]) && /-$/.test(now) && plain(old[i]) === plain(now)) put(notes[i], old[i], notes[i][4] === 1);
+    if (/=$/.test(old[i]) && /-$/.test(now) && plain(old[i]) === plain(now)) put(notes[i], old[i], wordGuessed(notes[i]));
     if (!isSlide(now) && hasWord(now)) last = i;
   }
   if (last >= 0 && JOIN_FLAGS & getLyricFlags(old[last]) && !(JOIN_FLAGS & getLyricFlags(lyricOf(notes[last])))) {
-    put(notes[last], lyricOf(notes[last]) + (/=$/.test(old[last]) ? "=" : "-"), notes[last][4] === 1);
+    put(notes[last], lyricOf(notes[last]) + (/=$/.test(old[last]) ? "=" : "-"), wordGuessed(notes[last]));
   }
   return { vocals: finish(vocals, ctx), mismatch };
 }
@@ -1053,7 +1063,7 @@ export function pullWords(vocals, noteIndex, { mark = true } = {}) {
   for (let i = noteIndex; i <= r.last; i += 1) units.push(at(i));
   const crowded = at(r.last);
   const cut = crowded.lastIndexOf("§");
-  if (notes[r.last][4] && cut > 0) units.splice(units.length - 1, 1, crowded.slice(0, cut), crowded.slice(cut + 1));
+  if (wordGuessed(notes[r.last]) && cut > 0) units.splice(units.length - 1, 1, crowded.slice(0, cut), crowded.slice(cut + 1));
   const target = back ? back.last : noteIndex - 1;
   const { lyric, joined } = joinOnto(lyricOf(notes[target]), units[0]);
   put(notes[target], lyric, joined && mark);
@@ -1225,7 +1235,11 @@ export function setTiming(vocals, noteIndex, tick, length, pitch = null) {
   const start = Math.max(min, Math.min(max - len, Math.round(tick)));
   note[0] = start;
   note[1] = len;
-  if (pitch != null && Number.isFinite(Number(pitch))) note[2] = Math.min(PITCH_MAX, Math.max(PITCH_MIN, Math.round(Number(pitch))));
+  if (pitch != null && Number.isFinite(Number(pitch))) {
+    const was = note[2];
+    note[2] = Math.min(PITCH_MAX, Math.max(PITCH_MIN, Math.round(Number(pitch))));
+    if (note[2] !== was) setMarks(note, note[4] & WORD_GUESS);
+  }
   let phrases = ctx.line.phrases;
   if (mark >= 0) {
     const [from, size] = marks[mark];
@@ -1289,7 +1303,7 @@ export function joinNext(vocals, noteIndex) {
   if (!r) return vocals;
   const { notes } = ctx;
   let k = noteIndex;
-  const joined = (x, y) => isSlide(lyricOf(y)) && !y[4] && y[2] !== x[2];
+  const joined = (x, y) => isSlide(lyricOf(y)) && !wordGuessed(y) && y[2] !== x[2];
   while (k < r.last && joined(notes[k], notes[k + 1])) k += 1;
   if (k >= r.last) return vocals;
   const a = notes[k];
@@ -1435,7 +1449,7 @@ export function cutNote(vocals, noteIndex, tick) {
   if (at - note[0] < shortest || note[0] + note[1] - at < shortest) return { vocals, index: -1 };
   const end = note[0] + note[1];
   note[1] = at - note[0];
-  ctx.notes.splice(noteIndex + 1, 0, [at, end - at, note[2], ""]);
+  ctx.notes.splice(noteIndex + 1, 0, [at, end - at, note[2], "", ...(pitchDoubted(note) ? [PITCH_DOUBT] : [])]);
   return { vocals: withNotes(vocals, ctx.li, ctx.notes), index: noteIndex + 1 };
 }
 
@@ -1579,12 +1593,20 @@ export function stretchNote(vocals, noteIndex, tick, length) {
   return { ...vocals, lines: vocals.lines.map((line, i) => (i === ctx.li ? { ...line, notes, phrases } : line)) };
 }
 
-// "Looks right": drop the guess marks in one phrase.
+// "Looks right": drop the word guess marks in one phrase.
 export function clearGuesses(vocals, phraseIndex) {
   const ctx = context(vocals);
   const r = ctx?.ranges[phraseIndex];
   if (!r) return vocals;
-  for (let i = r.first; i <= r.last; i += 1) if (ctx.notes[i].length > 4) ctx.notes[i].length = 4;
+  for (let i = r.first; i <= r.last; i += 1) setMarks(ctx.notes[i], ctx.notes[i][4] & PITCH_DOUBT);
+  return finish(vocals, ctx);
+}
+
+// The pitch is right: drop the pitch marks of these notes.
+export function clearPitchDoubts(vocals, indices) {
+  const ctx = context(vocals);
+  if (!ctx) return vocals;
+  for (const i of indices) if (ctx.notes[i]) setMarks(ctx.notes[i], ctx.notes[i][4] & WORD_GUESS);
   return finish(vocals, ctx);
 }
 
@@ -1612,7 +1634,7 @@ export function lineIssues(vocals) {
     for (let i = r.first; i <= r.last; i += 1) {
       const lyric = lyricOf(notes[i]);
       if (lyric.trim() === "" && !isTalky(lyric)) missing.push(i);
-      if (notes[i][4] === 1) guessed.push(i);
+      if (wordGuessed(notes[i])) guessed.push(i);
     }
     if (missing.length) issues.push({ phrase: j, first: missing[0], last: missing[missing.length - 1], kind: "missing" });
     else if (guessed.length) issues.push({ phrase: j, first: guessed[0], last: guessed[guessed.length - 1], kind: "guessed" });

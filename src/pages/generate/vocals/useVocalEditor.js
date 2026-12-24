@@ -6,12 +6,14 @@ import { applyLyricScript, isJapaneseText } from "../../../../shared/jaLyrics.js
 import {
   checkWords,
   clearGuesses,
+  clearPitchDoubts,
   fitLyrics,
   fitLine,
   fitRest,
   joinBack,
   joinNext,
   lineIssues,
+  pitchDoubted,
   lineWords,
   lyricsText,
   mergeNext,
@@ -171,6 +173,8 @@ export default function useVocalEditor(project, parts, highwayRef, active) {
   const notes = useMemo(() => [...(doc?.lines?.find((line) => line.id === "lead")?.notes || doc?.lines?.[0]?.notes || [])].sort((a, b) => a[0] - b[0]), [doc]);
   const phrases = useMemo(() => (doc ? phraseRanges(doc) : []), [doc]);
   const issues = useMemo(() => (doc ? lineIssues(doc) : []), [doc]);
+  // The notes whose pitch the model wasn't sure of.
+  const pitchChecks = useMemo(() => notes.flatMap((note, i) => (pitchDoubted(note) ? [i] : [])), [notes]);
   const phraseOf = useCallback(
     (index) => phrases.find((phrase) => index >= phrase.first && index <= phrase.last) || null,
     [phrases]
@@ -898,6 +902,20 @@ export default function useVocalEditor(project, parts, highwayRef, active) {
     select(issue.first, { reveal: true });
   }, [issues, selected, select]);
 
+  // The next pitch to check, and "it's right": the picked notes' marks go and
+  // the next one is picked.
+  const nextPitch = useCallback(() => {
+    if (!pitchChecks.length) return;
+    select(pitchChecks.find((index) => index > (selected ?? -1)) ?? pitchChecks[0], { reveal: true });
+  }, [pitchChecks, selected, select]);
+  const pickedPitches = useMemo(() => pitchChecks.filter((index) => pickedSet.has(index)), [pitchChecks, pickedSet]);
+  const pitchRight = useCallback(() => {
+    if (!pickedPitches.length || !apply((d) => clearPitchDoubts(d, pickedPitches))) return;
+    const rest = pitchChecks.filter((index) => !pickedSet.has(index));
+    const last = pickedPitches[pickedPitches.length - 1];
+    if (rest.length) select(rest.find((index) => index > last) ?? rest[0], { reveal: true });
+  }, [pickedPitches, pitchChecks, pickedSet, apply, select]);
+
   // [ and ] go to the previous or next line; a press just after a line
   // starts goes back past it, like a music player's back.
   const jumpLine = useCallback((dir) => {
@@ -1071,6 +1089,10 @@ export default function useVocalEditor(project, parts, highwayRef, active) {
     notes,
     phrases,
     issues,
+    pitchChecks,
+    pickedPitches,
+    nextPitch,
+    pitchRight,
     wordedLines,
     phraseOf,
     playheadLine,
