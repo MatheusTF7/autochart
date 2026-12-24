@@ -75,7 +75,9 @@ import {
 } from "../../services/finalChart.js";
 import {
   alignLyrics,
+  canHearPitch,
   canSplitSingers,
+  hearPitch,
   splitSingers,
   exportChart,
   cancelGeneration,
@@ -1131,6 +1133,9 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
   useEffect(() => subscribeVoices(setVoicesPick), []);
   const [singerSplitRun, setSingerSplitRun] = useState(null);
   const singerSplitJobRef = useRef(null);
+  // The vocals editor's octave check in flight: { jobId, takeId, done, total }.
+  const [octaveRun, setOctaveRun] = useState(null);
+  const octaveJobRef = useRef(null);
   // Whether the single-take preview is audibly playing right now. A ref, not
   // state: it's only read at generate time to decide whether the live board
   // may take over the stage — starting a generation must not interrupt a
@@ -4424,6 +4429,15 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
     return "";
   };
 
+  // The vocal a vocals take was made from: SW's when the take used it and the
+  // tool is still ready, else what the vocals console would run now.
+  const takeSeparation = (take) => {
+    const status = stemhqStatusNow();
+    return stemhqReady(status) && take?.settings?.generation?.separation === STEMHQ
+      ? STEMHQ
+      : runSeparation({ part: "vocals", generator: partGenerators.vocals, status, picked: separationPicks.vocals });
+  };
+
   // Duets: splits a vocals take by singer (the speaker model hears each of its
   // phrases on the song's vocal) and saves a take a singer (saveSingerTakes).
   // Resolves with the take, or null when it didn't run.
@@ -4440,12 +4454,7 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
       return null;
     }
     const jobId = crypto.randomUUID();
-    // The vocal the take was made from: SW's when the take used it and the
-    // tool is still ready, else what the vocals console would run now.
-    const status = stemhqStatusNow();
-    const separation = stemhqReady(status) && take?.settings?.generation?.separation === STEMHQ
-      ? STEMHQ
-      : runSeparation({ part: "vocals", generator: partGenerators.vocals, status, picked: separationPicks.vocals });
+    const separation = takeSeparation(take);
     setSingerSplitRun({ jobId, songId: runSongId, takeId: take.id, done: 0, total: phrases.length });
     setStatusMsg(t("Splitting {take} by singer…", { take: take.name }));
     const unsubscribe = subscribeGenerationEvents((event) => {
@@ -4499,6 +4508,62 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
     }
   };
   const cancelSingerSplit = () => singerSplitJobRef.current?.cancel();
+
+  // The vocals editor's Fix octaves: what keeps it from running here, or "".
+  const octaveFixBlocked = () => {
+    const vocalsGenerator = partGenerators.vocals;
+    if (modelsLoading) return t("Checking models…");
+    if (!canHearPitch()) return t("Fixing octaves needs the desktop app.");
+    if (!vocalsGenerator || (vocalsGenerator.setup && !vocalsGenerator.setup.ready)) return t("Needs Vocals Small or Large. Get it in Settings.");
+    if (!importedSong?.audioSource && !importedSong?.audioFile) return t("Choose a media file first.");
+    return "";
+  };
+  // The pitch sung over each span (seconds, the song's clock) of a take, on
+  // the vocal it was made from. Resolves with the pitches, or null when it was
+  // stopped; throws a message to show when it fails.
+  const hearTakePitch = async ({ take, spans }) => {
+    const blocked = octaveFixBlocked();
+    if (blocked) throw new Error(blocked);
+    const jobId = crypto.randomUUID();
+    const separation = takeSeparation(take);
+    setOctaveRun({ jobId, takeId: take.id, done: 0, total: 0 });
+    const unsubscribe = subscribeGenerationEvents((event) => {
+      if (event?.jobId !== jobId || event.type !== "pitch_progress") return;
+      setOctaveRun((run) => (run?.jobId === jobId ? { ...run, done: event.done, total: event.total } : run));
+    });
+    let canceled = false;
+    octaveJobRef.current = {
+      jobId,
+      cancel: () => {
+        canceled = true;
+        void cancelGeneration(jobId);
+      },
+    };
+    try {
+      const result = await hearPitch({
+        jobId,
+        generatorId: partGenerators.vocals.id,
+        audioSource: importedSong.audioSource,
+        audioFile: importedSong.audioFile,
+        separation: separation === STEMHQ ? { backend: STEMHQ } : undefined,
+        metadata: { title: details.title, artist: details.artist },
+        spans,
+      });
+      if (canceled || result.status === "canceled") return null;
+      const pitches = result.voicePitch?.pitches || [];
+      if (pitches.length !== spans.length) throw new Error(t("Checking the octaves failed. Try again."));
+      return pitches;
+    } catch (err) {
+      if (canceled) return null;
+      throw new Error(engineFailureMessage(err, t("Checking the octaves failed. Try again.")));
+    } finally {
+      unsubscribe();
+      if (octaveJobRef.current?.jobId === jobId) octaveJobRef.current = null;
+      setOctaveRun((run) => (run?.jobId === jobId ? null : run));
+    }
+  };
+  const cancelOctaveFix = () => octaveJobRef.current?.cancel();
+
   // The vocals console's singer pick, and what it can do here.
   const voicesFor = () => {
     const pack = singerSplitPack(setupStatus?.scan);
@@ -4921,6 +4986,10 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
     singerSplitRun,
     cancelSingerSplit,
     singerSplitBlocked,
+    octaveRun,
+    octaveFixBlocked,
+    hearTakePitch,
+    cancelOctaveFix,
     selectSeparation,
     stemhqStatus,
     partInpaints: (part) => partCanInpaint(generators, part),

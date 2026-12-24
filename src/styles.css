@@ -9166,7 +9166,7 @@ html.is-dragging-take * { cursor: grabbing !important; }
 .vedit-rest-btn { width: 100%; justify-content: center; }
 .vedit-rest-btn svg { width: 14px; height: 14px; }
 /* Duets: the singers card (who sings the line, or the split). */
-.vedit-singers { display: flex; flex-direction: column; gap: 8px; }
+.vedit-singers, .vedit-octaves { display: flex; flex-direction: column; gap: 8px; }
 .vedit-singers-sum { margin: 0; color: var(--text-dim); font-size: var(--fs-xs); font-weight: 600; }
 .vedit-singers-pick { width: 100%; }
 .vedit-singers-note { color: var(--text-faint); font-size: var(--fs-xs); line-height: 1.35; }

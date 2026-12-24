@@ -26,5 +26,6 @@ module.exports = {
   ...require("./resample.mjs"),
   ...require("./songMap.mjs"),
   ...require("./singerSplit.mjs"),
+  ...require("./voicePitch.mjs"),
   ...require("./pipeline.mjs"),
 };

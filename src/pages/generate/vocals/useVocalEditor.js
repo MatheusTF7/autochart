@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { buildVocalTrack } from "../../../lib/chart/vocals.js";
 import { lineSpan, moveSingerLine, singerGroup, singersOfSpan } from "../../../../shared/duet.js";
+import { versionLeadInMs } from "../../../../shared/projectFile.js";
 import { stripRichTextTags } from "../../../lib/play/yarg/utility/richTextUtils.js";
 import { applyLyricScript, isJapaneseText } from "../../../../shared/jaLyrics.js";
 import {
   checkWords,
+  fixOctaves,
+  sungSpans,
   clearGuesses,
   clearPitchDoubts,
   fitLyrics,
@@ -887,6 +890,40 @@ export default function useVocalEditor(project, parts, highwayRef, active) {
     setTimeout(() => setCheckNotice(said + look), 0);
   }, [take, vocals.takes, songLyrics, project.songParts, apply]);
 
+  // Runs of notes an octave from where the voice sings them, moved there. The
+  // voice is measured by the engine; if the take is edited meanwhile, the
+  // answer no longer fits its notes and nothing moves.
+  // What it said, about the notes as it left them: gone once they change.
+  const [octaveSaid, setOctaveSaid] = useState({ doc: null, text: "" });
+  const octaveNotice = octaveSaid.doc === doc ? octaveSaid.text : "";
+  const applyRef = useRef(apply);
+  applyRef.current = apply;
+  const hearTakePitch = project.hearTakePitch;
+  const checkOctaves = useCallback(async () => {
+    const before = sessionRef.current.doc;
+    if (!before || !take || !hearTakePitch) return;
+    setOctaveSaid({ doc: null, text: "" });
+    let said = "";
+    try {
+      const heard = await hearTakePitch({ take, spans: sungSpans(before, { leadInMs: versionLeadInMs(take) }).spans });
+      if (!heard) said = t("Stopped.");
+      else if (sessionRef.current.doc !== before) said = t("The take changed while it was checked. Try again.");
+      else {
+        let result = null;
+        applyRef.current((d) => {
+          result = fixOctaves(d, heard);
+          return result.vocals;
+        });
+        said = result?.notes
+          ? tn(result.notes, "{count} note moved by an octave.", "{count} notes moved by an octave.")
+          : t("No octaves to fix.");
+      }
+    } catch (err) {
+      said = err.message;
+    }
+    setOctaveSaid({ doc: sessionRef.current.doc, text: said });
+  }, [take, hearTakePitch]);
+
   // A line's words as text, and a line typed as text.
   const lineText = useCallback((index) => (doc ? lineWords(doc, index) : ""), [doc]);
   const setLineText = useCallback((index, text) => {
@@ -1138,6 +1175,8 @@ export default function useVocalEditor(project, parts, highwayRef, active) {
     checkTakeWords,
     canCheckWords: wordedLines > 0 && !japanese,
     checkNotice,
+    checkOctaves,
+    octaveNotice,
     lineText,
     setLineText,
     canFitRest: Boolean(lyricsSource.trim()),

@@ -8,8 +8,9 @@
 //
 // A note is [tick, length, pitch, lyric], with an optional 5th item: 1 when
 // the fitter had to guess its word, 2 when the model wasn't sure of its pitch
-// (3 for both). An edit to one drops its mark and leaves the other. Every function takes a vocals object and
-// returns a new one; one that changes nothing returns the same object.
+// (3 for both). An edit to one drops its mark and leaves the other. Every
+// function takes a vocals object and returns a new one; one that changes
+// nothing returns the same object.
 
 import { buildTempoMap } from "./tempoMap.js";
 import { VOCALS_FORMAT, plainLyric } from "./vocals.js";
@@ -17,6 +18,8 @@ import { getLyricFlags, LyricSymbolFlags } from "../play/yarg/chart/tracks/lyric
 import { isJapaneseText } from "../../../shared/jaLyrics.js";
 import { syllabify } from "../../../shared/syllables.js";
 import { fixWords } from "../../../shared/lyricFix.js";
+import { octaveRuns } from "../../../shared/octaveFix.js";
+import { vocalsTimeOf } from "../../../shared/duet.js";
 import { vocalStarPowerForLine } from "../../../shared/starPowerRules.js";
 
 const PITCH_MIN = 36;
@@ -1188,6 +1191,44 @@ export function setPitch(vocals, noteIndex, pitch) {
   note[2] = Math.min(PITCH_MAX, Math.max(PITCH_MIN, value));
   if (note.length > 4) note.length = 4;
   return finish(vocals, ctx);
+}
+
+// The sung notes of the lead line (indices), and each one's span in seconds on
+// the song's clock (leadInMs: the take's lead-in, taken off). Spoken notes
+// have no pitch to check.
+export function sungSpans(vocals, { leadInMs = 0 } = {}) {
+  const ctx = context(vocals);
+  if (!ctx) return { indices: [], spans: [] };
+  const timeOf = vocalsTimeOf(vocals);
+  const shift = (Number(leadInMs) || 0) / 1000;
+  const indices = ctx.notes.flatMap((note, i) => (note[2] >= PITCH_MIN && !isTalky(lyricOf(note)) ? [i] : []));
+  return {
+    indices,
+    spans: indices.map((i) => {
+      const [tick, length] = ctx.notes[i];
+      return { start: timeOf(tick) - shift, end: timeOf(tick + length) - shift };
+    }),
+  };
+}
+
+// The runs of notes written an octave from where the voice sings them, moved
+// (shared/octaveFix.js). heard: the sung pitch over each of sungSpans' spans,
+// null where it couldn't be told. Returns { vocals, runs, notes } (how many).
+export function fixOctaves(vocals, heard) {
+  const ctx = context(vocals);
+  const { indices, spans } = sungSpans(vocals);
+  if (!ctx || heard?.length !== indices.length) return { vocals, runs: 0, notes: 0 };
+  const runs = octaveRuns(indices.map((index, k) => ({ ...spans[k], pitch: ctx.notes[index][2], heard: heard[k] })));
+  let moved = 0;
+  for (const run of runs) {
+    for (const k of run.notes) {
+      const note = ctx.notes[indices[k]];
+      note[2] += 12 * run.octaves;
+      setMarks(note, note[4] & WORD_GUESS);
+      moved += 1;
+    }
+  }
+  return { vocals: finish(vocals, ctx), runs: runs.length, notes: moved };
 }
 
 // ---------------------------------------------------------------------------

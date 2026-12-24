@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import {
+  fixOctaves, sungSpans,
   parseLyrics, guessLanguage, syllabify, lineSyllables, phraseRanges, fitLyrics, lyricsText,
   setLyric, pushWords, deleteNote, deleteWithWords, placeNote, splitWord, pullWords, mergeNext, splitNote, setHold, setTalky, setPitch, clearGuesses, lineIssues,
   setTiming, timingBounds, joinNext, placeStroke, strokeSegments, cutNote, fitRest, stretchNote, stretchBounds,
@@ -27,6 +28,8 @@ import { vocalsFromGrid } from "../engine/lib/onnx/vocalTokens.mjs";
 import { endSegment, segmentAligner } from "../engine/lib/onnx/vocalAlign.mjs";
 import { installHost } from "../engine/lib/onnx/runtime.mjs";
 import { exportNotesFile } from "../shared/vocalsExport.js";
+import { PITCH_RATE, spanPitches, voicePitch } from "../engine/lib/onnx/voicePitch.mjs";
+import { octaveRuns } from "../shared/octaveFix.js";
 import { LM_PROMPT_LANGUAGE, parseLmChart, pitchOdds, settleTextless } from "../engine/lib/onnx/vocalLm.mjs";
 
 const require = createRequire(import.meta.url);
@@ -1055,6 +1058,51 @@ eq(LM_PROMPT_LANGUAGE.ja, "Spanish", "japanese is prompted as Spanish");
   eq(settleTextless(row, [" teu", null, null, null, null, " hey", null], row.map((x) => x[0] / 96)), [0, 1, 4, 5], "a spoken note with no word goes");
   eq(row[1], [6, 6, 61, "slide", false], "a sung one is a slide at its own pitch");
   eq(row[5][3], "talky", "a spoken word stays");
+}
+
+// --- stretches an octave off (voicePitch.mjs, octaveFix.js) -------------------
+{
+  // a voice of a few harmonics: 60, silence, then 72 gliding to 74
+  const wave = new Float32Array(PITCH_RATE * 3);
+  let phase = 0;
+  for (let i = 0; i < wave.length; i += 1) {
+    const sec = i / PITCH_RATE;
+    const midi = sec < 1 ? 60 : sec < 2.5 ? 72 : 74;
+    phase += (2 * Math.PI * 440 * 2 ** ((midi - 69) / 12)) / PITCH_RATE;
+    if (sec >= 1 && sec < 1.5) continue;
+    wave[i] = 0.2 * Math.sin(phase) + 0.15 * Math.sin(2 * phase) + 0.1 * Math.sin(3 * phase);
+  }
+  const heard = spanPitches(await voicePitch(wave), [{ start: 0.1, end: 0.9 }, { start: 1.1, end: 1.4 }, { start: 1.6, end: 2.4 }, { start: 2.6, end: 2.9 }]);
+  eq(heard.map((pitch) => pitch == null ? null : Math.round(pitch)), [60, null, 72, 74], "the pitch of each span, and silence is none");
+
+  const run = (pitches, sung) => octaveRuns(pitches.map((pitch, i) => ({ start: i * 0.5, end: i * 0.5 + 0.4, pitch, heard: sung[i] })));
+  const moved = (pitches, sung) => run(pitches, sung).map(({ octaves, notes }) => [octaves, notes]);
+  const line = [64, 65, 67, 65, 64, 62, 64, 64];
+  const low = line.map((pitch, i) => (i >= 2 && i < 6 ? pitch - 12 : pitch));
+  eq(moved(low, line), [[1, [2, 3, 4, 5]]], "four low notes go up");
+  eq(moved(line, line), [], "a take in its place stays");
+  eq(moved(line.map((pitch, i) => (i >= 2 && i < 5 ? pitch - 12 : pitch)), line), [], "three are too few");
+  eq(moved(low, line.map((pitch, i) => (i === 3 ? null : pitch))), [], "three heard aren't four");
+  eq(moved(line.map((pitch, i) => (i < 6 ? pitch - 12 : pitch)), line.map((pitch, i) => (i === 3 ? null : pitch))), [[1, [0, 1, 2, 3, 4, 5]]], "one not heard goes along with the rest");
+  const high = line.map((pitch, i) => (i >= 2 && i < 6 ? pitch + 12 : pitch));
+  eq(moved(high, line), [[-1, [2, 3, 4, 5]]], "a high run that jumps comes down");
+  eq(moved(line, line.map((pitch, i) => (i >= 2 && i < 6 ? pitch - 12 : pitch))), [], "one that would jump doesn't");
+  eq(moved(low, line.map((pitch) => pitch + 0.4)), [[1, [2, 3, 4, 5]]], "a song tuned off concert pitch");
+  eq(moved(line.map(() => 40), line.map(() => 28)), [], "never out of range");
+
+  // over a take: spoken notes left out, the pitch mark dropped, the word mark kept
+  const doc = {
+    format: 1, source: "model", resolution: 192, offset: 0, sync: { bpms: [{ tick: 0, bpm: 120 }], timeSignatures: [] },
+    lines: [{ id: "lead", percussion: [], star: [], phrases: [[0, 1200]], notes: [[0, 96, 52, "a", 3], [192, 96, 53, "b"], [384, 96, 60, "c#"], [576, 96, 55, "d"], [768, 96, 53, "e", 2]] }],
+  };
+  const { indices, spans } = sungSpans(doc, { leadInMs: -1000 });
+  eq(indices, [0, 1, 3, 4], "spoken notes have no pitch to check");
+  eq(spans[1], { start: 1.5, end: 1.75 }, "on the song's clock");
+  const fixed = fixOctaves(doc, [64, 65, 67, 65]);
+  eq([fixed.runs, fixed.notes], [1, 4], "what moved");
+  eq(fixed.vocals.lines[0].notes, [[0, 96, 64, "a", 1], [192, 96, 65, "b"], [384, 96, 60, "c#"], [576, 96, 67, "d"], [768, 96, 65, "e"]], "only the pitches");
+  ok(fixOctaves(doc, [52, 53, 55, 53]).vocals === doc, "nothing to move, the same take");
+  ok(fixOctaves(doc, [64]).vocals === doc, "an answer for other notes moves nothing");
 }
 
 // --- syllables the notes leave out (vocalAlign.mjs) --------------------------

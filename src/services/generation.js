@@ -340,6 +340,34 @@ async function startSingerSplit(input) {
   });
 }
 
+export function canHearPitch() {
+  return Boolean(hasElectronEngine() && electronEngine()?.voicePitch);
+}
+
+/**
+ * The pitch the voice sings over each span of a song, measured on its
+ * separated vocal (the vocals editor's Fix octaves). Nothing is saved.
+ * @param {{ audioSource: object, audioFile?: Blob, generatorId: string, separation?: object, spans: { start: number, end: number }[], jobId?: string }} input
+ * @returns {Promise<{ jobId: string, status: string, voicePitch?: { pitches: (number|null)[] } }>}
+ */
+export async function hearPitch(input) {
+  if (!canHearPitch()) throw new Error("Fixing octaves requires the Electron app.");
+  return projectTurn(input.jobId, async () => {
+    const audio = await audioPayloadFromInput(input);
+    return electronEngine().voicePitch({
+      jobId: input.jobId,
+      generatorId: input.generatorId,
+      audio,
+      // The spans are on the song's own clock: no lead-in.
+      sourceTransform: null,
+      ...(input.separation ? { separation: input.separation } : {}),
+      metadata: input.metadata,
+      title: input.metadata?.title,
+      voicePitch: { spans: input.spans },
+    });
+  });
+}
+
 export async function prepareDemucs(input) {
   if (!hasElectronEngine() || !electronEngine()?.prepareDemucs) {
     throw new Error("Demucs separation requires the Electron app.");

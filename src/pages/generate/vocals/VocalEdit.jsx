@@ -406,7 +406,34 @@ export function VocalEditRail({ project, ed }) {
 
       <LinesToCheck ed={ed} selectedLine={phrase?.index ?? -1} hasWords={hasWords} />
       <PitchesToCheck ed={ed} />
+      <OctavesCard project={project} ed={ed} />
     </aside>
+  );
+}
+
+// Whole stretches written an octave off (shared/octaveFix.js): the engine
+// measures the voice and the notes go where it sings, as one undoable edit.
+function OctavesCard({ project, ed }) {
+  if (!ed.take || !ed.notes.some((note) => note[2] >= 0)) return null;
+  const run = project.octaveRun;
+  const blocked = project.octaveFixBlocked ? project.octaveFixBlocked() : t("Fixing octaves needs the desktop app.");
+  const share = run?.total ? Math.round((100 * run.done) / run.total) : 0;
+  return (
+    <section className="insp-card vedit-octaves">
+      <div className="insp-eyebrow">{t("OCTAVES")}</div>
+      <button
+        className="settings-secondary vedit-rest-btn"
+        onClick={() => (run ? project.cancelOctaveFix() : ed.checkOctaves())}
+        disabled={!run && Boolean(blocked)}
+        title={blocked || t("Listen to the voice and move the stretches written an octave too low or too high to where they're sung. Single notes stay as they are.")}
+      >
+        {run
+          ? run.total ? t("Listening… {percent}% (stop)", { percent: share }) : t("Listening… (stop)")
+          : t("Fix octaves")}
+      </button>
+      {blocked && !run && <small className="vedit-singers-note">{blocked}</small>}
+      {ed.octaveNotice && !run && <p className="vedit-singers-note" role="status">{ed.octaveNotice}</p>}
+    </section>
   );
 }
 

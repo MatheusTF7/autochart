@@ -1806,6 +1806,25 @@ function registerIpcHandlers() {
     )
   );
 
+  // The vocals editor's Fix octaves: the pitch sung over each note of a take.
+  // Nothing is saved here; the editor moves the notes.
+  ipcMain.handle("engine:voicePitch", (event, payload) =>
+    runEngineCommand(
+      event,
+      payload,
+      {
+        command: "voice-pitch",
+        requireGeneratorId: true,
+        fallbackError: "Checking the octaves failed.",
+        beforeResolve: (raw) => {
+          if (!raw?.voicePitch) throw new Error("An octave check needs the take's notes.");
+        },
+      },
+      async ({ enginePayload, settings }) =>
+        engineManager.voicePitch(userDataPath(), event.sender, enginePayload, { settings })
+    )
+  );
+
   let queueSleepBlock = null;
   ipcMain.handle("engine:keepAwake", (_event, on) => {
     if (on && queueSleepBlock == null) queueSleepBlock = powerSaveBlocker.start("prevent-app-suspension");

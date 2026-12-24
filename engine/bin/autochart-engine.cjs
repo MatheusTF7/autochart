@@ -296,8 +296,8 @@ function failedEngineResult(job, jobPath, error, failedStage = "audio") {
 
 async function main() {
   const [command, ...args] = process.argv.slice(2);
-  if (!["generate", "prepare-demucs", "align-lyrics", "split-singers"].includes(command)) {
-    throw new Error("Usage: autochart-engine <generate|prepare-demucs|align-lyrics|split-singers> --job <job.json>");
+  if (!["generate", "prepare-demucs", "align-lyrics", "split-singers", "voice-pitch"].includes(command)) {
+    throw new Error("Usage: autochart-engine <generate|prepare-demucs|align-lyrics|split-singers|voice-pitch> --job <job.json>");
   }
   const jobIndex = args.indexOf("--job");
   if (jobIndex === -1 || !args[jobIndex + 1]) {
@@ -325,6 +325,8 @@ async function main() {
         // which singer sings each phrase of a vocals take (duets)
         : command === "split-singers"
           ? await splitSingersOnnx(job, jobPath, { lifecycle })
+        : command === "voice-pitch"
+          ? await voicePitchOnnx(job, jobPath, { lifecycle })
         // the fill-in command carries chartText/regions; a beat-diffusion
         // inpaint carries tokensPath/holes and runs as a generate
         : job.inpaint && !job.inpaint.tokensPath
@@ -2258,6 +2260,68 @@ async function splitSingersOnnx(job, jobPath, { lifecycle = createGenerationLife
         splitSingers: { singers, assignments },
         provenance: {
           kind: "autochart-engine-onnx-split-singers",
+          jobPath,
+          generatorId: job.generatorId,
+          runtime: { platform: CURRENT_PLATFORM, backend: "onnxruntime-node", executionProvider: "cpu", cachedStages: demucsStage.cacheHit ? ["demucs"] : [] },
+        },
+        createdAt: Date.now(),
+      };
+    });
+  } catch (err) {
+    const failure = lifecycle.fail(err, activeStage);
+    return { ...failedEngineResult(job, jobPath, err, failure.stage), executionProvider: "cpu" };
+  }
+}
+
+// The pitch the voice sings over each note of a vocals take
+// (engine/lib/onnx/voicePitch.mjs), for the editor's Fix octaves.
+// job.voicePitch: { spans: [{ start, end }] } (seconds on the song's clock, one
+// a note). Returns { pitches: [MIDI with cents | null] } in span order.
+async function voicePitchOnnx(job, jobPath, { lifecycle = createGenerationLifecycle({ emit }) } = {}) {
+  const onnxLib = loadOnnxLibrary();
+  const generator = await resolveGeneratorConfig(job.generatorId, job);
+  const outputDir = path.resolve(job.outputDir);
+  const spans = (Array.isArray(plainObject(job.voicePitch).spans) ? job.voicePitch.spans : [])
+    .map((span) => ({ start: Number(span?.start), end: Number(span?.end) }));
+  const audioPath = path.resolve(job.audioPath);
+  let activeStage = "audio";
+  try {
+    if (!spans.length) throw new Error("The take has no notes to check.");
+    await lifecycle.runStage("audio", async () => {
+      emit({ type: "stage", stage: "audio", status: "running", backend: "onnxruntime-node" });
+      await assertFileExists(audioPath, "Audio for the octave check");
+      emit({ type: "stage", stage: "audio", status: "completed", backend: "onnxruntime-node" });
+    });
+    activeStage = "demucs";
+    const demucsStage = await lifecycle.runStage("demucs", () =>
+      onnxSeparate(job, jobPath, { command: "generate", generator })
+    );
+    activeStage = "transcription";
+    return await lifecycle.runStage("transcription", async () => {
+      emit({ type: "stage", stage: "transcription", status: "running", backend: "onnxruntime-node", phase: "separating" });
+      const manifest = await onnxLib.loadModelsManifest(ENGINE_ROOT, job);
+      const y16 = await songVocalY16(onnxLib, manifest, demucsStage, audioPath, "voice pitch");
+      const t0 = Date.now();
+      const track = await onnxLib.voicePitch(y16, {
+        onProgress: (done, total) => emit({ type: "pitch_progress", done, total }),
+      });
+      const pitches = onnxLib.spanPitches(track, spans);
+      emit({ type: "log", stage: "transcription", stream: "stdout", message: `voice pitch: ${pitches.filter((pitch) => pitch != null).length} of ${spans.length} notes heard in ${((Date.now() - t0) / 1000).toFixed(1)}s` });
+      emit({ type: "stage", stage: "transcription", status: "completed", backend: "onnxruntime-node", device: "cpu" });
+      return {
+        schemaVersion: 1,
+        jobId: job.jobId,
+        status: "completed",
+        generatorId: job.generatorId,
+        generatorLabel: generator.label,
+        engineVersion: job.engineVersion || ENGINE_VERSION,
+        outputDir,
+        chartPath: null,
+        reportPath: null,
+        logPath: path.join(outputDir, "engine.log"),
+        voicePitch: { pitches },
+        provenance: {
+          kind: "autochart-engine-onnx-voice-pitch",
           jobPath,
           generatorId: job.generatorId,
           runtime: { platform: CURRENT_PLATFORM, backend: "onnxruntime-node", executionProvider: "cpu", cachedStages: demucsStage.cacheHit ? ["demucs"] : [] },

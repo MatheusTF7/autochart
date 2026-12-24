@@ -224,6 +224,7 @@ contextBridge.exposeInMainWorld("autochart", {
     inpaintChart: (payload) => invoke("engine:inpaintChart", payload),
     alignLyrics: (payload) => invoke("engine:alignLyrics", payload),
     splitSingers: (payload) => invoke("engine:splitSingers", payload),
+    voicePitch: (payload) => invoke("engine:voicePitch", payload),
     cancelJob: (payload) => invoke("engine:cancelJob", payload),
     keepAwake: (on) => invoke("engine:keepAwake", Boolean(on)),
     prepareDemucs: (payload) => invoke("engine:prepareDemucs", payload),

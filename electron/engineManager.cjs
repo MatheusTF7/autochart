@@ -2004,6 +2004,45 @@ async function splitSingers(userDataPath, sender, payload, options = {}) {
   });
 }
 
+// The editor's Fix octaves: the pitch sung over each note of a vocals take.
+// Spans stay in order and in number (the answer is matched to the notes).
+function voicePitchRequest(value, plainObject) {
+  const spans = (Array.isArray(plainObject(value).spans) ? value.spans : []).map((span) => ({
+    start: Number(span?.start),
+    end: Number(span?.end),
+  }));
+  if (!spans.length) throw new Error("The take has no notes to check.");
+  if (spans.length > 16384 || spans.some(({ start, end }) => !Number.isFinite(start) || !Number.isFinite(end) || end < start)) {
+    throw new Error("The take's notes can't be checked.");
+  }
+  return { spans };
+}
+
+async function voicePitch(userDataPath, sender, payload, options = {}) {
+  const ts = await loadTranscriberSettings();
+  return runEngineJob(userDataPath, sender, payload, options, {
+    commandName: "voice-pitch",
+    jobLabel: "Octave check",
+    failureLabel: "Octave check",
+    missingAudioMessage: "Choose path-backed audio before checking octaves.",
+    returnCanceled: true,
+    resolveSettings: (_jobPayload, jobOptions) => jobOptions.settings || {},
+    buildJob: async ({ baseJob, cachedAudio, settings }) => ({
+      job: {
+        ...baseJob,
+        demucsWorkspace: await demucsWorkspaceForId(
+          userDataPath,
+          cachedAudio.sha256,
+          DEFAULT_DEMUCS_ID,
+          settings
+        ),
+        voicePitch: voicePitchRequest(payload.voicePitch, ts.plainObject),
+      },
+    }),
+    finalize: async () => {},
+  });
+}
+
 // Stores mel tables brought in with a song (an exported project) as that
 // audio's default separation, so its takes regenerate without separating.
 // tables: [{ stemSet, bytes }]. Tables already stored for the audio stay.
@@ -2201,10 +2240,11 @@ module.exports = {
   loadManifest,
   hasActiveJobs,
   cancelAllJobs,
-  __test: { registerActiveJob, deregisterActiveJob, waitForModelRemoval, alignLyricsRequest, splitSingersRequest, separationStemSets },
+  __test: { registerActiveJob, deregisterActiveJob, waitForModelRemoval, alignLyricsRequest, splitSingersRequest, voicePitchRequest, separationStemSets },
   generateChart,
   alignLyrics,
   splitSingers,
+  voicePitch,
   cancelJob,
   prepareDemucs,
   readDemucsStem,

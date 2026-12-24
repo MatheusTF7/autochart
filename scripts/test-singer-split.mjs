@@ -266,6 +266,12 @@ check("the engine request keeps good spans and 2–3 singers", () => {
   assert.throws(() => manager.splitSingersRequest({ spans: [{ start: 0, end: 1 }] }, plainObject), /too few phrases/);
 });
 
+check("the octave check's request keeps every note's span", () => {
+  assert.deepEqual(manager.voicePitchRequest({ spans: [{ start: 1, end: 1.5 }, { start: "2", end: "3" }] }, plainObject), { spans: [{ start: 1, end: 1.5 }, { start: 2, end: 3 }] });
+  assert.throws(() => manager.voicePitchRequest({ spans: [] }, plainObject), /no notes/);
+  assert.throws(() => manager.voicePitchRequest({ spans: [{ start: 1, end: 2 }, { start: 3, end: "x" }] }, plainObject), /can't be checked/);
+});
+
 // --- the real model --------------------------------------------------------
 function speakerGraph() {
   const roots = [process.env.AUTOCHART_MODELS_DIR, path.join(root, "local-models"), path.join(root, "engine/models-onnx")].filter(Boolean);
