@@ -29,6 +29,7 @@ const {
 } = require("./fileSafety.cjs");
 const { mediaCacheUrl } = require("./mediaProtocol.cjs");
 const { ENGINE_WINDOWS_VC_RUNTIME, WINDOWS_VC_RUNTIME_FAILURE, classifyEngineRuntimeError } = require("./runtimeDiagnostics.cjs");
+const { createGpuUse, isGpuError, isNativeCrash } = require("./gpuFailure.cjs");
 
 const MANIFEST_NAME = "manifest.json";
 const CURRENT_PLATFORM = process.platform;
@@ -946,7 +947,7 @@ function pushExistingDir(dirs, value) {
   if (!dirs.includes(resolved) && fsSync.existsSync(resolved)) dirs.push(resolved);
 }
 
-function engineLibraryPathDirs(job = {}) {
+function engineLibraryPathDirs() {
   if (CURRENT_PLATFORM !== "linux") return [];
   const dirs = [];
   pushExistingDir(dirs, process.env.AUTOCHART_CUDNN_LIB_DIR);
@@ -968,14 +969,43 @@ function engineProcessEnv(manifest, job, entryEnv) {
     const ffmpegBin = resolveFfmpegPath();
     if (ffmpegBin && ffmpegBin !== "ffmpeg") env.AUTOCHART_FFMPEG_PATH = ffmpegBin;
   }
-  const libraryDirs = engineLibraryPathDirs(job);
+  const libraryDirs = engineLibraryPathDirs();
   if (libraryDirs.length) {
     env.LD_LIBRARY_PATH = [...libraryDirs, env.LD_LIBRARY_PATH].filter(Boolean).join(path.delimiter);
   }
   return env;
 }
 
-async function runEngineProcess({ sender, manifest, job, jobPath, commandName = "generate", pathState = null, onForward = null }) {
+// One engine run. When the GPU brings it down, the run starts over once on the
+// CPU; the steps it had finished come from the cache.
+async function runEngineProcess(options) {
+  try {
+    return await runEngineChild(options);
+  } catch (error) {
+    if (!error?.gpuFailure) throw error;
+    const { sender, job, jobPath, onForward } = options;
+    const cpuJob = rewriteJobForCpu(job, error.message);
+    await writeVerifiedAtomic(jobPath, `${JSON.stringify(cpuJob, null, 2)}\n`, {
+      rootDirectory: path.dirname(jobPath),
+      label: "Engine job",
+    });
+    if (!isJobCanceled(job.jobId)) {
+      const event = {
+        type: "runtime_fallback",
+        from: cpuJob.requestedHardwareMode,
+        to: "cpu",
+        reason: error.message,
+        restarted: true,
+      };
+      sendJobEvent(sender, job.jobId, event);
+      onForward?.(event);
+    }
+    // The first log stays: it's the one that shows what the GPU did.
+    return runEngineChild({ ...options, job: cpuJob, logName: "engine-process-cpu.log" });
+  }
+}
+
+async function runEngineChild({ sender, manifest, job, jobPath, commandName = "generate", pathState = null, onForward = null, logName = "engine-process.log" }) {
   const parentOwnsActiveJob = ACTIVE_JOBS.has(job.jobId);
   const active = registerActiveJob(job.jobId, commandName, sender);
   const releaseChildOwnership = () => {
@@ -1018,7 +1048,7 @@ async function runEngineProcess({ sender, manifest, job, jobPath, commandName = 
     "--job",
     jobPath,
   ];
-  const processLog = path.join(effectiveJob.outputDir, "engine-process.log");
+  const processLog = path.join(effectiveJob.outputDir, logName);
 
   if (active.canceled) {
     sendJobEvent(sender, job.jobId, { type: "canceled" });
@@ -1111,7 +1141,22 @@ async function runEngineProcess({ sender, manifest, job, jobPath, commandName = 
     // exit (WebGPU) can still crash after that; the result stands, and the
     // caller checks result.json either way.
     let finished = false;
+    const gpuUse = createGpuUse({ cpuOnly: effectiveJob.hardwareMode === "cpu" });
+    // From the first error on, events wait until the process ends: if the run
+    // starts over on the CPU, that error isn't the run's.
+    let gpuError = "";
+    let held = null;
+    const send = (event) => {
+      sendJobEvent(sender, job.jobId, event);
+      onForward?.(event);
+    };
+    const releaseHeld = () => {
+      const events = held || [];
+      held = null;
+      events.forEach(send);
+    };
     const forward = (event) => {
+      gpuUse.see(event);
       if (event?.type === "stage" && event.stage === "done" && event.status === "completed") finished = true;
       let forwarded = event;
       if (event?.type === "error") {
@@ -1127,10 +1172,13 @@ async function runEngineProcess({ sender, manifest, job, jobPath, commandName = 
             logPath: processLog,
           };
           forwarded = { ...event, ...runtimeFailureEvent };
+        } else if (gpuUse.possible && isGpuError(event.message)) {
+          gpuError ||= String(event.message);
+          held ||= [];
         }
       }
-      sendJobEvent(sender, job.jobId, forwarded);
-      onForward?.(forwarded);
+      if (held) held.push(forwarded);
+      else send(forwarded);
     };
 
     child.stdout.on("data", (chunk) => {
@@ -1186,8 +1234,10 @@ async function runEngineProcess({ sender, manifest, job, jobPath, commandName = 
         return;
       }
       if (code === 0) {
+        releaseHeld();
         settle(resolve);
       } else if (finished) {
+        releaseHeld();
         const how = signal ? `was stopped by ${signal}` : `exited with code ${code}`;
         appendLog(`engine: the process ${how} after finishing; its result stands\n`);
         sendJobEvent(sender, job.jobId, { type: "log", stream: "stderr", message: `engine: the process ${how} after finishing; its result stands` });
@@ -1199,6 +1249,16 @@ async function runEngineProcess({ sender, manifest, job, jobPath, commandName = 
               { message: runtimeFailureEvent?.message || "" },
               { stderr: stderrTail }
             );
+        const crashed = isNativeCrash(code, signal);
+        if (!runtimeFailure && gpuUse.possible && (crashed || gpuError)) {
+          const how = signal ? `was stopped by ${signal}` : `exited with code ${code}`;
+          const err = new Error(crashed ? `Engine ${how}` : gpuError.split("\n")[0]);
+          err.gpuFailure = true;
+          appendLog(`engine: the GPU run failed (the process ${how}); trying again on the CPU\n`);
+          settle(() => reject(err));
+          return;
+        }
+        releaseHeld();
         if (runtimeFailure) {
           const err = new Error(`${WINDOWS_VC_RUNTIME_FAILURE} See ${processLog}`);
           err.code = runtimeFailure.code || ENGINE_WINDOWS_VC_RUNTIME;

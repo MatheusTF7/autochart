@@ -295,6 +295,7 @@ async function main() {
       alias: { '@autochart/chart-writer': path.resolve(__dirname, '../shared/chartWriter.js') },
       bundle: true,
       plugins: [fakeStemLookWorker],
+      loader: { '.woff2': 'dataurl' },
       outfile: path.join(temp, 'app.js'),
       format: 'iife',
       platform: 'browser',
@@ -546,6 +547,8 @@ async function main() {
         videoOffset: p.videoOffset || 0,
       };
     })()`);
+    // The node can point at the fiber of the render before, so the error is read
+    // from both.
     const fiberProject = (selector) => evaluate(`(() => {
       const node = document.querySelector(${JSON.stringify(selector)});
       if (!node) return null;
@@ -553,7 +556,7 @@ async function main() {
       let fiber = window.currentFiber(node[key]);
       while (fiber && !(fiber.memoizedProps && fiber.memoizedProps.project)) fiber = fiber.return;
       const p = fiber?.memoizedProps?.project;
-      return p ? { lead: p.audioLeadInSeconds || 0, videoOffset: p.activeVideoOffset || 0, trackNote0: p.track?.notes?.[0]?.time ?? null, error: p.previewAudioError || '' } : null;
+      return p ? { lead: p.audioLeadInSeconds || 0, videoOffset: p.activeVideoOffset || 0, trackNote0: p.track?.notes?.[0]?.time ?? null, error: p.previewAudioError || fiber.alternate?.memoizedProps?.project?.previewAudioError || '' } : null;
     })()`);
 
     await waitFor('window.__ready', 'harness ready');
