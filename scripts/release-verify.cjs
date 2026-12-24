@@ -597,6 +597,7 @@ async function main() {
     await runNode("Highway playback and streaming regressions", "scripts/test-highway.cjs");
     await runNode("Highway wheel seeking", "scripts/test-wheel-seek.cjs");
     await runNode("Window auto-fit regressions", "scripts/test-window-fit.cjs");
+    await runNode("Estimated difficulty tiers", "scripts/test-estimated-tiers.mjs");
     await runNode("Chart interoperability fixtures", "scripts/test-chart-interoperability.cjs");
     await runNode("Imported chart sync timing", "engine/test/source-chart-timing.cjs");
     await runNode("Imported chart timing stage and cache", "engine/test/source-chart-stage.cjs");

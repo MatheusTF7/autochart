@@ -10,6 +10,7 @@ import { parseChart } from "../lib/chart/parseChart.js";
 import { midiToChart } from "../lib/chart/midiChart.js";
 import { VOCALS_TRACK, bytesToBase64 } from "../../shared/chartMidi.js";
 import { chartTiming } from "../../shared/partTracks.js";
+import { withoutEstimatedTiers } from "../../shared/estimatedTiers.js";
 import { readMidiVocals } from "../lib/chart/vocals.js";
 import { buildPlayableTrack } from "../lib/chart/tempoMap.js";
 import { DIFF } from "../data/difficultyMetadata.js";
@@ -689,7 +690,7 @@ export async function importSongFolder(fileList, {
     availableDifficulties: available,
     noteCount: track.notes.length,
     durationSec,
-    ...importedIniDetails(ini),
+    ...importedIniDetails(withoutEstimatedTiers(ini)),
     fiveLaneDrums: fiveLaneHint || isFiveLaneDrumChart(chartText),
   };
 

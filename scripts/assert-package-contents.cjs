@@ -191,6 +191,7 @@ function isAllowedAppFile(relative, platform, arch, distAllowlist = new Set()) {
     "shared/takeMerge.js",
     "shared/partTracks.js",
     "shared/songIni.js",
+    "shared/estimatedTiers.js",
     "shared/jaLyrics.js",
     "shared/syllables.js",
     "shared/lyricFix.js",

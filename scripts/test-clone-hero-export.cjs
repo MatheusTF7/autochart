@@ -107,7 +107,10 @@ async function main() {
     assert.equal((await ini()).match(/^name = /gm).length, 1);
     assert.match(await ini(), /^song_length = 30000$/m);
     assert.match(await ini(), /^background = background.jpg$/m);
-    assert.doesNotMatch(await ini(), /^diff_guitar|^video/m);
+    assert.doesNotMatch(await ini(), /^video/m);
+    assert.match(await ini(), /^diff_guitar = 0$/m, "the charted part gets an estimated tier");
+    assert.match(await ini(), /^autochart_estimated_tiers = diff_guitar:0,/m);
+    assert.doesNotMatch(await ini(), /^diff_(?:bass|drums|vocals)/m, "none for parts the export has no notes of");
     await jpeg("album.jpg");
     await jpeg("background.jpg");
     const ogg = await fs.readFile(path.join(dest, "song.ogg"));

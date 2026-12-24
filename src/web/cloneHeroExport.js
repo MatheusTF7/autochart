@@ -8,7 +8,8 @@
 import { exportChartMetadata } from "../../shared/chartProvenance.js";
 import { buildSongIni } from "../../shared/songIni.js";
 import { withPartTracks } from "../../shared/partTracks.js";
-import { exportNotesFile } from "../../shared/vocalsExport.js";
+import { exportNotesFile, exportedVocals } from "../../shared/vocalsExport.js";
+import { withEstimatedTiers } from "../../shared/estimatedTiers.js";
 import { t } from "../i18n/index.js";
 import { decodeAudioFile, stereoAt } from "../../engine/web/audio.mjs";
 import { loadMelTables } from "../../engine/web/stemStore.mjs";
@@ -363,7 +364,10 @@ export async function cloneHeroFiles(songId, versionId = null) {
   const durationSec = Number(versionMeta.durationSec) > 0
     ? Number(versionMeta.durationSec) + (leadInMs - takeLeadInMs) / 1000
     : Number(record.meta?.durationSec || 0) + leadInMs / 1000;
-  files.push({ name: "song.ini", data: new Blob([buildSongIni({ ...exported.meta, durationSec }, resources)], { type: "text/plain" }) });
+  const iniText = withEstimatedTiers(buildSongIni({ ...exported.meta, durationSec }, resources), {
+    chartText: exportedChartText, vocals: exportedVocals(record, exportedChartText, leadInMs),
+  });
+  files.push({ name: "song.ini", data: new Blob([iniText], { type: "text/plain" }) });
   // The project, and its separation as mel tables, so opening the folder
   // brings every take back without separating the song again.
   const stemSets = [];

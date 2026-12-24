@@ -33,6 +33,13 @@ Origin information survives normal save, edit, final-chart assembly,
 export and re-import. Older edited charts with missing lineage and no
 generator information cannot always be classified.
 
+An export also gives each charted part that has no difficulty tier an
+estimated one (`diff_guitar`, `diff_drums`, ... from 0 to 6), from the
+notes of its hardest difficulty, on the scale of official Rock Band songs. An imported song's own tiers are kept
+for the parts its charter made. `autochart_estimated_tiers` lists the
+estimates, so opening the export again does not take them for a
+charter's.
+
 These labels are editable metadata. They are not a watermark, a
 signature or proof of authorship. Sites must support these custom
 fields to filter by them. This labelling adds no registration, network

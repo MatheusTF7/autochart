@@ -2264,7 +2264,8 @@ async function exportSnapshotToFolder(userDataPath, songId, snapshot, destDir, o
   const leadInSilenceMs = countIn ? countIn.leadInMs : audioLeadInMs;
   const chartText = projectFile.delayChart(exportChart.chartText, leadInSilenceMs - takeLeadInMs).chartText;
   // Sung vocals make the chart a notes.mid; otherwise the words go in the .chart.
-  const { exportNotesFile } = await import("../shared/vocalsExport.js");
+  const { exportNotesFile, exportedVocals } = await import("../shared/vocalsExport.js");
+  const { withEstimatedTiers } = await import("../shared/estimatedTiers.js");
   const notesFile = exportNotesFile(chartText, song, leadInSilenceMs);
   const analysisAudioPath = String(exportChart.meta?.analysisAudioPath || "");
   const configuredCacheFolder =
@@ -2398,7 +2399,10 @@ async function exportSnapshotToFolder(userDataPath, songId, snapshot, destDir, o
     await atomicWrite(path.join(stageDir, notesFile.name), notesFile.data);
     await atomicWrite(
       path.join(stageDir, "song.ini"),
-      buildSongIni({ ...exportChart.songMeta, durationSec: exportedDurationSec }, iniResources)
+      withEstimatedTiers(
+        buildSongIni({ ...exportChart.songMeta, durationSec: exportedDurationSec }, iniResources),
+        { chartText, vocals: exportedVocals(song, chartText, leadInSilenceMs) }
+      )
     );
 
     if (audioSourcePath) {
