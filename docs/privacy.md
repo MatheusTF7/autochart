@@ -51,7 +51,7 @@ audio, no lyrics, no file paths. Like any website, LRCLIB receives the
 connection's IP address and the requested URLs.
 
 Songs from YouTube are looked up and downloaded only when you paste links in
-**From YouTube** in the desktop Library. That uses yt-dlp, a separate tool
+**From YouTube** in the desktop app. That uses yt-dlp, a separate tool
 Autochart downloads from its GitHub releases when you ask for it, and updates
 only when you ask in Settings. yt-dlp then talks to YouTube from your
 computer, without an account or cookies; YouTube receives the connection's IP

@@ -5,7 +5,8 @@ import {
   browserHasLocalSongRecords, forgetProject, getSongRecord, hasUnexportedWork, recordToImported,
 } from "./services/songLibrary.js";
 import { queueSongRunning, subscribeGenerationEvents } from "./services/generation.js";
-import { startBulkImport } from "./services/bulkImport.js";
+import { bulkImportBusy, startBulkImport } from "./services/bulkImport.js";
+import { saveYoutubeSong } from "./services/youtubeImport.js";
 import { getQueue, subscribeQueue } from "./services/generationQueue.js";
 import { importSongFolder, saveImportedSong } from "./services/songImport.js";
 import { importRbSongEntry } from "./services/rbImport.js";
@@ -338,18 +339,24 @@ export default function App() {
   // Song folders (or several song files) brought into an empty project. One
   // folder opens in that project's place; several songs import into the
   // Library, where the import can be undone, and the empty project stays as
-  // it was.
-  const handleOpenSongFolders = async (key, folders) => {
+  // it was. A YouTube song ({ name, youtube }) comes in the same way;
+  // onDownload hears how far it is, from 0 to 1.
+  const handleOpenSongFolders = async (key, folders, { onDownload } = {}) => {
     if (folders.length > 1) {
       if (isWebApp()) throw new Error(t("That's more than one song. Open one at a time here."));
+      if (bulkImportBusy()) throw new Error(t("Songs are still importing. Try again once they're in."));
       setPage("library");
       startBulkImport(folders).catch((error) => console.warn("[import] Folder import failed:", error));
       return;
     }
     const folder = folders[0];
-    const saved = await saveImportedSong(
-      folder?.rbSource ? await importRbSongEntry(folder.rbSource) : await importSongFolder(folder.files)
-    );
+    const saved = folder?.youtube
+      ? await saveYoutubeSong(folder.youtube, { onDownload })
+      : await saveImportedSong(
+        folder?.rbSource ? await importRbSongEntry(folder.rbSource) : await importSongFolder(folder.files)
+      );
+    // A Library opened meanwhile shows it.
+    setLibraryRefresh((n) => n + 1);
     const data = await recordToImported((await getSongRecord(saved.id)) || saved);
     // The web holds one song at a time: it opens the way Start opens one.
     if (isWebApp()) {
@@ -357,13 +364,16 @@ export default function App() {
       return;
     }
     setWorkspace((current) => {
+      // A download takes a while: whoever moved on to another project stays
+      // there, and finds the song in the Library.
+      if (folder.youtube && current.activeProject !== key) return current;
       const rest = current.projects.filter((project) => project.key !== key);
       const existing = rest.find((project) => project.songId === data.id);
       if (existing) return { projects: rest, activeProject: existing.key };
       const next = crypto.randomUUID();
       return { projects: [...rest, { key: next, songId: data.id, importedSong: data }], activeProject: next };
     });
-    setPage("generate");
+    if (!folder.youtube) setPage("generate");
   };
 
   // Start hands over the picked file; the new project reads it as if it had
@@ -495,7 +505,7 @@ export default function App() {
               active={page === "generate" && activeProject === project.key}
               importedSong={project.importedSong}
               initialFile={project.pendingFile}
-              onOpenSongFolders={(folders) => handleOpenSongFolders(project.key, folders)}
+              onOpenSongFolders={(folders, options) => handleOpenSongFolders(project.key, folders, options)}
               onSongTitle={handleSongTitle}
               onSaved={handleLibrarySaved}
               onGeneratedSong={(data) => handleGeneratedSong(project.key, data)}

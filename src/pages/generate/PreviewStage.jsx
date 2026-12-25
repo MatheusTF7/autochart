@@ -9,6 +9,8 @@ import { dragHasFiles, readDrop, songFoldersFromFolderPick, songFoldersFromPicke
 import { SongArchiveError } from "../../services/songArchives.js";
 import { isRbImportError, sniffRbContainer } from "../../services/rbImport.js";
 import RbPackSheet from "../../components/RbPackSheet.jsx";
+import YoutubeSheet from "../../components/YoutubeSheet.jsx";
+import { cancelYoutube, hasYoutubeImport } from "../../services/youtubeImport.js";
 import { I } from "../../icons.jsx";
 import { takeCardName, takeTitle } from "./takeNames.js";
 import { GenerationPreviewStage, LyricsMatchStage } from "./LiveGeneration.jsx";
@@ -981,6 +983,10 @@ export default function PreviewStage({ project, parts = null, ws, highwayRef, on
   // An empty project also opens Clone Hero song folders, in its own place.
   const [folderBusy, setFolderBusy] = useState(false);
   const [folderError, setFolderError] = useState("");
+  const [youtubeOpen, setYoutubeOpen] = useState(false);
+  const closeYoutube = useCallback(() => setYoutubeOpen(false), []);
+  // How much of a YouTube song is in (0 to 1), or null.
+  const [download, setDownload] = useState(null);
   const folderInputRef = useRef(null);
   const canOpenFolders = Boolean(onOpenSongFolders) && !sourceAudioFile && !busy;
   const [compareLayout, setCompareLayout] = useState("side");
@@ -1096,11 +1102,12 @@ export default function PreviewStage({ project, parts = null, ws, highwayRef, on
     setFolderError("");
     setFolderBusy(true);
     try {
-      await onOpenSongFolders(folders);
+      await onOpenSongFolders(folders, { onDownload: setDownload });
     } catch (error) {
-      setFolderError(error?.message || t("That folder couldn't be opened."));
+      if (error?.code !== "canceled") setFolderError(error?.message || t("That folder couldn't be opened."));
     } finally {
       setFolderBusy(false);
+      setDownload(null);
     }
   };
 
@@ -1344,7 +1351,24 @@ export default function PreviewStage({ project, parts = null, ws, highwayRef, on
               folderInputRef.current?.click();
             }}
           >
-            <I.folder /> {folderBusy ? t("Opening…") : t("Open a Clone Hero song folder")}
+            <I.folder /> {folderBusy && download === null ? t("Opening…") : t("Open a Clone Hero song folder")}
+          </button>
+        )}
+        {canOpenFolders && hasYoutubeImport() && (
+          <button
+            type="button"
+            className="dz-folder"
+            disabled={folderBusy && download === null}
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              if (download !== null) cancelYoutube("download");
+              else setYoutubeOpen(true);
+            }}
+          >
+            {download !== null
+              ? <><I.close /> {t("Downloading… {percent}%", { percent: Math.round(download * 100) })} · {t("Cancel")}</>
+              : <><I.download /> {t("From YouTube")}</>}
           </button>
         )}
       </>
@@ -1381,6 +1405,7 @@ export default function PreviewStage({ project, parts = null, ws, highwayRef, on
         >
           <input
             type="file"
+            disabled={folderBusy}
             multiple={canOpenFolders}
             onChange={async (e) => {
               const picked = Array.from(e.target.files || []);
@@ -1602,6 +1627,15 @@ export default function PreviewStage({ project, parts = null, ws, highwayRef, on
             </button>
         </div>}
         </div>
+      )}
+      {youtubeOpen && canOpenFolders && (
+        <YoutubeSheet
+          onClose={closeYoutube}
+          onImport={(songs) => {
+            closeYoutube();
+            void openSongFolders(songs.map((song) => ({ name: song.title, youtube: song })));
+          }}
+        />
       )}
       {rbPacks && (
         <RbPackSheet
