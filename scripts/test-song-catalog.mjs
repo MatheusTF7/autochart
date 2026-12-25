@@ -11,7 +11,7 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { chartParts, detailsFromName, midiParts, songDetails } from "../shared/songFiles.js";
-import { chartToMidi } from "../shared/chartMidi.js";
+import { chartToMidi, fileBytes } from "../shared/chartMidi.js";
 import { catalogGenres, catalogSummary, duplicateIds, filterCatalog, sortCatalog } from "../src/lib/catalog.js";
 import { chart, makeSongs, snapshot } from "./song-catalog-fixture.mjs";
 
@@ -27,6 +27,9 @@ assert.deepEqual(chartParts(both), { guitar: "EX", drums: "H", bass: "X", keys: 
 assert.deepEqual(chartParts("[ExpertSingle]\n{\n  0 = S 2 100\n}\n"), {}, "a section without notes isn't charted");
 const midi = chartToMidi(chart(["EasySingle", "ExpertSingle", "HardDrums", "ExpertDoubleBass"])).bytes;
 assert.deepEqual(midiParts(midi), { guitar: "EX", drums: "H", bass: "X" });
+assert.deepEqual(chartParts(chart([], [], ['0 = E "section lyric test"', '0 = E "lyric "'])), {}, "no words, no vocals");
+const sung = (name) => midiParts(fileBytes([{ encode: () => new Uint8Array([0, 0xff, 3, name.length, ...Buffer.from(name), 0, 0x90, 60, 100, 96, 0x80, 60, 0, 0, 0xff, 0x2f, 0]) }], 192));
+for (const name of ["PART VOCALS", "HARM1", "PART HARM1"]) assert.deepEqual(sung(name), { vocals: "V" }, name);
 assert.throws(() => midiParts(new Uint8Array(40)));
 assert.deepEqual(detailsFromName("03 - Bia - Sozinha"), { artist: "Bia", title: "Sozinha" });
 assert.deepEqual(detailsFromName("99_Problems"), { artist: "", title: "99 Problems" });
@@ -57,7 +60,7 @@ try {
   assert.ok(events.some((event) => event.type === "scan") && events.at(-1).type === "changed");
 
   const full = byTitle("Canção");
-  assert.deepEqual(full.parts, { guitar: "EMHX", bass: "X", drums: "EMHX" });
+  assert.deepEqual(full.parts, { guitar: "EMHX", bass: "X", drums: "EMHX", vocals: "V" });
   assert.deepEqual([full.artist, full.album, full.year, full.genre, full.charter, full.lengthMs, full.kind], ["Ana", "Um", "1998", "Rock", "Zé", 30000, "folder"]);
   assert.ok(full.chart && full.audio && full.cover && full.bytes > 1000);
   assert.deepEqual(byTitle("Cancao").parts, { guitar: "X" });

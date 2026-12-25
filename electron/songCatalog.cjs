@@ -17,7 +17,7 @@ const path = require("path");
 const { mimeFromMediaFileName } = require("./mediaAssetPolicy.cjs");
 
 // Bumped when a song's stored details change, so every song is read again.
-const INDEX_VERSION = 1;
+const INDEX_VERSION = 2;
 const MAX_DEPTH = 16;
 const CONCURRENCY = 8;
 const MAX_CHART_BYTES = 64 * 1024 * 1024;

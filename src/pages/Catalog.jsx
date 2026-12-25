@@ -27,7 +27,8 @@ let remembered = { filters: NO_FILTERS, sort: { by: "title", descending: false }
 
 const partLabel = (part) => (part === "keys" ? t("Keys") : t(PARTS.find((item) => item.id === part)?.label));
 const partIcon = (part) => <PartIcon part={part === "keys" ? "other" : part} />;
-const filledSlots = (letters = "") => Object.fromEntries(Object.entries(LETTERS).map(([difficulty, letter]) => [difficulty, letters.includes(letter)]));
+// Vocals ("V") have no difficulties: their one dot is lit when they're there.
+const filledSlots = (letters = "") => letters === "V" ? { expert: true } : Object.fromEntries(Object.entries(LETTERS).map(([difficulty, letter]) => [difficulty, letters.includes(letter)]));
 
 function showLabel(show) {
   switch (show) {

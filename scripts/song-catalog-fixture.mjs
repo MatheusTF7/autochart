@@ -10,11 +10,11 @@ const WAV = path.join(ROOT, "fixtures/demo/autochart-demo-30s.wav");
 const VIDEO = path.join(ROOT, "fixtures/video-preview/source-mpeg4-aac.mp4");
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8Dwn4GBgYGBAQANHAEBbQm3PgAAAABJRU5ErkJggg==", "base64");
 
-export function chart(tracks, song = []) {
+export function chart(tracks, song = [], events = []) {
   return [
     "[Song]", "{", ...song.map((line) => `  ${line}`), "  Resolution = 192", "}",
     "[SyncTrack]", "{", "  0 = TS 4", "  0 = B 120000", "}",
-    "[Events]", "{", "}",
+    "[Events]", "{", ...events.map((event) => `  ${event}`), "}",
     ...tracks.flatMap((track) => [`[${track}]`, "{", "  192 = N 0 0", "  384 = N 1 0", "  576 = N 2 0", "}"]),
     "",
   ].join("\n");
@@ -31,7 +31,7 @@ export async function makeSongs(folder) {
     await fs.writeFile(file, data);
   };
   // A finished chart: a song.ini in Latin-1, rich text, album art, a preview, a video.
-  await put("Rock/Ana - Canção/notes.chart", chart([...levels("Single"), ...levels("Drums"), "ExpertDoubleBass"]));
+  await put("Rock/Ana - Canção/notes.chart", chart([...levels("Single"), ...levels("Drums"), "ExpertDoubleBass"], [], ['192 = E "phrase_start"', '192 = E "lyric Can-"', '384 = E "phrase_end"']));
   await put("Rock/Ana - Canção/song.ini", Buffer.from(ini({ name: "<b>Canção</b>", artist: "Ana", album: "Um", year: ", 1998", genre: "Rock", charter: "Zé", song_length: 30000 }), "latin1"));
   await put("Rock/Ana - Canção/song.wav", wav);
   await put("Rock/Ana - Canção/preview.wav", wav);

@@ -12,6 +12,10 @@ const os = require("node:os");
 const path = require("node:path");
 const { app, BrowserWindow, dialog, shell } = require("electron");
 
+// A window under another one still draws, or its lazy album art never loads.
+app.commandLine.appendSwitch("disable-features", "CalculateNativeWinOcclusion");
+app.commandLine.appendSwitch("disable-backgrounding-occluded-windows");
+
 const ROOT = path.resolve(__dirname, "..");
 const DIST = process.env.CATALOG_DIST || path.join(ROOT, "dist");
 const temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "autochart-catalog-ui-")));
@@ -145,6 +149,11 @@ async function main() {
   };
   const openAs = async (title, name) => {
     await select(title);
+    if (title === "Canção") {
+      for (const place of [".catalog-row.sel .catalog-parts", ".detail .catalog-detail-parts"]) {
+        assert.ok(await evaluate(`Boolean(document.querySelector(${JSON.stringify(place)}).querySelector('.part-dots.single i.on'))`), `vocals look uncharted in ${place}`);
+      }
+    }
     if (name) await shot(`${name}-selected`);
     await click("Open as a project", "document.querySelector('.detail')");
     await waitFor("!document.querySelector('.catalog-region')", `${title} opened`, 90000);

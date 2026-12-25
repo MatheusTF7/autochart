@@ -98,7 +98,7 @@ export function chartDetails(text) {
 }
 
 // Parts map to the difficulties they chart, as letters in order (E M H X).
-// Vocals have no difficulties: "V" when they are sung.
+// Vocals have no difficulties: "V" when the song has them, sung or as lyrics.
 const LETTERS = "EMHX";
 const CHART_TRACKS = { Single: "guitar", DoubleBass: "bass", Drums: "drums", Keyboard: "keys" };
 const CHART_LETTERS = { Easy: "E", Medium: "M", Hard: "H", Expert: "X" };
@@ -120,12 +120,15 @@ export function chartParts(text) {
     if (!/=\s*N\s+\d/.test(match[3])) continue;
     (found[CHART_TRACKS[match[2]]] ||= new Set()).add(CHART_LETTERS[match[1]]);
   }
+  // A .chart's vocals are its lyrics, as opening the song reads them (readChartVocals).
+  if (/^\s*\d+\s*=\s*E\s+"?lyric\s+[^\s"]/mi.test(text)) found.vocals = new Set("V");
   return orderedParts(found);
 }
 
 const MIDI_TRACKS = {
   "PART GUITAR": "guitar", "T1 GEMS": "guitar", "PART BASS": "bass", "PART KEYS": "keys",
   "PART DRUMS": "drums", "PART DRUM": "drums", "PART REAL_DRUMS_PS": "drums", "PART VOCALS": "vocals",
+  HARM1: "vocals", "PART HARM1": "vocals",
 };
 
 // The keys each difficulty's gems use: five from its base, a sixth for five-lane drums.
@@ -191,7 +194,7 @@ export function midiParts(bytes) {
         pos += command === 0xc0 || command === 0xd0 ? 1 : 2;
       }
     }
-    const part = MIDI_TRACKS[name];
+    const part = MIDI_TRACKS[name.toUpperCase()];
     if (!part) continue;
     for (const key of keys) {
       const letter = midiLetter(key, part);
