@@ -36,6 +36,11 @@ export function electronYoutube() {
   return getAutochartBridge()?.youtube || null;
 }
 
+// The catalog of songs in the person's own folders: the desktop app only.
+export function electronSongCatalog() {
+  return getAutochartBridge()?.songCatalog || null;
+}
+
 export function electronFiles() {
   return getAutochartBridge()?.files || null;
 }

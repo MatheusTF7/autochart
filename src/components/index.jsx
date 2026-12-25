@@ -1,9 +1,10 @@
 import { I } from "../icons.jsx";
 import { isWebApp } from "../services/runtimeBridge.js";
 import { SITE_LINKS } from "../data/siteLinks.js";
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import ProgressRing from "./ProgressRing.jsx";
 import HelpMenu from "./HelpMenu.jsx";
+import { getSongCatalog, hasSongCatalog, startSongCatalog, subscribeSongCatalog } from "../services/songCatalog.js";
 import { getQueue, queueSummary, subscribeQueue } from "../services/generationQueue.js";
 import { downloadPercent, downloadStepText, useYoutubeDownload } from "../hooks/useYoutubeDownload.js";
 import useCoverArt from "../hooks/useCoverArt.js";
@@ -73,6 +74,37 @@ function RailDownload({ onOpen }) {
   );
 }
 
+// "My folders": the folders of the catalog, each with its songs.
+function RailFolders({ active, folderId, onFolder }) {
+  useLanguage();
+  const { folders, scan } = useSyncExternalStore(subscribeSongCatalog, getSongCatalog);
+  useEffect(startSongCatalog, []);
+  if (!folders.length) return null;
+  const item = (id, name, count, folder = null) => (
+    <button
+      key={id || "all"}
+      type="button"
+      className={"rail-item sub rail-folder" + (active && folderId === id ? " active" : "") + (folder?.missing ? " is-missing" : "")}
+      onClick={() => onFolder(id)}
+      title={folder ? folder.path : name}
+      aria-pressed={active && folderId === id}
+    >
+      <span className="rail-item-label">{name}</span>
+      {scan && folder && scan.folderId === id && <ProgressRing />}
+      <span className="rail-count">{count}</span>
+    </button>
+  );
+  return (
+    <div className="rail-section">
+      <div className="rail-label">{t("My folders")}</div>
+      <div className="rail-folders">
+        {folders.length > 1 && item("", t("All folders"), folders.reduce((sum, folder) => sum + folder.count, 0))}
+        {folders.map((folder) => item(folder.id, folder.name, folder.count, folder))}
+      </div>
+    </div>
+  );
+}
+
 export function Rail({
   theme,
   setTheme,
@@ -82,6 +114,8 @@ export function Rail({
   libFilter,
   onLibFilter,
   libCounts,
+  catalogFolder = "",
+  onCatalogFolder,
   collapsed,
   onToggleCollapse,
   update = null,
@@ -100,6 +134,7 @@ export function Rail({
     : { id: "library", name: t("Library"), icon: <I.music /> };
   const pages = [
     home,
+    ...(hasSongCatalog() ? [{ id: "catalog", name: t("Catalog"), icon: <I.folder /> }] : []),
     ...(web ? [] : [{ id: "generate", name: t("Project"), icon: <I.bolt /> }]),
     { id: "settings", name: t("Settings"), icon: <I.gear /> },
   ];
@@ -176,6 +211,8 @@ export function Rail({
           ))}
         </div>
       )}
+
+      {hasSongCatalog() && <RailFolders active={page === "catalog"} folderId={catalogFolder} onFolder={onCatalogFolder} />}
 
       {web && (
         <div className="rail-section">

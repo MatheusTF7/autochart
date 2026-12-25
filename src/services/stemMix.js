@@ -5,7 +5,8 @@
 // starts at the same point: the export's lead-in is in all of them.
 
 import { decodeAudioFile, stereoAt } from "../../engine/web/audio.mjs";
-import { electronFiles, electronLibrary, hasElectronLibrary } from "./runtimeBridge.js";
+import { registerDiskFile } from "./catalogFiles.js";
+import { electronLibrary, hasElectronLibrary } from "./runtimeBridge.js";
 
 // The files summed into one, sample by sample, at the first one's rate.
 export function sumStereo(decoded) {
@@ -60,7 +61,7 @@ export async function mixSongStems(songFile, stemFiles) {
     for (const file of files) {
       let capability = null;
       try {
-        capability = await electronFiles()?.registerLibraryAsset?.(file, "audio");
+        capability = await registerDiskFile(file, "audio");
       } catch {
         capability = null;
       }

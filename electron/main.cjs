@@ -46,12 +46,14 @@ const usageCountsModule = require("./usageCounts.cjs");
 const feedbackModule = require("./feedback.cjs");
 const { createLyricsLookup } = require("./lyricsLookup.cjs");
 const { createYoutubeImport } = require("./youtubeImport.cjs");
+const { createSongCatalog } = require("./songCatalog.cjs");
 const { registerVideoExportIpc } = require("./videoExport.cjs");
 const fileCapabilities = new FileCapabilityRegistry();
 const releaseSmokePaths = resolveReleaseSmokePaths();
 const releaseSmokeSenderIds = new Set();
 let lyricsLookup = null;
 let youtubeImport = null;
+let songCatalog = null;
 let videoExport = null;
 const activeRb3Packs = new Map();
 
@@ -991,6 +993,70 @@ function registerIpcHandlers() {
   });
   youtubeHandle("release", ({ key }) => youtubeImport.release(key));
   youtubeHandle("cancel", ({ kind }) => youtubeImport.cancel(kind === "list" ? "list" : "download"));
+
+  // The catalog of songs in the person's own folders (electron/songCatalog.cjs),
+  // answered like YouTube's: { ok, data } or { ok: false, code, message }.
+  songCatalog = createSongCatalog({
+    root: path.join(app.getPath("userData"), "song-catalog"),
+    inspectRbContainer: rbImport.inspectRbContainer,
+    // Autochart's own folders hold projects and stems, not songs to add.
+    excluded: async () => {
+      const settings = await readAppSettings();
+      return [settings.projectsFolder, settings.modelsFolder, settings.cacheFolder, app.getPath("userData")];
+    },
+    projectIds: async () => new Set(await fs.readdir((await readAppSettings()).projectsFolder)),
+    onEvent: (event) => {
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (!win.isDestroyed()) win.webContents.send("songCatalog:event", event);
+      }
+    },
+  });
+  const catalogHandle = (name, run) => ipcMain.handle(`songCatalog:${name}`, async (event, payload) => {
+    if (!BrowserWindow.fromWebContents(event.sender)) throw new Error("Unknown sender.");
+    try {
+      return { ok: true, data: await run(payload && typeof payload === "object" ? payload : {}, event) };
+    } catch (error) {
+      return { ok: false, code: String(error.code || "failed"), message: String(error.message || error) };
+    }
+  });
+  catalogHandle("folders", () => songCatalog.folders());
+  catalogHandle("list", () => songCatalog.list());
+  catalogHandle("addFolder", async ({ labels }, event) => {
+    const text = dialogLabels(labels, "Choose a folder with songs", "Add folder");
+    const result = await dialog.showOpenDialog(BrowserWindow.fromWebContents(event.sender), {
+      title: text.title,
+      buttonLabel: text.buttonLabel,
+      properties: ["openDirectory"],
+    });
+    if (result.canceled || !result.filePaths[0]) return { canceled: true };
+    const added = await songCatalog.addFolder(result.filePaths[0]);
+    songCatalog.rescan(added.folder.id).catch((error) => console.warn("[catalog] Scan failed:", error));
+    return added;
+  });
+  catalogHandle("removeFolder", ({ folder }) => songCatalog.removeFolder(folder));
+  // The scan's progress and end come as events.
+  catalogHandle("scan", ({ folder }) => {
+    songCatalog.rescan(String(folder || "")).catch((error) => console.warn("[catalog] Scan failed:", error));
+  });
+  catalogHandle("cancel", () => songCatalog.cancel());
+  catalogHandle("open", ({ song }) => songCatalog.openSong(song));
+  // A song's file handed to the project save, like a file picked from disk.
+  catalogHandle("registerFile", async ({ song, file, role }, event) => {
+    const source = await songCatalog.fileSource(song, file);
+    const purpose = role === "rb-container" ? role : normalizeMediaAssetRole(role);
+    return fileCapabilities.register(event.sender, source.path, { mime: source.mime, purpose: `library:${purpose}` });
+  });
+  catalogHandle("link", ({ song, project }) => songCatalog.link(song, project));
+  catalogHandle("reveal", async ({ song, folder }) => {
+    if (song) {
+      shell.showItemInFolder(await songCatalog.songPath(song));
+      return;
+    }
+    const known = (await songCatalog.folders()).folders.find((item) => item.id === folder);
+    if (!known) throw new Error("Unknown folder.");
+    const error = await shell.openPath(known.path);
+    if (error) throw new Error(error);
+  });
 
   ipcMain.handle("hardware:probe", async () => {
     return hardwareProbe.probeHardware(await readAppSettings());
@@ -2098,6 +2164,7 @@ function registerMediaProtocol() {
     MEDIA_SCHEME,
     createMediaProtocolHandler({
       getPreviewSource: getVideoPreviewSource,
+      getCatalogSource: (songId, fileName) => (fileName ? songCatalog.fileSource(songId, fileName) : songCatalog.coverSource(songId)),
       getSource: async (songId, fileName) =>
         libraryStore.getMediaAssetSource(await libraryContext(), songId, fileName),
       // Engine cache media (cached padded analysis audio, Demucs stems) gets
@@ -2184,6 +2251,7 @@ if (hasSingleInstanceLock) {
     quitRequested = true;
     stemhqTool.setup.stop();
     youtubeImport?.cancel();
+    songCatalog?.cancel();
     windowDecoder.cancelAll();
     engineManager.cancelAllJobs();
     videoExport?.cancelAll().catch(() => {});

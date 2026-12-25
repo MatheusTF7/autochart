@@ -23,40 +23,16 @@ import { MAX_MIX_SOURCES, mixSongStems } from "./stemMix.js";
 import { decodeAudioFile } from "../../engine/web/audio.mjs";
 import { STEM_SILENCE_PEAK, keepRealStems } from "../../shared/realStems.js";
 import { isFiveLaneDrumChart } from "../../shared/fiveLaneDrums.js";
+import { ART_STEMS, AUDIO_EXTS, IMAGE_EXTS, compactStem, extname, hasExt, isExcludedAudio, namedLike, songText } from "../../shared/songFiles.js";
 
-// In preference order when a stem has multiple encodings.
-const AUDIO_EXTS = [".ogg", ".oga", ".ogx", ".opus", ".flac", ".wav", ".wave", ".m4a", ".aac", ".mp3", ".aiff", ".aif"];
-const ART_STEMS = ["album", "albumart", "artwork", "cover", "coverart", "folder", "front"];
 const BACKGROUND_STEMS = ["background", "bg", "stage", "venue"];
 const VIDEO_STEMS = ["background", "bg", "video"];
 const VIDEO_EXTS = [".mp4", ".webm", ".ogv"];
-const IMAGE_EXTS = [".png", ".jpg", ".jpeg", ".gif", ".webp"];
 
 function basename(file) {
   // webkitRelativePath is like "SongFolder/notes.chart".
   const path = file.webkitRelativePath || file.name;
   return path.split("/").pop().toLowerCase();
-}
-
-function extname(name) {
-  const dot = name.lastIndexOf(".");
-  return dot === -1 ? "" : name.slice(dot);
-}
-
-function compactStem(name) {
-  const ext = extname(name);
-  const stem = ext ? name.slice(0, -ext.length) : name;
-  return stem.replace(/[\s_.-]+/g, "");
-}
-
-function hasExt(name, exts) {
-  return exts.some((e) => name.endsWith(e));
-}
-
-function namedLike(name, stems, exts) {
-  if (!hasExt(name, exts)) return false;
-  const stem = compactStem(name);
-  return stems.some((s) => stem === s || stem.startsWith(s));
 }
 
 // Clone Hero folders hold the song's mix as song.<ext>, often next to its
@@ -68,11 +44,6 @@ const MIX_FAMILY_ORDER = ["backing", "guitar", "rhythm", "bass", "keys", "vocals
 
 function audioFormatRank(name) {
   return AUDIO_EXTS.indexOf(extname(name));
-}
-
-function isExcludedAudio(name) {
-  const compact = compactStem(name);
-  return /^(?:preview|crowd)/.test(compact) || /(?:preview|crowd)$/.test(compact);
 }
 
 // The family and suffix of a standard Clone Hero / YARG stem, or null for
@@ -284,14 +255,8 @@ async function defaultStemPeak(file) {
   }
 }
 
-// A text file as its byte order mark says: UTF-16 (little or big endian) or
-// UTF-8, which is also what a file without one is read as.
 async function fileText(file) {
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes.subarray(2));
-  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes.subarray(2));
-  if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) return new TextDecoder("utf-8").decode(bytes.subarray(3));
-  return new TextDecoder("utf-8").decode(bytes);
+  return songText(new Uint8Array(await file.arrayBuffer()));
 }
 
 // A notes.chart's [Song] Offset set to the song.ini's delay (ms), as the
@@ -739,12 +704,14 @@ export async function saveImportedSong(result) {
 }
 
 // Saves a song's audio or video as a project with no chart yet, ready to
-// generate from the Library.
-export async function saveMediaSong(file) {
+// generate from the Library. `details` ({ title, artist, ... }) fill in what
+// the file's own tags leave out.
+export async function saveMediaSong(file, { details = {} } = {}) {
   const mediaInfo = await readMediaFileMetadata(file, { skipVideoThumbnail: true });
+  const known = (values) => Object.fromEntries(Object.entries(values || {}).filter(([, value]) => value));
   return saveSongRecord(buildSourceReplacementRecord({
     file,
-    mediaInfo,
+    mediaInfo: { ...mediaInfo, meta: { ...mediaInfo.meta, ...known(details), ...known(mediaInfo.raw?.meta) } },
     backgroundType: isVideoMedia(file) ? "video" : null,
   }));
 }

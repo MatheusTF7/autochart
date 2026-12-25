@@ -138,6 +138,18 @@ function responseHeaders(source, size) {
   });
 }
 
+// A catalog song's own files (electron/songCatalog.cjs), by song and file name;
+// without a file, its album art. `rev` only names the version for the cache.
+function parseMediaCatalogUrl(value) {
+  const url = new URL(String(value || ""));
+  if (url.protocol !== `${MEDIA_SCHEME}:` || url.hostname !== "catalog" || url.pathname !== "/") {
+    throw new Error("Invalid Autochart catalog URL.");
+  }
+  const songId = url.searchParams.get("song") || "";
+  if (!/^[a-f0-9]{20}$/.test(songId)) throw new Error("Invalid Autochart catalog song.");
+  return { songId, fileName: url.searchParams.get("file") || "" };
+}
+
 const MEDIA_CHUNK_BYTES = 256 * 1024;
 const CHANGED_MESSAGE = "Project media changed before it could be streamed.";
 
@@ -314,6 +326,7 @@ function createMediaProtocolHandler({
   getSource,
   getPreviewSource,
   getCacheSource,
+  getCatalogSource,
   serveSource = createMediaAssetResponse,
 }) {
   if (typeof getSource !== "function" || typeof serveSource !== "function") {
@@ -337,6 +350,14 @@ function createMediaProtocolHandler({
         if (!source) throw new Error("Unknown engine cache media.");
         return await serveSource(source, request);
       }
+      if (url.protocol === `${MEDIA_SCHEME}:` && url.hostname === "catalog") {
+        const { songId, fileName } = parseMediaCatalogUrl(request.url);
+        const source = await getCatalogSource?.(songId, fileName);
+        if (!source) throw new Error("Unknown catalog media.");
+        // Art packed in a .sng comes as its bytes.
+        if (source.bytes) return new Response(source.bytes, { headers: responseHeaders(source, source.bytes.length) });
+        return await serveSource(source, request);
+      }
       const { projectId, fileName } = parseMediaAssetUrl(request.url);
       const source = await getSource(projectId, fileName);
       return await serveSource(source, request);
@@ -355,4 +376,5 @@ module.exports = {
   parseByteRange,
   parseMediaAssetUrl,
   parseMediaCacheUrl,
+  parseMediaCatalogUrl,
 };

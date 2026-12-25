@@ -212,6 +212,25 @@ contextBridge.exposeInMainWorld("autochart", {
       return () => ipcRenderer.removeListener("youtube:progress", listener);
     },
   },
+  // The catalog: songs in the person's own folders (electron/songCatalog.cjs).
+  // Songs and folders go by id; no path is ever sent from here.
+  songCatalog: {
+    folders: () => invoke("songCatalog:folders"),
+    list: () => invoke("songCatalog:list"),
+    addFolder: (labels) => invoke("songCatalog:addFolder", { labels }),
+    removeFolder: (folder) => invoke("songCatalog:removeFolder", { folder }),
+    scan: (folder) => invoke("songCatalog:scan", { folder }),
+    cancel: () => invoke("songCatalog:cancel"),
+    open: (song) => invoke("songCatalog:open", { song }),
+    registerFile: (request) => invoke("songCatalog:registerFile", { song: request?.song, file: request?.file, role: request?.role }),
+    link: (song, project) => invoke("songCatalog:link", { song, project }),
+    reveal: (request) => invoke("songCatalog:reveal", { song: request?.song, folder: request?.folder }),
+    onEvent: (callback) => {
+      const listener = (_event, payload) => callback(payload);
+      ipcRenderer.on("songCatalog:event", listener);
+      return () => ipcRenderer.removeListener("songCatalog:event", listener);
+    },
+  },
   hardware: {
     isAvailable: () => true,
     probe: () => invoke("hardware:probe"),

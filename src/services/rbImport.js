@@ -17,6 +17,7 @@ import { decodeXboxTexToPng } from "../../shared/rbTex.js";
 import { dtaToSongIniText, resolveStfsSongAssets, splitTwoXBassPedalTitle } from "../../shared/rbSong.js";
 import { buildStemMap, createStemLevelMeter, keepRealStems } from "../../shared/realStems.js";
 import { t } from "../i18n/index.js";
+import { registerDiskFile } from "./catalogFiles.js";
 import { wavBlob } from "./stemMix.js";
 import { electronFiles, electronLibrary, hasElectronLibrary } from "./runtimeBridge.js";
 import { importSongFolder } from "./songImport.js";
@@ -306,7 +307,7 @@ async function inspectSourceContainer(kind, container, file) {
 
 export async function inspectRbFile(file) {
   if (hasElectronLibrary() && electronFiles()?.registerRbContainer) {
-    const registered = await electronFiles().registerRbContainer(file).catch(() => null);
+    const registered = await registerDiskFile(file, "rb-container").catch(() => null);
     if (registered?.token) {
       try {
         const inspected = await electronLibrary().inspectRbContainer({ token: registered.token });
@@ -542,7 +543,7 @@ async function importRbSong(rbSource, options) {
   const file = rbSource?.file;
   if (!file) throw new Error("Rock Band source file is missing.");
   if (hasElectronLibrary() && electronFiles()?.registerRbContainer && electronLibrary()?.extractRbSong) {
-    const registered = await electronFiles().registerRbContainer(file).catch(() => null);
+    const registered = await registerDiskFile(file, "rb-container").catch(() => null);
     if (registered?.token) {
       let extracted;
       try {

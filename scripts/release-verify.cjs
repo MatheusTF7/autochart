@@ -584,6 +584,7 @@ async function main() {
     await runNode("Clone Hero export compatibility", "scripts/test-clone-hero-export.cjs");
     await runNode("Reopening an export with stems", "scripts/test-export-stems-reopen.cjs");
     await runNode("Exporting a .sng", "scripts/test-sng-export.cjs");
+    await runNode("Song catalog", "scripts/test-song-catalog.mjs");
     await runNode("Standard multitrack folder import", "scripts/test-multitrack-import.cjs");
     await runNode("Rock Band file formats", "scripts/test-rb-formats.mjs");
     await runNode("Rock Band import", "scripts/test-rb-import.mjs");
@@ -642,6 +643,8 @@ async function main() {
     await run("Electron Library queue", queueElectron.command, queueElectron.args);
     const folderPromptElectron = electronHarnessCommand("scripts/test-library-folder-prompt-electron.cjs", ["--no-sandbox"]);
     await run("Electron songs-folder prompt from Library and Generate", folderPromptElectron.command, folderPromptElectron.args);
+    const catalogElectron = electronHarnessCommand("scripts/test-song-catalog-electron.cjs", ["--no-sandbox"]);
+    await run("Electron song catalog page", catalogElectron.command, catalogElectron.args);
     const webExportElectron = electronHarnessCommand("scripts/test-web-export-audio.cjs", ["--no-sandbox"]);
     await run("Electron browser export audio", webExportElectron.command, webExportElectron.args);
     const playbackElectron = electronHarnessCommand("scripts/test-highway-playback-electron.cjs", ["--no-sandbox"]);

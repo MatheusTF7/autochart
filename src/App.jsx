@@ -12,6 +12,7 @@ import { importSongFolder, saveImportedSong } from "./services/songImport.js";
 import { importRbSongEntry } from "./services/rbImport.js";
 import Generate from "./pages/generate/GeneratePage.jsx";
 import Library from "./pages/Library.jsx";
+import Catalog from "./pages/Catalog.jsx";
 import Start from "./pages/Start.jsx";
 import Setup from "./pages/Setup.jsx";
 import Settings from "./pages/Settings.jsx";
@@ -54,6 +55,8 @@ export default function App() {
   // sidebar section with counts, the way desktop library apps do.
   const [libFilter, setLibFilter] = useState("all");
   const [libCounts, setLibCounts] = useState({ all: 0, favorites: 0 });
+  // The folder picked in the sidebar's My folders; "" shows them all.
+  const [catalogFolder, setCatalogFolder] = useState("");
   const [railCollapsed, setRailCollapsed] = useState(false);
   const mainRef = useRef(null);
   // Desktop only: the update notice in the rail, and the sheets it opens.
@@ -505,6 +508,11 @@ export default function App() {
             setPage("library");
           }}
           libCounts={libCounts}
+          catalogFolder={catalogFolder}
+          onCatalogFolder={(id) => {
+            setCatalogFolder(id);
+            setPage("catalog");
+          }}
           collapsed={railCollapsed}
           onToggleCollapse={handleToggleRail}
           update={updateState}
@@ -528,6 +536,9 @@ export default function App() {
               onCounts={setLibCounts}
               onVideoExport={handleLibraryVideoExport}
             />
+          )}
+          {page === "catalog" && !isWebApp() && (
+            <Catalog folderId={catalogFolder} onFolder={setCatalogFolder} onImport={handleImport} onCreated={handleLibrarySaved} theme={theme} />
           )}
           {projects.map((project) => (
             <Generate

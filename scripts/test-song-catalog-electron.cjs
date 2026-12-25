@@ -1,0 +1,209 @@
+// The Catalog page in the real app: electron/main.cjs, the preload bridge and
+// the production build (npm run build first), in a temporary profile. Adds a
+// folder, filters it, opens a song of each kind as a project, comes back to it,
+// and removes the folder, with the songs left as they were.
+//
+//   npx electron scripts/test-song-catalog-electron.cjs
+//   CATALOG_SHOTS=/some/folder npx electron scripts/test-song-catalog-electron.cjs   (saves screenshots)
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const http = require("node:http");
+const os = require("node:os");
+const path = require("node:path");
+const { app, BrowserWindow, dialog, shell } = require("electron");
+
+const ROOT = path.resolve(__dirname, "..");
+const DIST = process.env.CATALOG_DIST || path.join(ROOT, "dist");
+const temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "autochart-catalog-ui-")));
+const songsFolder = path.join(temp, "Minhas músicas");
+const projectsFolder = path.join(temp, "projects");
+const shots = process.env.CATALOG_SHOTS || "";
+const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".wasm": "application/wasm", ".json": "application/json" };
+const server = http.createServer((request, response) => {
+  const name = decodeURIComponent(new URL(request.url, "http://x").pathname);
+  const file = path.join(DIST, name === "/" ? "index.html" : name);
+  if (!file.startsWith(DIST) || !fs.existsSync(file)) return response.writeHead(404).end();
+  response.writeHead(200, { "Content-Type": TYPES[path.extname(file)] || "application/octet-stream" });
+  return fs.createReadStream(file).pipe(response);
+});
+
+const port = 20000 + Math.floor(Math.random() * 20000);
+server.listen(port, "127.0.0.1");
+// main.cjs has to load before the app is ready, so all this is synchronous.
+const profile = path.join(temp, "profile");
+fs.mkdirSync(profile);
+fs.writeFileSync(path.join(profile, "settings.json"), JSON.stringify({
+  setupComplete: true, projectsFolder, modelsFolder: path.join(temp, "models"), cacheParentFolder: path.join(temp, "cache"),
+  language: "en", theme: "light", usageNoticeSeen: true, shareUsageCounts: false, checkForUpdates: false,
+}));
+// Nothing new to announce over the page.
+fs.writeFileSync(path.join(profile, "updates.json"), JSON.stringify({ lastSeenVersion: "99.0.0" }));
+process.env.AUTOCHART_USER_DATA = profile;
+process.env.VITE_DEV_SERVER_URL = `http://127.0.0.1:${port}`;
+const errors = [];
+app.on("web-contents-created", (_event, contents) => contents.on("console-message", ({ level, message }) => {
+  if (level === "error") errors.push(message);
+}));
+require("../electron/main.cjs");
+
+async function main() {
+  const { makeSongs, snapshot } = await import("./song-catalog-fixture.mjs");
+  await makeSongs(songsFolder);
+  const before = await snapshot(songsFolder);
+  let picked = [];
+  dialog.showOpenDialog = async () => ({ canceled: !picked.length, filePaths: picked });
+  const revealed = [];
+  shell.showItemInFolder = (file) => revealed.push(file);
+  await app.whenReady();
+  const deadline = Date.now() + 20000;
+  while (!BrowserWindow.getAllWindows().length) {
+    if (Date.now() > deadline) throw new Error("No window");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  const win = BrowserWindow.getAllWindows()[0];
+  win.setSize(1360, 880);
+  const evaluate = (code) => win.webContents.executeJavaScript(code, true);
+  const text = () => evaluate("document.body.innerText");
+  const waitFor = async (code, label, ms = 12000) => {
+    const end = Date.now() + ms;
+    while (!(await evaluate(`Boolean(${code})`).catch(() => false))) {
+      if (Date.now() > end) throw new Error(`Timed out: ${label}\n${await text()}\n${errors.join("\n")}`);
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    }
+  };
+  const button = (label, scope = "document") => `[...${scope}.querySelectorAll('button')].find((b) => b.offsetParent && !b.disabled && (b.textContent.trim() === ${JSON.stringify(label)} || b.getAttribute('aria-label') === ${JSON.stringify(label)}))`;
+  const click = async (label, scope) => {
+    await waitFor(button(label, scope), `button "${label}"`);
+    await evaluate(`${button(label, scope)}.click()`);
+  };
+  const rows = () => evaluate("[...document.querySelectorAll('.catalog-row .ttl')].map((item) => item.textContent)");
+  const rowsAre = async (titles) => {
+    await waitFor(`JSON.stringify([...document.querySelectorAll('.catalog-row .ttl')].map((item) => item.textContent)) === ${JSON.stringify(JSON.stringify(titles))}`, `rows ${titles}`)
+      .catch(async (error) => { throw new Error(`${error.message}\nrows: ${await rows()}`); });
+  };
+  const type = (value) => evaluate(`(() => {
+    const input = document.querySelector('.browser-bar .search input');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(value)});
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  const shot = async (name) => {
+    if (!shots) return;
+    fs.mkdirSync(shots, { recursive: true });
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    fs.writeFileSync(path.join(shots, `${name}.png`), (await win.webContents.capturePage()).toPNG());
+  };
+  const projects = () => (fs.existsSync(projectsFolder) ? fs.readdirSync(projectsFolder).filter((name) => !name.startsWith(".")) : []);
+  const everything = ["Bare Song", "Broken", "Cancao", "Canção", "Packed", "Silent", "Sozinha"];
+
+  // Nothing added yet; a dialog that's closed adds nothing.
+  await click("Catalog");
+  await waitFor("document.body.innerText.includes('Your songs, wherever they are')", "empty catalog");
+  await shot("1-empty");
+  await click("Add folder");
+  picked = [songsFolder];
+  await click("Add folder");
+  await rowsAre(everything);
+  await waitFor("document.querySelector('.rail-folder .rail-count')?.textContent === '7'", "My folders count");
+  assert.deepEqual(projects(), [], "listing songs made a project");
+  await waitFor("[...document.querySelectorAll('.catalog-thumb img')].some((img) => img.naturalWidth > 0)", "album art");
+  await shot("2-catalog-light");
+
+  // Search and filters.
+  await type("ana cancao");
+  await rowsAre(["Cancao", "Canção"]);
+  await type("nothing like this");
+  await waitFor("document.body.innerText.includes('No songs match')", "no matches");
+  await click("Clear filters");
+  await rowsAre(everything);
+  const line = (label) => `[...document.querySelectorAll('.catalog-overview button')].find((b) => b.textContent.startsWith(${JSON.stringify(label)}))`;
+  await evaluate(`${line("Repeated")}.click()`);
+  await rowsAre(["Cancao", "Canção"]);
+  await evaluate(`${line("Repeated")}.click()`);
+  await evaluate(`${line("Drums")}.click()`);
+  await rowsAre(["Canção", "Packed"]);
+  await evaluate(`${line("Drums")}.click()`);
+  await rowsAre(everything);
+
+  // Each kind opens as a project of its own, and only then.
+  const select = async (title) => {
+    await waitFor(`[...document.querySelectorAll('.catalog-row')].find((row) => row.querySelector('.ttl').textContent === ${JSON.stringify(title)})`, title);
+    await evaluate(`[...document.querySelectorAll('.catalog-row')].find((row) => row.querySelector('.ttl').textContent === ${JSON.stringify(title)}).querySelector('button').click()`);
+    await waitFor(`document.querySelector('.detail .detail-title')?.textContent === ${JSON.stringify(title)}`, `${title} selected`);
+  };
+  // A save swaps the project's folder, so for a moment it can be missing.
+  const made = new Set();
+  const newProject = async (title) => {
+    for (let tries = 0; tries < 100; tries += 1) {
+      const id = projects().find((name) => !made.has(name));
+      try {
+        const record = JSON.parse(fs.readFileSync(path.join(projectsFolder, id, "song.json"), "utf8"));
+        made.add(id);
+        return { id, record };
+      } catch { await new Promise((resolve) => setTimeout(resolve, 50)); }
+    }
+    throw new Error(`${title} made no project`);
+  };
+  const openAs = async (title, name) => {
+    await select(title);
+    if (name) await shot(`${name}-selected`);
+    await click("Open as a project", "document.querySelector('.detail')");
+    await waitFor("!document.querySelector('.catalog-region')", `${title} opened`, 90000);
+    if (name) await shot(`${name}-opened`);
+    const project = await newProject(title);
+    await click("Catalog");
+    return project;
+  };
+  const full = await openAs("Canção", "3-folder");
+  assert.deepEqual([full.record.meta.title, full.record.meta.artist, full.record.meta.album], ["Canção", "Ana", "Um"]);
+  assert.ok(full.record.assets.audio && full.record.assets.albumArt && full.record.assets.background?.type === "video", JSON.stringify(full.record.assets));
+  const packed = await openAs("Packed");
+  assert.deepEqual([packed.record.meta.title, packed.record.meta.artist], ["Packed", "Caio"]);
+  const loose = await openAs("Sozinha", "4-loose");
+  assert.deepEqual([loose.record.meta.title, loose.record.meta.artist], ["Sozinha", "Bia"]);
+
+  // Coming back finds the same project instead of making another.
+  await select("Canção");
+  await waitFor("document.querySelectorAll('.catalog-row .badge.purple').length === 3", "project badges");
+  await click("Open project", "document.querySelector('.detail')");
+  await waitFor("!document.querySelector('.catalog-region')", "project opened again");
+  await click("Catalog");
+  await select("Silent");
+  assert.equal(await evaluate("document.querySelector('.detail .act.fill').disabled"), true);
+  await click("Show in folder", "document.querySelector('.detail')");
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.deepEqual(revealed, [path.join(songsFolder, "Silent")]);
+
+  // Dark, narrow, and in Portuguese.
+  if (shots) {
+    await evaluate("window.autochart.settings.update({ theme: 'dark', language: 'pt-BR' })");
+    win.webContents.reload();
+    await click("Catálogo");
+    await rowsAre(everything);
+    await shot("5-dark-pt");
+    win.setSize(900, 700);
+    await shot("6-narrow");
+    win.setSize(1360, 880);
+    await evaluate("window.autochart.settings.update({ theme: 'light', language: 'en' })");
+    win.webContents.reload();
+    await click("Catalog");
+    await rowsAre(everything);
+  }
+
+  // Removing the folder leaves the songs and the projects.
+  await evaluate("document.querySelector('.rail-folder').click()");
+  await click("Remove", "document.querySelector('.catalog-place')");
+  await click("Remove", "document.querySelector('dialog[open]')");
+  await waitFor("document.body.innerText.includes('Your songs, wherever they are')", "folder removed");
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  assert.deepEqual(projects().sort(), [...made].sort());
+  assert.equal(await snapshot(songsFolder), before, "a song folder changed");
+  assert.deepEqual(errors, []);
+  console.log("song catalog page checks passed");
+}
+
+app.on("will-quit", () => {
+  server.close();
+  try { fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5 }); } catch { /* the profile may still be closing */ }
+});
+const timeout = setTimeout(() => { console.error("Timed out"); app.exit(1); }, 300000);
+main().then(() => app.exit(0), (error) => { console.error(error); app.exit(1); }).finally(() => clearTimeout(timeout));

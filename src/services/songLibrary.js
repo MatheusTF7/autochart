@@ -5,6 +5,7 @@ import { buildPlayableTrack } from "../lib/chart/tempoMap.js";
 import { importedGuitarTakeId, isGuitarTake, isImportedGuitarTake, withImportedGuitarTakes } from "../../shared/finalSlots.js";
 import { partTakeCount } from "../../shared/partTracks.js";
 import { coverArtSeed } from "../lib/coverArt/render.js";
+import { registerDiskFile } from "./catalogFiles.js";
 import { trackSave } from "./pendingSaves.js";
 import {
   createSongFromImport,
@@ -13,7 +14,6 @@ import {
   stripBlobs,
 } from "./songSchema.js";
 import {
-  electronFiles,
   electronLibrary,
   hasElectronLibrary,
   isWebApp,
@@ -42,7 +42,7 @@ async function blobToPayload(blob, fallbackName, fallbackMime, role) {
       source: { kind: "selected-file", token: blob.selectedFileToken },
     };
   }
-  const capability = await electronFiles()?.registerLibraryAsset?.(blob, role);
+  const capability = await registerDiskFile(blob, role);
   if (capability?.token) {
     return {
       name: blob.name || fallbackName,

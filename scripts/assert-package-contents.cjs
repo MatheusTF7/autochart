@@ -199,6 +199,7 @@ function isAllowedAppFile(relative, platform, arch, distAllowlist = new Set()) {
     "shared/vocalsExport.js",
     "shared/stemSplit.js",
     "shared/sng.js",
+    "shared/songFiles.js",
     "shared/stemTables.js",
     "shared/modelCatalog.js",
     "shared/usageEvents.js",
