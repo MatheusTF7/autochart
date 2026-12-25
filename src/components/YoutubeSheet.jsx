@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { I } from "../icons.jsx";
+import ProgressRing from "./ProgressRing.jsx";
 import { t, tn, useLanguage } from "../i18n/index.js";
 import {
   cancelYoutube, getYoutubeStatus, installYoutubeTool, listYoutubeVideos, youtubeErrorText, youtubeThumbnail,
@@ -149,7 +150,7 @@ export default function YoutubeSheet({ onImport, onClose }) {
               </div>
             </form>
           )}
-          {busy === "list" && <p className="rb-pack-note" role="status">{t("Looking up the links… {percent}%", { percent: Math.round(progress * 100) })}</p>}
+          {busy === "list" && <p className="rb-pack-note yt-looking" role="status"><ProgressRing value={progress ? Math.round(progress * 100) : null} /> {t("Looking up the links…")}</p>}
           {error && <p className="yt-error" role="alert">{error}</p>}
           {failed.length > 0 && (
             <ul className="yt-failed" role="status">

@@ -10,6 +10,9 @@ import { SongArchiveError } from "../../services/songArchives.js";
 import { isRbImportError, sniffRbContainer } from "../../services/rbImport.js";
 import RbPackSheet from "../../components/RbPackSheet.jsx";
 import YoutubeSheet from "../../components/YoutubeSheet.jsx";
+import ProgressLine from "../../components/ProgressLine.jsx";
+import ProgressRing from "../../components/ProgressRing.jsx";
+import { downloadPercent, downloadStepText, useYoutubeDownload } from "../../hooks/useYoutubeDownload.js";
 import { cancelYoutube, hasYoutubeImport } from "../../services/youtubeImport.js";
 import { I } from "../../icons.jsx";
 import { takeCardName, takeTitle } from "./takeNames.js";
@@ -945,7 +948,7 @@ function DemucsAuditionStage({ project }) {
   );
 }
 
-export default function PreviewStage({ project, parts = null, ws, highwayRef, onOpenSongFolders }) {
+export default function PreviewStage({ project, parts = null, ws, highwayRef, onOpenSongFolders, awaitedSong = null, openError = "" }) {
   const {
     importedSong,
     background,
@@ -985,8 +988,6 @@ export default function PreviewStage({ project, parts = null, ws, highwayRef, on
   const [folderError, setFolderError] = useState("");
   const [youtubeOpen, setYoutubeOpen] = useState(false);
   const closeYoutube = useCallback(() => setYoutubeOpen(false), []);
-  // How much of a YouTube song is in (0 to 1), or null.
-  const [download, setDownload] = useState(null);
   const folderInputRef = useRef(null);
   const canOpenFolders = Boolean(onOpenSongFolders) && !sourceAudioFile && !busy;
   const [compareLayout, setCompareLayout] = useState("side");
@@ -1102,12 +1103,11 @@ export default function PreviewStage({ project, parts = null, ws, highwayRef, on
     setFolderError("");
     setFolderBusy(true);
     try {
-      await onOpenSongFolders(folders, { onDownload: setDownload });
+      await onOpenSongFolders(folders);
     } catch (error) {
-      if (error?.code !== "canceled") setFolderError(error?.message || t("That folder couldn't be opened."));
+      setFolderError(error?.message || t("That folder couldn't be opened."));
     } finally {
       setFolderBusy(false);
-      setDownload(null);
     }
   };
 
@@ -1300,6 +1300,8 @@ export default function PreviewStage({ project, parts = null, ws, highwayRef, on
   // The empty stage: drop or pick a song; with the media loaded it's only a
   // nudge to generate. Drums or bass with no take yet show the same.
   const renderEmptyStage = (forPart) => {
+    if (awaitedSong) return <AwaitedSongStage song={awaitedSong} />;
+    const problem = folderError || openError;
     const body = (
       <>
         <div className="dz-illu">
@@ -1328,8 +1330,8 @@ export default function PreviewStage({ project, parts = null, ws, highwayRef, on
         <div className="dz-title">
           {dropHot ? t("Drop to import") : sourceAudioFile ? t("Media is ready") : t("No chart yet")}
         </div>
-        <div className={"dz-sub" + (folderError ? " is-error" : "")} role={folderError ? "alert" : undefined}>
-          {folderError || (sourceAudioFile
+        <div className={"dz-sub" + (problem ? " is-error" : "")} role={problem ? "alert" : undefined}>
+          {problem || (sourceAudioFile
             ? t(PART_BY_ID[forPart || "guitar"].emptyStage)
             : canOpenFolders
               ? t("Drop a song, music video or Clone Hero song folder here, or click to browse.")
@@ -1351,24 +1353,21 @@ export default function PreviewStage({ project, parts = null, ws, highwayRef, on
               folderInputRef.current?.click();
             }}
           >
-            <I.folder /> {folderBusy && download === null ? t("Opening…") : t("Open a Clone Hero song folder")}
+            <I.folder /> {folderBusy ? t("Opening…") : t("Open a Clone Hero song folder")}
           </button>
         )}
         {canOpenFolders && hasYoutubeImport() && (
           <button
             type="button"
             className="dz-folder"
-            disabled={folderBusy && download === null}
+            disabled={folderBusy}
             onClick={(e) => {
               e.preventDefault();
               e.stopPropagation();
-              if (download !== null) cancelYoutube("download");
-              else setYoutubeOpen(true);
+              setYoutubeOpen(true);
             }}
           >
-            {download !== null
-              ? <><I.close /> {t("Downloading… {percent}%", { percent: Math.round(download * 100) })} · {t("Cancel")}</>
-              : <><I.download /> {t("From YouTube")}</>}
+            <I.download /> {t("From YouTube")}
           </button>
         )}
       </>
@@ -1650,6 +1649,26 @@ export default function PreviewStage({ project, parts = null, ws, highwayRef, on
         />
       )}
     </section>
+  );
+}
+
+// A YouTube song on its way into this project, in the empty stage's place.
+function AwaitedSongStage({ song }) {
+  const download = useYoutubeDownload();
+  const coming = download?.id === song.id ? download : null;
+  // Saved, and being read into the project.
+  const step = coming ? downloadStepText(coming) : t("Opening…");
+  const percent = downloadPercent(coming);
+  return (
+    <div className="dropzone is-ready is-loading">
+      <ProgressRing value={percent} />
+      <div className="dz-title">{song.title}</div>
+      {song.artist && <div className="dz-sub">{song.artist}</div>}
+      <ProgressLine value={percent} label={step} />
+      <div className="dz-step" role="status">{step}</div>
+      <div className="dz-sub">{t("You can keep using Autochart while it downloads.")}</div>
+      <button type="button" className="settings-secondary" onClick={() => cancelYoutube("download")} disabled={!coming || coming.step === "saving"}>{t("Cancel")}</button>
+    </div>
   );
 }
 

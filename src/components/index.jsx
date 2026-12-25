@@ -5,9 +5,10 @@ import { useState, useSyncExternalStore } from "react";
 import ProgressRing from "./ProgressRing.jsx";
 import HelpMenu from "./HelpMenu.jsx";
 import { getQueue, queueSummary, subscribeQueue } from "../services/generationQueue.js";
+import { downloadPercent, downloadStepText, useYoutubeDownload } from "../hooks/useYoutubeDownload.js";
 import useCoverArt from "../hooks/useCoverArt.js";
 import { peekCoverArt } from "../lib/coverArt/index.js";
-import { t } from "../i18n/index.js";
+import { t, useLanguage } from "../i18n/index.js";
 
 // Generated cover for a song without album art: a seeded print drawn off the
 // main thread (see lib/coverArt), faded in once it is ready. Covers already
@@ -52,11 +53,32 @@ const LIB_FILTERS = [
   { id: "favorites", get name() { return t("Favorites"); } },
 ];
 
+// A YouTube song coming in, on every page: the Library when it's one of an
+// import there, else the project it opens in.
+function RailDownload({ onOpen }) {
+  useLanguage();
+  const download = useYoutubeDownload();
+  if (!download) return null;
+  const step = downloadStepText(download);
+  return (
+    <button
+      type="button"
+      className="rail-item rail-download"
+      onClick={onOpen}
+      title={`${download.title} · ${step}`}
+    >
+      <ProgressRing value={downloadPercent(download)} />
+      <span className="rail-item-label"><b>{download.title}</b><small>{step}</small></span>
+    </button>
+  );
+}
+
 export function Rail({
   theme,
   setTheme,
   page,
   onNav,
+  onShowDownload,
   libFilter,
   onLibFilter,
   libCounts,
@@ -173,6 +195,7 @@ export function Rail({
       )}
 
       <div className="rail-spacer" />
+      {!web && <RailDownload onOpen={onShowDownload} />}
       <HelpMenu onFeedback={onFeedback} />
       <a className="rail-item quiet rail-tips" href={SITE_LINKS.tips} target="_blank" rel="noreferrer" title={t("Buy me a coffee")}>
         <I.cup />

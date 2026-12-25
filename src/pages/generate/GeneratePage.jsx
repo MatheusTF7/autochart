@@ -60,7 +60,7 @@ function VideoSheet({ project, parts }) {
 // deck; Inpaint and Edit swap them for the editor panel and the song map +
 // piano roll. The stage stays put through every switch: one highway, one
 // playhead.
-export default function GeneratePage({ importedSong, initialFile = null, onOpenSongFolders, onSongTitle, onSaved, onGeneratedSong, onProjectIdentified, onSetup, onOpenSettings, active = true, workspaceKey, onBusyChange, theme = "light", videoRequest = null, onVideoRequestHandled = null }) {
+export default function GeneratePage({ importedSong, initialFile = null, awaitedSong = null, openError = "", onOpenSongFolders, onSongTitle, onSaved, onGeneratedSong, onProjectIdentified, onSetup, onOpenSettings, active = true, workspaceKey, onBusyChange, theme = "light", videoRequest = null, onVideoRequestHandled = null }) {
   const baseProject = useGenerateProject({ importedSong, onSaved, onGeneratedSong, onProjectIdentified, visible: active });
   const highwayRef = useRef(null);
   const parts = useParts(baseProject);
@@ -183,7 +183,7 @@ export default function GeneratePage({ importedSong, initialFile = null, onOpenS
       <div className="main" style={{ padding: 0 }}>
         <div className={"gen-screen" + (editing ? " is-editing" : "")} data-tab={project.workTab} style={{ "--art-accent": tint }}>
           <ProjectBar project={project} parts={parts} />
-          <PreviewStage project={project} parts={parts} ws={regenWs} highwayRef={highwayRef} onOpenSongFolders={onOpenSongFolders} />
+          <PreviewStage project={project} parts={parts} ws={regenWs} highwayRef={highwayRef} onOpenSongFolders={onOpenSongFolders} awaitedSong={awaitedSong} openError={openError} />
           {editing && editor === "vocals" ? (
             <>
               <VocalEditTimeline project={project} ed={vocalEd} highwayRef={highwayRef} active={vocalEditing} />

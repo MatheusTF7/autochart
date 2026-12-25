@@ -2,7 +2,7 @@ import { isVideoMedia, makeVideoThumbnail } from "./mediaMetadata.js";
 import { importSongFolders } from "./songImport.js";
 import { deleteProjectRecord, getProjectDeletionDetails, revokeCoverUrl, updateSongRecord } from "./songLibrary.js";
 import { createVideoFileUrl } from "./videoPreview.js";
-import { cancelYoutube } from "./youtubeImport.js";
+import { cancelYoutube, getYoutubeDownload, youtubeErrorText } from "./youtubeImport.js";
 import { t } from "../i18n/index.js";
 
 // The desktop Library's song import (song folders and song files), kept
@@ -10,10 +10,9 @@ import { t } from "../i18n/index.js";
 // is left mid-import. Undo removes exactly the projects this import created;
 // the files it read from are never touched. One import runs at a time.
 //
-// State: null, or { phase, total, done, name, download, imported, failed, stopped,
+// State: null, or { phase, youtube, total, done, name, imported, failed, stopped,
 // stopping, removed, kept, undoFailed, disposition }, where phase is
-// "running", "done", "undoing" or "undone", and download is how much of a
-// YouTube song is in (0 to 1), or null.
+// "running", "done", "undoing" or "undone".
 
 let state = null;
 let stopRequested = false;
@@ -80,13 +79,15 @@ export function bulkImportBusy() {
 
 export async function startBulkImport(folders, { onSaved } = {}) {
   if (bulkImportBusy()) throw new Error(t("Songs are still importing. Try again once they're in."));
+  // Videos download one at a time, and a project may be waiting for one.
+  const youtube = folders.some((folder) => folder.youtube);
+  if (youtube && getYoutubeDownload()) throw new Error(youtubeErrorText("busy"));
   stopRequested = false;
   const imported = [];
-  set({ phase: "running", total: folders.length, done: 0, name: folders[0]?.name || "", imported, failed: [] });
+  set({ phase: "running", youtube, total: folders.length, done: 0, name: folders[0]?.name || "", imported, failed: [] });
   const result = await importSongFolders(folders, {
     shouldStop: () => stopRequested,
-    onProgress: ({ done, name }) => set({ ...state, done, name, download: null, imported: [...imported] }),
-    onDownload: (download) => set({ ...state, download }),
+    onProgress: ({ done, name }) => set({ ...state, done, name, imported: [...imported] }),
     onImported: (project, song, saved) => {
       imported.push(project);
       set({ ...state, imported: [...imported] });
@@ -105,7 +106,7 @@ export function stopBulkImport() {
   if (state?.phase !== "running") return;
   stopRequested = true;
   set({ ...state, stopping: true });
-  cancelYoutube("download");
+  if (state.youtube) cancelYoutube("download");
 }
 
 /**

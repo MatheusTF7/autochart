@@ -38,6 +38,8 @@ import { SongArchiveError } from "../services/songArchives.js";
 import { isRbImportError } from "../services/rbImport.js";
 import { hasYoutubeImport } from "../services/youtubeImport.js";
 import YoutubeSheet from "../components/YoutubeSheet.jsx";
+import ProgressLine from "../components/ProgressLine.jsx";
+import { downloadPercent, downloadStepText, useYoutubeDownload } from "../hooks/useYoutubeDownload.js";
 import QueuePanel from "./QueuePanel.jsx";
 import {
   deleteProjectRecord,
@@ -387,12 +389,14 @@ function DetailPanel({
 // The import's progress, then its result with Undo.
 function ImportNotice({ bulk, onStop, onUndo, onDismiss }) {
   const { phase, imported = [], failed = [] } = bulk;
+  const download = useYoutubeDownload();
+  const running = phase === "running";
+  const step = running && !bulk.stopping && download ? downloadStepText(download) : "";
   let message;
   if (phase === "running") {
     message = bulk.stopping
       ? t("Stopping after this song… {count} imported", { count: imported.length })
-      : t("Importing {number} of {total}", { number: Math.min(bulk.done + 1, bulk.total), total: bulk.total }) + (bulk.name ? ` · ${bulk.name}` : "")
-        + (typeof bulk.download === "number" ? ` · ${t("downloading {percent}%", { percent: Math.round(bulk.download * 100) })}` : "");
+      : t("Importing {number} of {total}", { number: Math.min(bulk.done + 1, bulk.total), total: bulk.total }) + (bulk.name ? ` · ${bulk.name}` : "");
   } else if (phase === "done") {
     message = imported.length === 1
       ? t("Imported “{title}”", { title: imported[0].title })
@@ -410,7 +414,9 @@ function ImportNotice({ bulk, onStop, onUndo, onDismiss }) {
   return (
     <div className="import-notice" role="status" aria-live="polite">
       <div className="import-notice-row">
+        {running && <ProgressRing value={downloadPercent(download)} />}
         <span className="import-notice-msg">{message}</span>
+        {step && <span className="import-notice-step">{step}</span>}
         {phase === "running" && !bulk.stopping && (
           <button type="button" className="btn-quiet" onClick={onStop}>{t("Stop")}</button>
         )}
@@ -423,6 +429,7 @@ function ImportNotice({ bulk, onStop, onUndo, onDismiss }) {
           <button type="button" className="import-notice-close" onClick={onDismiss} aria-label={t("Dismiss")}><I.close /></button>
         )}
       </div>
+      {step && <ProgressLine value={downloadPercent(download)} label={step} />}
       {problems.length > 0 && phase !== "running" && (
         <details className="import-notice-problems">
           <summary>

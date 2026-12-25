@@ -6,7 +6,7 @@ import {
 } from "./services/songLibrary.js";
 import { queueSongRunning, subscribeGenerationEvents } from "./services/generation.js";
 import { bulkImportBusy, startBulkImport } from "./services/bulkImport.js";
-import { saveYoutubeSong } from "./services/youtubeImport.js";
+import { getYoutubeDownload, saveYoutubeSong, youtubeErrorText } from "./services/youtubeImport.js";
 import { getQueue, subscribeQueue } from "./services/generationQueue.js";
 import { importSongFolder, saveImportedSong } from "./services/songImport.js";
 import { importRbSongEntry } from "./services/rbImport.js";
@@ -336,27 +336,62 @@ export default function App() {
     setPage("generate");
   };
 
+  // One YouTube song into an empty project. The project itself holds what it
+  // waits for (awaited) and why that failed (openError): its page is taken
+  // down whenever another one is open, and a download outlives that.
+  const openYoutubeSong = async (key, song) => {
+    const mark = (patch) => setWorkspace((current) => ({
+      ...current,
+      projects: current.projects.map((project) => (project.key === key ? { ...project, ...patch } : project)),
+    }));
+    mark({ awaited: song, openError: "" });
+    try {
+      const saved = await saveYoutubeSong(song);
+      // A Library opened meanwhile shows it.
+      setLibraryRefresh((n) => n + 1);
+      const data = await recordToImported((await getSongRecord(saved.id)) || saved);
+      setWorkspace((current) => {
+        const rest = current.projects.filter((project) => project.key !== key);
+        // Whoever moved on to another project stays there, and finds the song
+        // in the Library.
+        if (current.activeProject !== key) return { ...current, projects: rest };
+        const next = crypto.randomUUID();
+        return { projects: [...rest, { key: next, songId: data.id, importedSong: data }], activeProject: next };
+      });
+    } catch (error) {
+      mark({ awaited: null, openError: error?.code === "canceled" ? "" : error?.message || String(error) });
+    }
+  };
+
+  // The sidebar's download leads to the project waiting for it, else to the
+  // Library, whose import it is.
+  const handleShowDownload = () => {
+    const waiting = projects.find((project) => project.awaited);
+    if (waiting) setWorkspace((current) => ({ ...current, activeProject: waiting.key }));
+    setPage(waiting ? "generate" : "library");
+  };
+
   // Song folders (or several song files) brought into an empty project. One
   // folder opens in that project's place; several songs import into the
   // Library, where the import can be undone, and the empty project stays as
-  // it was. A YouTube song ({ name, youtube }) comes in the same way;
-  // onDownload hears how far it is, from 0 to 1.
-  const handleOpenSongFolders = async (key, folders, { onDownload } = {}) => {
+  // it was. YouTube songs ({ name, youtube }) come in the same way.
+  const handleOpenSongFolders = async (key, folders) => {
     if (folders.length > 1) {
       if (isWebApp()) throw new Error(t("That's more than one song. Open one at a time here."));
       if (bulkImportBusy()) throw new Error(t("Songs are still importing. Try again once they're in."));
+      if (folders.some((folder) => folder.youtube) && getYoutubeDownload()) throw new Error(youtubeErrorText("busy"));
       setPage("library");
       startBulkImport(folders).catch((error) => console.warn("[import] Folder import failed:", error));
       return;
     }
     const folder = folders[0];
-    const saved = folder?.youtube
-      ? await saveYoutubeSong(folder.youtube, { onDownload })
-      : await saveImportedSong(
-        folder?.rbSource ? await importRbSongEntry(folder.rbSource) : await importSongFolder(folder.files)
-      );
-    // A Library opened meanwhile shows it.
-    setLibraryRefresh((n) => n + 1);
+    if (folder?.youtube) {
+      await openYoutubeSong(key, folder.youtube);
+      return;
+    }
+    const saved = await saveImportedSong(
+      folder?.rbSource ? await importRbSongEntry(folder.rbSource) : await importSongFolder(folder.files)
+    );
     const data = await recordToImported((await getSongRecord(saved.id)) || saved);
     // The web holds one song at a time: it opens the way Start opens one.
     if (isWebApp()) {
@@ -364,16 +399,13 @@ export default function App() {
       return;
     }
     setWorkspace((current) => {
-      // A download takes a while: whoever moved on to another project stays
-      // there, and finds the song in the Library.
-      if (folder.youtube && current.activeProject !== key) return current;
       const rest = current.projects.filter((project) => project.key !== key);
       const existing = rest.find((project) => project.songId === data.id);
       if (existing) return { projects: rest, activeProject: existing.key };
       const next = crypto.randomUUID();
       return { projects: [...rest, { key: next, songId: data.id, importedSong: data }], activeProject: next };
     });
-    if (!folder.youtube) setPage("generate");
+    setPage("generate");
   };
 
   // Start hands over the picked file; the new project reads it as if it had
@@ -422,7 +454,7 @@ export default function App() {
     setWorkspace((current) => {
       const next = current.projects.map((project) =>
         project.key === key && Boolean(project.busy) !== busy ? { ...project, busy } : project
-      ).filter((project) => project.key === current.activeProject || project.busy);
+      ).filter((project) => project.key === current.activeProject || project.busy || project.awaited);
       // Only the current workspace and background work need to hold audio and
       // chart data in memory. Completed background projects reopen from disk.
       return next.length === current.projects.length && next.every((project, i) => project === current.projects[i])
@@ -466,6 +498,7 @@ export default function App() {
           setTheme={handleSetTheme}
           page={page}
           onNav={setPage}
+          onShowDownload={handleShowDownload}
           libFilter={libFilter}
           onLibFilter={(id) => {
             setLibFilter(id);
@@ -505,7 +538,9 @@ export default function App() {
               active={page === "generate" && activeProject === project.key}
               importedSong={project.importedSong}
               initialFile={project.pendingFile}
-              onOpenSongFolders={(folders, options) => handleOpenSongFolders(project.key, folders, options)}
+              awaitedSong={project.awaited || null}
+              openError={project.openError || ""}
+              onOpenSongFolders={(folders) => handleOpenSongFolders(project.key, folders)}
               onSongTitle={handleSongTitle}
               onSaved={handleLibrarySaved}
               onGeneratedSong={(data) => handleGeneratedSong(project.key, data)}

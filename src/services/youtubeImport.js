@@ -82,14 +82,39 @@ async function squareCover(bytes) {
   }
 }
 
+// The song coming in right now, for every page to show: null, or { id, title,
+// artist, step, progress }. step is "looking" (yt-dlp is asking YouTube, a few
+// seconds with nothing to count), "downloading" (progress, 0 to 1) or "saving".
+let current = null;
+const listeners = new Set();
+
+function setCurrent(next) {
+  current = next;
+  listeners.forEach((listener) => listener());
+}
+
+export function getYoutubeDownload() {
+  return current;
+}
+
+export function subscribeYoutubeDownload(listener) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
 // Downloads one video ({ id, title, artist, guessed }) and saves it as a
 // project with no chart yet, like a song file brought in. guessed: nobody
 // changed the list's artist and title, so the music data a playlist's list
 // doesn't carry may replace them.
-export async function saveYoutubeSong(song, { onDownload } = {}) {
-  onDownload?.(0);
-  const got = await withProgress("download", onDownload, () => ask("download", song.id));
+export async function saveYoutubeSong(song) {
+  if (current) throw Object.assign(new Error(youtubeErrorText("busy")), { code: "busy" });
+  setCurrent({ id: song.id, title: song.title, artist: song.artist, step: "looking", progress: 0 });
+  let got = null;
   try {
+    got = await withProgress("download", (progress) => {
+      setCurrent({ ...current, step: progress < 1 ? "downloading" : "saving", progress });
+    }, () => ask("download", song.id));
+    setCurrent({ ...current, step: "saving" });
     const { info, audio } = got;
     const known = song.guessed && info?.track && info?.artist;
     const saved = await saveSongRecord(buildSourceReplacementRecord({
@@ -106,6 +131,7 @@ export async function saveYoutubeSong(song, { onDownload } = {}) {
     }));
     return saved;
   } finally {
-    electronYoutube().release(got.key).catch(() => {});
+    setCurrent(null);
+    if (got) electronYoutube().release(got.key).catch(() => {});
   }
 }

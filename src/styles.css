@@ -9841,6 +9841,25 @@ html.is-dragging-take * { cursor: grabbing !important; }
 .rb-pack-parts .part-icon { width: 16px; height: 16px; }
 .rb-pack-badge { flex: none; font-size: var(--fs-sm); color: var(--text-dim); background: var(--surface); border-radius: 999px; padding: 2px 7px; white-space: nowrap; }
 .rb-pack-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding-top: 4px; }
+/* A thin bar that sweeps until there's a number (ProgressLine.jsx) */
+.progress-line { display: block; width: 100%; height: 4px; overflow: hidden; border-radius: 999px; background: var(--surface-2); }
+.progress-line i { display: block; height: 100%; border-radius: inherit; background: var(--purple); transition: width .2s; }
+.progress-line.is-indeterminate i { width: 35%; animation: lineSweep 1.3s ease-in-out infinite; }
+@keyframes lineSweep { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+@media (prefers-reduced-motion: reduce) { .progress-line.is-indeterminate i { width: 100%; opacity: .5; animation: none; } }
+.dropzone.is-loading > .progress-ring { width: 56px; height: 56px; margin-bottom: 22px; }
+.dropzone.is-loading > .progress-line { width: min(320px, 80%); margin-top: 24px; }
+.dropzone.is-loading > .dz-step { margin-top: 10px; font-weight: 600; font-size: var(--fs-base); color: var(--text); }
+.dropzone.is-loading > button { pointer-events: auto; margin-top: 18px; }
+.import-notice-row > .progress-ring { flex: none; width: 18px; height: 18px; }
+.import-notice-step { flex: none; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.import-notice > .progress-line { margin: 6px 8px 2px 0; width: auto; }
+.rail-download .progress-ring { flex: none; width: 18px; height: 18px; }
+.rail-download .rail-item-label { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
+.rail-download b, .rail-download small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rail-download small { color: var(--text-dim); font-size: var(--fs-xs); }
+.yt-looking { display: flex; align-items: center; gap: 8px; }
+.yt-looking .progress-ring { flex: none; width: 16px; height: 16px; }
 /* Songs from YouTube */
 .yt-sheet { width: min(600px, calc(100vw - 24px)); }
 .yt-body { min-height: 0; }
