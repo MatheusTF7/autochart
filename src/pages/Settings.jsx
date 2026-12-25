@@ -45,6 +45,7 @@ import { electronPlatform, isWebApp } from "../services/runtimeBridge.js";
 import { useStemhqManagement } from "../hooks/useStemhqManagement.js";
 import { StemhqModel, StemhqDiagnostics } from "../components/StemhqModels.jsx";
 import StorageSettings from "../components/StorageSettings.jsx";
+import YoutubeTool from "../components/YoutubeTool.jsx";
 import { playCountInPreview, stopCountInPreview } from "../services/countInPreview.js";
 
 const EMPTY_SETTINGS = {
@@ -1198,6 +1199,7 @@ export default function Settings() {
               </div>
             </div>
           </section>
+          {!web && <YoutubeTool />}
           </div>
 
         {!web && <StorageSettings

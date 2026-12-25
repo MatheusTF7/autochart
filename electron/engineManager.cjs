@@ -2311,6 +2311,7 @@ module.exports = {
   seedSeparation,
   cacheAudio,
   cacheAnalysisAudio,
+  findRealNodeBinary,
   resolveEntryProcess,
   rewriteJobForCpu,
   engineCacheRoots,

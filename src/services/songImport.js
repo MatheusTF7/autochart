@@ -754,7 +754,9 @@ export async function saveMediaSong(file) {
 // stopped or failed run keeps what it finished. Returns the saved projects'
 // ids and titles and why any song failed. onImported also gets the song it
 // came from.
-export async function importSongFolders(folders, { onProgress, onImported, shouldStop } = {}) {
+// A YouTube video ({ name, youtube }) downloads first; onDownload hears how
+// far it is, from 0 to 1.
+export async function importSongFolders(folders, { onProgress, onImported, onDownload, shouldStop } = {}) {
   const imported = [];
   const failed = [];
   for (const [index, folder] of folders.entries()) {
@@ -765,6 +767,9 @@ export async function importSongFolders(folders, { onProgress, onImported, shoul
       if (folder.rbSource) {
         const { importRbSongEntry } = await import("./rbImport.js");
         saved = await saveImportedSong(await importRbSongEntry(folder.rbSource));
+      } else if (folder.youtube) {
+        const { saveYoutubeSong } = await import("./youtubeImport.js");
+        saved = await saveYoutubeSong(folder.youtube, { onDownload });
       } else if (folder.file) {
         saved = await saveMediaSong(folder.file);
       } else {
@@ -774,6 +779,8 @@ export async function importSongFolders(folders, { onProgress, onImported, shoul
       imported.push(project);
       onImported?.(project, folder, saved);
     } catch (error) {
+      // Stopped mid-download: left out like the songs after it.
+      if (error?.code === "canceled") break;
       failed.push({ name: folder.name || "Song", message: error?.message || String(error) });
     }
   }

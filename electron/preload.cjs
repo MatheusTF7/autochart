@@ -196,6 +196,22 @@ contextBridge.exposeInMainWorld("autochart", {
     request: (name, params) => invoke("lyrics:request", name, params),
     toRomaji: (text) => invoke("lyrics:toRomaji", text),
   },
+  // Songs from YouTube links (electron/youtubeImport.cjs).
+  youtube: {
+    status: (options) => invoke("youtube:status", { check: options?.check === true }),
+    install: () => invoke("youtube:install"),
+    remove: () => invoke("youtube:remove"),
+    list: (links) => invoke("youtube:list", { links }),
+    thumbnail: (id) => invoke("youtube:thumbnail", { id }),
+    download: (id) => invoke("youtube:download", { id }),
+    release: (key) => invoke("youtube:release", { key }),
+    cancel: (kind) => invoke("youtube:cancel", { kind }),
+    onProgress: (callback) => {
+      const listener = (_event, payload) => callback(payload);
+      ipcRenderer.on("youtube:progress", listener);
+      return () => ipcRenderer.removeListener("youtube:progress", listener);
+    },
+  },
   hardware: {
     isAvailable: () => true,
     probe: () => invoke("hardware:probe"),

@@ -45,11 +45,13 @@ const appUpdatesModule = require("./appUpdates.cjs");
 const usageCountsModule = require("./usageCounts.cjs");
 const feedbackModule = require("./feedback.cjs");
 const { createLyricsLookup } = require("./lyricsLookup.cjs");
+const { createYoutubeImport } = require("./youtubeImport.cjs");
 const { registerVideoExportIpc } = require("./videoExport.cjs");
 const fileCapabilities = new FileCapabilityRegistry();
 const releaseSmokePaths = resolveReleaseSmokePaths();
 const releaseSmokeSenderIds = new Set();
 let lyricsLookup = null;
+let youtubeImport = null;
 let videoExport = null;
 const activeRb3Packs = new Map();
 
@@ -947,6 +949,48 @@ function registerIpcHandlers() {
       return { ok: false, code: error.code || "failed", message: String(error.message || error), retryAfter: error.retryAfter || 0 };
     }
   });
+
+  // Songs from YouTube links (electron/youtubeImport.cjs). Error codes don't
+  // cross IPC, so every answer is { ok, data } or { ok: false, code, message }.
+  youtubeImport = createYoutubeImport({
+    root: app.getPath("userData"),
+    nodePath: () => engineManager.findRealNodeBinary() || "",
+  });
+  const youtubeHandle = (name, run) => ipcMain.handle(`youtube:${name}`, async (event, payload) => {
+    if (!BrowserWindow.fromWebContents(event.sender)) throw new Error("Unknown sender.");
+    let sentAt = 0;
+    const progress = (kind) => (detail) => {
+      // A download reports many times a second; the page needs a few.
+      if (detail.received < detail.total && Date.now() - sentAt < 150) return;
+      sentAt = Date.now();
+      if (!event.sender.isDestroyed()) event.sender.send("youtube:progress", { kind, ...detail });
+    };
+    try {
+      return { ok: true, data: await run(payload && typeof payload === "object" ? payload : {}, event, progress) };
+    } catch (error) {
+      return { ok: false, code: String(error.code || "failed"), message: String(error.message || error) };
+    }
+  });
+  youtubeHandle("status", ({ check }) => youtubeImport.status({ check: check === true }));
+  youtubeHandle("install", (_payload, _event, progress) => youtubeImport.install(progress("install")));
+  youtubeHandle("remove", () => youtubeImport.remove());
+  youtubeHandle("list", ({ links }, _event, progress) => {
+    const listed = progress("list");
+    return youtubeImport.list(links, { onListed: ({ done, total }) => listed({ received: done, total }) });
+  });
+  youtubeHandle("thumbnail", ({ id }) => youtubeImport.thumbnail(id));
+  youtubeHandle("download", async ({ id }, event, progress) => {
+    const { audio, ...result } = await youtubeImport.download(id, { onProgress: progress("download") });
+    try {
+      const capability = await fileCapabilities.register(event.sender, audio.path, { mime: audio.mime, purpose: "library:audio" });
+      return { ...result, audio: { token: capability.token, name: audio.name, mime: audio.mime, size: audio.size } };
+    } catch (error) {
+      await youtubeImport.release(result.key);
+      throw error;
+    }
+  });
+  youtubeHandle("release", ({ key }) => youtubeImport.release(key));
+  youtubeHandle("cancel", ({ kind }) => youtubeImport.cancel(kind === "list" ? "list" : "download"));
 
   ipcMain.handle("hardware:probe", async () => {
     return hardwareProbe.probeHardware(await readAppSettings());
@@ -2139,6 +2183,7 @@ if (hasSingleInstanceLock) {
   app.on("before-quit", () => {
     quitRequested = true;
     stemhqTool.setup.stop();
+    youtubeImport?.cancel();
     windowDecoder.cancelAll();
     engineManager.cancelAllJobs();
     videoExport?.cancelAll().catch(() => {});

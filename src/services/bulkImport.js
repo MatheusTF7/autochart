@@ -2,6 +2,7 @@ import { isVideoMedia, makeVideoThumbnail } from "./mediaMetadata.js";
 import { importSongFolders } from "./songImport.js";
 import { deleteProjectRecord, getProjectDeletionDetails, revokeCoverUrl, updateSongRecord } from "./songLibrary.js";
 import { createVideoFileUrl } from "./videoPreview.js";
+import { cancelYoutube } from "./youtubeImport.js";
 import { t } from "../i18n/index.js";
 
 // The desktop Library's song import (song folders and song files), kept
@@ -9,9 +10,10 @@ import { t } from "../i18n/index.js";
 // is left mid-import. Undo removes exactly the projects this import created;
 // the files it read from are never touched. One import runs at a time.
 //
-// State: null, or { phase, total, done, name, imported, failed, stopped,
+// State: null, or { phase, total, done, name, download, imported, failed, stopped,
 // stopping, removed, kept, undoFailed, disposition }, where phase is
-// "running", "done", "undoing" or "undone".
+// "running", "done", "undoing" or "undone", and download is how much of a
+// YouTube song is in (0 to 1), or null.
 
 let state = null;
 let stopRequested = false;
@@ -83,7 +85,8 @@ export async function startBulkImport(folders, { onSaved } = {}) {
   set({ phase: "running", total: folders.length, done: 0, name: folders[0]?.name || "", imported, failed: [] });
   const result = await importSongFolders(folders, {
     shouldStop: () => stopRequested,
-    onProgress: ({ done, name }) => set({ ...state, done, name, imported: [...imported] }),
+    onProgress: ({ done, name }) => set({ ...state, done, name, download: null, imported: [...imported] }),
+    onDownload: (download) => set({ ...state, download }),
     onImported: (project, song, saved) => {
       imported.push(project);
       set({ ...state, imported: [...imported] });
@@ -102,6 +105,7 @@ export function stopBulkImport() {
   if (state?.phase !== "running") return;
   stopRequested = true;
   set({ ...state, stopping: true });
+  cancelYoutube("download");
 }
 
 /**

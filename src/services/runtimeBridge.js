@@ -31,6 +31,11 @@ export function electronHardware() {
   return getAutochartBridge()?.hardware || null;
 }
 
+// Songs from YouTube links: the desktop app only.
+export function electronYoutube() {
+  return getAutochartBridge()?.youtube || null;
+}
+
 export function electronFiles() {
   return getAutochartBridge()?.files || null;
 }

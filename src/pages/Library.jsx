@@ -36,6 +36,8 @@ import {
 } from "../services/generationQueue.js";
 import { SongArchiveError } from "../services/songArchives.js";
 import { isRbImportError } from "../services/rbImport.js";
+import { hasYoutubeImport } from "../services/youtubeImport.js";
+import YoutubeSheet from "../components/YoutubeSheet.jsx";
 import QueuePanel from "./QueuePanel.jsx";
 import {
   deleteProjectRecord,
@@ -389,7 +391,8 @@ function ImportNotice({ bulk, onStop, onUndo, onDismiss }) {
   if (phase === "running") {
     message = bulk.stopping
       ? t("Stopping after this song… {count} imported", { count: imported.length })
-      : t("Importing {number} of {total}", { number: Math.min(bulk.done + 1, bulk.total), total: bulk.total }) + (bulk.name ? ` · ${bulk.name}` : "");
+      : t("Importing {number} of {total}", { number: Math.min(bulk.done + 1, bulk.total), total: bulk.total }) + (bulk.name ? ` · ${bulk.name}` : "")
+        + (typeof bulk.download === "number" ? ` · ${t("downloading {percent}%", { percent: Math.round(bulk.download * 100) })}` : "");
   } else if (phase === "done") {
     message = imported.length === 1
       ? t("Imported “{title}”", { title: imported[0].title })
@@ -467,6 +470,8 @@ export default function Library({
   const queueOpen = queue.open;
   const [dropHot, setDropHot] = useState("");
   const [rbPacks, setRbPacks] = useState(null);
+  const [youtubeOpen, setYoutubeOpen] = useState(false);
+  const closeYoutube = useCallback(() => setYoutubeOpen(false), []);
   const [rbMissingSheet, setRbMissingSheet] = useState(null);
   const [importError, setImportError] = useState(null);
   const [statusMsg, setStatusMsg] = useState("");
@@ -967,6 +972,16 @@ export default function Library({
             <span>{queueOpen ? t("Close queue") : t("Queue")}</span>
             {!queueOpen && queue.items.length > 0 && <b className="queue-toggle-count">{queue.items.length}</b>}
           </button>
+          {hasYoutubeImport() && (
+            <button
+              type="button"
+              className="btn-quiet library-youtube-btn"
+              onClick={() => setYoutubeOpen(true)}
+              title={t("Paste links to videos or playlists and import their songs")}
+            >
+              <I.download /><span>{t("From YouTube")}</span>
+            </button>
+          )}
           <button
             type="button"
             className={queueOpen ? "btn-quiet library-new-quiet" : "btn-primary"}
@@ -1102,6 +1117,21 @@ export default function Library({
               ...sources.map((source) => ({ name: source.title || "", rbSource: source })),
             ];
             startBulkImport(folders, { onSaved: queueOpen ? (saved) => addToQueue([saved]) : undefined })
+              .catch((err) => setImportError(err.message || String(err)));
+          }}
+        />
+      )}
+      {youtubeOpen && (
+        <YoutubeSheet
+          onClose={closeYoutube}
+          onImport={(songs) => {
+            closeYoutube();
+            if (bulkImportBusy()) {
+              setImportError(t("Songs are still importing. Drop more once they're in."));
+              return;
+            }
+            setImportError(null);
+            startBulkImport(songs.map((song) => ({ name: song.title, youtube: song })), { onSaved: queueOpen ? (saved) => addToQueue([saved]) : undefined })
               .catch((err) => setImportError(err.message || String(err)));
           }}
         />

@@ -9841,6 +9841,46 @@ html.is-dragging-take * { cursor: grabbing !important; }
 .rb-pack-parts .part-icon { width: 16px; height: 16px; }
 .rb-pack-badge { flex: none; font-size: var(--fs-sm); color: var(--text-dim); background: var(--surface); border-radius: 999px; padding: 2px 7px; white-space: nowrap; }
 .rb-pack-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding-top: 4px; }
+/* Songs from YouTube */
+.yt-sheet { width: min(600px, calc(100vw - 24px)); }
+.yt-body { min-height: 0; }
+.yt-tool { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
+.yt-tool p { margin: 0; color: var(--text-dim); font-size: var(--fs-base); line-height: 1.5; }
+.yt-links { display: flex; flex-direction: column; gap: 6px; }
+.yt-links label { font-size: var(--fs-sm); color: var(--text-dim); }
+.yt-links textarea {
+  width: 100%; min-height: 72px; padding: 8px 10px; resize: vertical;
+  border: 1px solid var(--border); border-radius: var(--r-box);
+  background: var(--surface); color: var(--text); font-family: var(--font-mono); font-size: var(--fs-sm); line-height: 1.5;
+}
+.yt-links-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.yt-links-foot small { color: var(--text-dim); font-size: var(--fs-sm); }
+.yt-links-foot button { flex: none; }
+.yt-error { margin: 0; color: var(--red-fg); font-size: var(--fs-sm); }
+.yt-failed { margin: 0; padding: 10px 12px; list-style: none; border-radius: var(--r-box); background: var(--surface-2); color: var(--text-dim); font-size: var(--fs-sm); max-height: 120px; overflow-y: auto; flex: none; }
+.yt-failed li + li { margin-top: 4px; }
+.yt-failed b { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
+.yt-list { display: flex; flex-direction: column; gap: 6px; }
+/* Lines up with the rows' fields: past the checkbox and picture, short of the swap. */
+.yt-list-head { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; padding: 0 49px 0 144px; color: var(--text-dim); font-size: var(--fs-sm); }
+.yt-row {
+  display: flex; align-items: center; gap: 10px; min-width: 0; padding: 8px 10px;
+  border: 1px solid transparent; border-radius: var(--r-box); background: var(--surface-2);
+}
+.yt-row.is-selected { border-color: var(--purple-bd); background: var(--purple-bg); }
+.yt-row.is-locked { opacity: .6; }
+.yt-row > input[type="checkbox"] { flex: none; width: 17px; height: 17px; accent-color: var(--purple); }
+.yt-thumb { flex: none; width: 96px; height: 54px; display: grid; place-items: center; overflow: hidden; border-radius: 6px; background: var(--surface); color: var(--text-faint); }
+.yt-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.yt-thumb svg { width: 18px; height: 18px; }
+.yt-fields { flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 6px; }
+.yt-fields input { min-width: 0; padding: 5px 8px; border: 1px solid var(--border-soft); border-radius: 6px; background: var(--surface); color: var(--text); font-size: var(--fs-base); }
+.yt-fields small, .yt-problem { grid-column: 1 / -1; color: var(--text-dim); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.yt-problem { font-size: var(--fs-sm); }
+.yt-swap { flex: none; width: 28px; height: 28px; border: none; border-radius: 6px; background: none; color: var(--text-dim); font-size: 16px; line-height: 1; cursor: pointer; }
+.yt-swap:hover { background: var(--surface); color: var(--text); }
+.yt-sheet .rb-pack-foot { position: sticky; bottom: -18px; margin: 0 -18px -18px; padding: 10px 18px 18px; background: var(--surface); }
+.yt-tool-state { color: var(--text-dim); font-size: var(--fs-sm); }
 .rb-missing-sheet { width: min(440px, calc(100vw - 24px)); }
 .rb-missing-body { min-height: 0; gap: 12px; }
 .rb-missing-intro { margin: 0; color: var(--text-dim); font-size: var(--fs-sm); line-height: 1.45; }

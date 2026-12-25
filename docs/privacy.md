@@ -10,7 +10,7 @@ Autochart is local-first. Your songs, charts and projects never leave your devic
 
 ## Network access
 
-Network access is limited to downloading the chart generation package files named by Autochart's shipped, pinned catalog from the public Autochart model repositories on Hugging Face, to checking for app updates, to looking up lyrics (see below for when), to sending usage counts (see [Usage counts](#usage-counts)), and to sending a feedback message when you write one (see [Feedback](#feedback)). The catalog itself ships with Autochart; setup does not fetch or trust a remote catalog. Autochart does not upload songs, project files, charts, media, diagnostics, or identifiers. The one thing it can send that you wrote yourself is a feedback message (see [Feedback](#feedback)). After the package is installed, generation runs against local model/runtime files. Links you click in the app, such as the tip link and the privacy link, open in your browser.
+Network access is limited to downloading the chart generation package files named by Autochart's shipped, pinned catalog from the public Autochart model repositories on Hugging Face, to checking for app updates, to looking up lyrics (see below for when), to importing songs from YouTube links you paste (see below), to sending usage counts (see [Usage counts](#usage-counts)), and to sending a feedback message when you write one (see [Feedback](#feedback)). The catalog itself ships with Autochart; setup does not fetch or trust a remote catalog. Autochart does not upload songs, project files, charts, media, diagnostics, or identifiers. The one thing it can send that you wrote yourself is a feedback message (see [Feedback](#feedback)). After the package is installed, generation runs against local model/runtime files. Links you click in the app, such as the tip link and the privacy link, open in your browser.
 
 The model files come from the public Autochart model repositories on Hugging
 Face, each pinned to a fixed commit. Downloads do not require a Hugging Face account
@@ -49,6 +49,13 @@ title), its length in whole seconds when known, or the words you type in a
 search box, along with the app's name and version. Nothing else is sent: no
 audio, no lyrics, no file paths. Like any website, LRCLIB receives the
 connection's IP address and the requested URLs.
+
+Songs from YouTube are looked up and downloaded only when you paste links in
+**From YouTube** in the desktop Library. That uses yt-dlp, a separate tool
+Autochart downloads from its GitHub releases when you ask for it, and updates
+only when you ask in Settings. yt-dlp then talks to YouTube from your
+computer, without an account or cookies; YouTube receives the connection's IP
+address and which videos were asked for, and serves the pictures in the list.
 
 ## Local processing
 
