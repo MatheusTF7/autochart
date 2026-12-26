@@ -13,6 +13,7 @@ import { importRbSongEntry } from "./services/rbImport.js";
 import Generate from "./pages/generate/GeneratePage.jsx";
 import Library from "./pages/Library.jsx";
 import Catalog from "./pages/Catalog.jsx";
+import GameSongs from "./pages/GameSongs.jsx";
 import Start from "./pages/Start.jsx";
 import Setup from "./pages/Setup.jsx";
 import Settings from "./pages/Settings.jsx";
@@ -540,6 +541,7 @@ export default function App() {
           {page === "catalog" && !isWebApp() && (
             <Catalog folderId={catalogFolder} onFolder={setCatalogFolder} onImport={handleImport} onCreated={handleLibrarySaved} theme={theme} />
           )}
+          {page === "games" && <GameSongs />}
           {projects.map((project) => (
             <Generate
               key={project.key}

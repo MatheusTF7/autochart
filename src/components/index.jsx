@@ -135,6 +135,7 @@ export function Rail({
   const pages = [
     home,
     ...(hasSongCatalog() ? [{ id: "catalog", name: t("Catalog"), icon: <I.folder /> }] : []),
+    { id: "games", name: t("Game songs"), icon: <I.gamepad /> },
     ...(web ? [] : [{ id: "generate", name: t("Project"), icon: <I.bolt /> }]),
     { id: "settings", name: t("Settings"), icon: <I.gear /> },
   ];

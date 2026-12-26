@@ -10976,6 +10976,27 @@ html.is-dragging-take * { cursor: grabbing !important; }
   .catalog-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
+/* The songs of the Guitar Hero and Rock Band games, over the catalog's rows. */
+.games-list .catalog-cols, .games-list .catalog-row-select { grid-template-columns: minmax(0, 2fr) minmax(0, 1.4fr) 190px 44px; }
+.games-list .catalog-cols > :nth-child(3), .games-list .catalog-row-select > :nth-child(3) { display: flex; }
+.games-list .rcol { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@container (max-width: 720px) {
+  .games-list .catalog-cols, .games-list .catalog-row-select { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 150px; }
+  .games-list .catalog-cols > :nth-child(4), .games-list .catalog-row-select > :nth-child(4) { display: none; }
+}
+.games-progress { max-height: 268px; margin: 0 -8px; overflow: hidden auto; }
+.games-progress .catalog-line { margin: 0; }
+.games-progress .catalog-line button { grid-template-columns: minmax(0, 1fr) 56px 68px; }
+.games-progress .catalog-line-name { display: block; }
+.games-progress .catalog-line button.is-empty { color: var(--text-faint); }
+.games-progress .catalog-line button.is-empty b { color: inherit; font-weight: 400; }
+.games-card { padding: 12px; border-radius: var(--r-box); background: var(--detail-tonal); }
+.games-card + .games-card { margin-top: 8px; }
+.games-card h4 { margin: 0 0 8px; font-size: var(--fs-md); font-weight: 600; }
+.games-card h4 span { color: var(--text-dim); font-weight: 400; }
+.games-card .catalog-facts { font-size: var(--fs-sm); }
+.official-note { margin: 0; color: var(--text-dim); font-size: var(--fs-md); line-height: 1.45; }
+
 .catalog-detail-label { margin: 0; padding: 0 0 8px; }
 .catalog-detail-parts { display: flex; flex-direction: column; gap: 5px; }
 .catalog-detail-parts > div { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 10px; border-radius: var(--r-box); background: var(--detail-tonal); font-size: var(--fs-md); font-weight: 600; }

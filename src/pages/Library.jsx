@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { askConfirm } from "../components/ConfirmDialog.jsx";
 import LibraryFolderPrompt from "../components/LibraryFolderPrompt.jsx";
+import OfficialChartNote from "../components/OfficialChartNote.jsx";
 import ProgressRing from "../components/ProgressRing.jsx";
 import SongCover from "../components/SongCover.jsx";
 import SplitButton from "../components/SplitButton.jsx";
@@ -330,6 +331,7 @@ function DetailPanel({
             ? tn(summary.totalTakes, "{count} take", "{count} takes") + (summary.latestTakeDate ? ` · ${t("latest {date}", { date: summary.latestTakeDate })}` : "")
             : t("No takes yet")}
         </p>
+        <OfficialChartNote title={song.title} artist={song.artist} />
       </div>
 
       <div className="detail-actions">

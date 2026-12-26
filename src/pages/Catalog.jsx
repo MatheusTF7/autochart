@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { askConfirm } from "../components/ConfirmDialog.jsx";
+import OfficialChartNote from "../components/OfficialChartNote.jsx";
 import ProgressRing from "../components/ProgressRing.jsx";
 import SongCover from "../components/SongCover.jsx";
 import { formatSize } from "../data/generationCatalog.js";
@@ -55,7 +56,7 @@ function totalLength(ms) {
 }
 
 // A native select over a button that shows the choice, as in Settings.
-function FilterSelect({ label, value, idle, options, onChange }) {
+export function FilterSelect({ label, value, idle, options, onChange }) {
   const current = options.find((option) => option.value === value) || options[0];
   return (
     <label className={"btn-quiet catalog-select" + (value !== idle ? " is-on" : "")}>
@@ -68,7 +69,7 @@ function FilterSelect({ label, value, idle, options, onChange }) {
   );
 }
 
-function Meter({ part = 0, total = 0 }) {
+export function Meter({ part = 0, total = 0 }) {
   return (
     <span className="catalog-meter" aria-hidden="true">
       <i style={{ width: `${total ? (part / total) * 100 : 0}%` }} />
@@ -186,7 +187,7 @@ const CatalogRow = memo(function CatalogRow({ song, top, selected, onSelect, onO
 });
 
 // Only the rows on screen exist, so a catalog of thousands scrolls like a short one.
-function SongRows({ songs, scroller, selectedId, onSelect, onOpen }) {
+export function SongRows({ songs, scroller, selectedId, onSelect, onOpen, Row = CatalogRow }) {
   const listRef = useRef(null);
   const [range, setRange] = useState([0, 20]);
   const measure = useCallback(() => {
@@ -214,7 +215,7 @@ function SongRows({ songs, scroller, selectedId, onSelect, onOpen }) {
   return (
     <div className="catalog-rows" ref={listRef} style={{ height: songs.length * ROW_HEIGHT }}>
       {songs.slice(range[0], range[1]).map((song, index) => (
-        <CatalogRow key={song.id} song={song} top={(range[0] + index) * ROW_HEIGHT} selected={song.id === selectedId} onSelect={onSelect} onOpen={onOpen} />
+        <Row key={song.id} song={song} top={(range[0] + index) * ROW_HEIGHT} selected={song.id === selectedId} onSelect={onSelect} onOpen={onOpen} />
       ))}
     </div>
   );
@@ -266,6 +267,7 @@ function CatalogDetail({ song, folder, repeated, opening, theme, onOpen, onRevea
           </section>
         )}
         {notes.length > 0 && <section className="catalog-notes">{notes.map((note) => <p key={note}>{note}</p>)}</section>}
+        <OfficialChartNote title={song.title} artist={song.artist} />
         <dl className="catalog-facts">
           {facts.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
           {folder && <div className="is-path"><dt>{t("Where it is")}</dt><dd>{[folder.path, song.rel].filter(Boolean).join(separator)}</dd></div>}

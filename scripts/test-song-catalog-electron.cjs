@@ -206,6 +206,43 @@ async function main() {
   await new Promise((resolve) => setTimeout(resolve, 500));
   assert.deepEqual(projects().sort(), [...made].sort());
   assert.equal(await snapshot(songsFolder), before, "a song folder changed");
+
+  // The games' songs come with the app and load on their own.
+  await click("Game songs");
+  await waitFor("document.querySelectorAll('.games-list .catalog-row').length > 5", "the games' songs");
+  await shot("7-games");
+  await type("jimi castle");
+  await rowsAre(["Spanish Castle Magic"]);
+  await waitFor("document.querySelector('.detail .games-card')?.textContent.includes('Easy, Medium, Hard, Expert')", "a song's official chart");
+  await click("Clear filters");
+  await evaluate(`${line("Rock Band 2")}.click()`);
+  await waitFor("document.body.innerText.includes(\"This game isn't filled in yet\") && document.body.innerText.includes('may still be in one of the others')", "a game not filled in");
+  await click("Clear filters");
+
+  // A project of a song the games chart says so; one they don't says nothing.
+  const file = path.join(projectsFolder, packed.id, "song.json");
+  const record = JSON.parse(fs.readFileSync(file, "utf8"));
+  Object.assign(record.meta, { title: "Iron Man (Remastered)", artist: "Black Sabbath" });
+  fs.writeFileSync(file, JSON.stringify(record));
+  win.webContents.reload();
+  await click("Library");
+  const pick = (title) => evaluate(`[...document.querySelectorAll('button')].find((b) => b.getAttribute('aria-label')?.includes(${JSON.stringify(title)}) || b.textContent.includes(${JSON.stringify(title)}))?.click()`);
+  const picked2 = (title) => `document.querySelector('.detail .detail-title')?.textContent === ${JSON.stringify(title)}`;
+  await waitFor("document.body.innerText.includes('Iron Man (Remastered)')", "the project in the Library");
+  await pick("Iron Man (Remastered)");
+  await waitFor(`${picked2("Iron Man (Remastered)")} && document.querySelector('.official-note')?.textContent === 'This song already has an official chart: Guitar Hero (Guitar).'`, "the official chart note");
+  await shot("8-library-note");
+  await pick("Sozinha");
+  await waitFor(`${picked2("Sozinha")} && !document.querySelector('.official-note')`, "no note");
+  if (shots) {
+    await evaluate("window.autochart.settings.update({ theme: 'dark', language: 'pt-BR' })");
+    win.webContents.reload();
+    await click("Músicas dos jogos");
+    await waitFor("document.querySelectorAll('.games-list .catalog-row').length > 5", "the games' songs in Portuguese");
+    await shot("9-games-dark-pt");
+    win.setSize(900, 700);
+    await shot("10-games-narrow");
+  }
   assert.deepEqual(errors, []);
   console.log("song catalog page checks passed");
 }
