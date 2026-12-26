@@ -33,6 +33,13 @@ export function gameSetLabel(set) {
   }
 }
 
+/** Whether a game's recording is the original one, or "" when that isn't noted. */
+export function recordingLabel({ cover, coverBy }) {
+  if (cover === null) return "";
+  if (!cover) return t("Original recording");
+  return coverBy ? t("Cover by {name}", { name: coverBy }) : t("Cover made for the game");
+}
+
 function difficultyLabel(letter) {
   switch (letter) {
     case "B": return t("Beginner");

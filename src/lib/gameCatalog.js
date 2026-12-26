@@ -70,7 +70,7 @@ function withEdit(item, edit, editId, fields) {
 /**
  * Everything the app shows, from games.json and the song files, with the
  * person's changes (`edits`: { games, songs, favorites }, electron/gameCatalogEdits.cjs)
- * over them. A song in several games is one song with an appearance for each.
+ * over them. A game with `show: false` is left out, its songs too. A song in several games is one song with an appearance for each.
  */
 export function buildGameCatalog(list, files, { edits, covers = {} } = {}) {
   const byGame = new Map();
@@ -80,7 +80,7 @@ export function buildGameCatalog(list, files, { edits, covers = {} } = {}) {
   }
   const songs = [];
   const byKey = new Map();
-  const games = list.series.flatMap((series) => series.games.map((listed) => {
+  const games = list.series.flatMap((series) => series.games.filter((game) => game.show !== false).map((listed) => {
     const game = withEdit({ ...listed, art: givenArt(listed.art, covers) }, edits?.games?.[listed.id], listed.id, ["title", "short", "charter", "year"]);
     const sets = new Map();
     for (const file of byGame.get(game.id) || []) {
@@ -104,7 +104,7 @@ export function buildGameCatalog(list, files, { edits, covers = {} } = {}) {
           if (!byKey.has(key)) byKey.set(key, entry);
           entry.keys.add(key);
         }
-        for (const name of [song.title, song.artist, ...(song.titleAka || []), ...(song.artistAka || []), song.album, song.charter, listed.title, game.title]) if (name) entry.names.add(name);
+        for (const name of [song.title, song.artist, ...(song.titleAka || []), ...(song.artistAka || []), song.album, song.charter, song.cover && song.coverBy, listed.title, game.title]) if (name) entry.names.add(name);
         entry.year ||= song.year || "";
         entry.album ||= song.album || "";
         entry.art ||= givenArt(song.art, covers);
@@ -112,7 +112,8 @@ export function buildGameCatalog(list, files, { edits, covers = {} } = {}) {
         entry.appearances.push({
           game: game.id, gameTitle: game.title, gameYear: game.year, series: series.id, set: item.set, tier: song.tier || "", parts: song.parts,
           charter: song.charter, platforms: song.platforms, everyPlatform: song.platforms.length === game.platforms.length,
-          cover: Boolean(song.cover), album: song.album || "", note: song.note || "",
+          // true: a cover, false: the original recording, null: not noted.
+          cover: song.cover ?? null, coverBy: (song.cover && song.coverBy) || "", album: song.album || "", note: song.note || "",
         });
       }
     }

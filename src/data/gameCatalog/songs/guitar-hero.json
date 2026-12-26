@@ -5,8 +5,8 @@
   "sources": ["https://en.wikipedia.org/wiki/List_of_songs_in_Guitar_Hero"],
   "defaults": { "parts": { "guitar": "EMHX" } },
   "sets": {
-    "main": { "songs": 30, "cover": true },
-    "bonus": { "songs": 17 },
+    "main": { "songs": 30, "cover": true, "coverBy": "Wave Group Sound" },
+    "bonus": { "songs": 17, "cover": false },
     "hidden": { "songs": 2 }
   },
   "songs": [

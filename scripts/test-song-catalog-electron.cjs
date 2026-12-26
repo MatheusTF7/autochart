@@ -279,6 +279,9 @@ async function main() {
   await type("jimi castle");
   await rowsAre(["Spanish Castle Magic"]);
   await waitFor("document.querySelector('.detail .games-card')?.textContent.includes('Easy, Medium, Hard, Expert')", "a song's official chart");
+  assert.match(await evaluate("document.querySelector('.detail .games-card').textContent"), /Cover by WaveGroup Sound/);
+  await type("behind the mask");
+  await waitFor("document.querySelector('.detail .games-card')?.textContent.includes('Original recording')", "an original recording");
   await click("Clear filters");
   await evaluate(`${line("Rock Band 2")}.click()`);
   await waitFor("document.body.innerText.includes(\"This game isn't filled in yet\") && document.body.innerText.includes('may still be in one of the others')", "a game not filled in");

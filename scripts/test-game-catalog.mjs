@@ -29,12 +29,13 @@ const CHECKS = {
   titleAka: (value) => list(value, text),
   artistAka: (value) => list(value, text),
   cover: (value) => typeof value === "boolean",
+  coverBy: text,
   set: (value) => GAME_SETS.includes(value),
   platforms: (value) => list(value, (item) => PLATFORMS.includes(item)),
   parts: (value) => value && Object.keys(value).length > 0 && Object.entries(value).every(([part, letters]) => GAME_PARTS.includes(part)
     && text(letters) && (letters === "?" || letters === [...GAME_LETTERS].filter((letter) => letters.includes(letter)).join(""))),
 };
-const SHARED = ["parts", "charter", "platforms", "cover", "album", "tier", "note"];
+const SHARED = ["parts", "charter", "platforms", "cover", "coverBy", "album", "tier", "note"];
 
 /** What's wrong with one song file, in words. */
 function fileProblems(name, file, games) {
@@ -62,13 +63,14 @@ function fileProblems(name, file, games) {
     if (!song.parts && !sets[song.set]?.parts && !file.defaults?.parts) problems.push(`${name}: ${where} has no parts`);
     if (song.set && !sets[song.set]) problems.push(`${name}: ${where} is in "${song.set}", which isn't under sets`);
     for (const platform of song.platforms || []) if (game && !game.platforms.includes(platform)) problems.push(`${name}: ${where} is on ${platform}, but the game isn't`);
+    if (song.coverBy && !(song.cover ?? sets[song.set]?.cover ?? file.defaults?.cover)) problems.push(`${name}: ${where} has a coverBy but isn't marked as a cover`);
     // Data about songs, never a way to them.
     if (/https?:|www\./i.test(JSON.stringify({ ...song, art: "" }))) problems.push(`${name}: ${where} has a link`);
     count[song.set] = (count[song.set] || 0) + 1;
   }
   for (const [set, { songs, ...values }] of Object.entries(sets)) {
     if (!GAME_SETS.includes(set)) problems.push(`${name}: unknown set "${set}"`);
-    if (songs !== null && !(Number.isInteger(songs) && songs > 0)) problems.push(`${name}: sets.${set}.songs needs how many songs it has, or null`);
+    if (songs !== null && !(Number.isInteger(songs) && songs >= 0)) problems.push(`${name}: sets.${set}.songs needs how many songs it has, or null`);
     if (songs !== null && count[set] > songs) problems.push(`${name}: ${count[set]} songs in "${set}", more than its ${songs}`);
     check(values, SHARED, `sets.${set}`);
   }
@@ -82,6 +84,8 @@ assert.equal(games.schemaVersion, 1);
 assert.equal(new Set(every.map((game) => game.id)).size, every.length, "game ids repeat");
 assert.equal(new Set(every.map((game) => game.short)).size, every.length, "two games' covers have the same letters");
 for (const game of every) {
+  assert.ok(game.show === undefined || typeof game.show === "boolean", `${game.id}: show is true or false`);
+  assert.ok(game.frets === undefined || [4, 6].includes(game.frets), `${game.id}: frets is 4 or 6, or left out for 5`);
   assert.ok(text(game.short) && game.short.length <= 12 && (game.art === undefined || art(game.art)), game.id);
   assert.match(game.id, /^[a-z0-9]+(?:-[a-z0-9]+)*$/);
   assert.ok(text(game.title) && year(game.year) && ["game", "track-pack", "store"].includes(game.kind), game.id);
@@ -92,7 +96,17 @@ const files = names.map((name) => read(`${FOLDER}/songs/${name}`));
 const problems = names.flatMap((name, index) => fileProblems(name, files[index], every));
 const publicFiles = new Set(read("config/public-source-files.json").files);
 for (const name of names) if (!publicFiles.has(`${FOLDER}/songs/${name}`)) problems.push(`${name}: not in config/public-source-files.json`);
-assert.deepEqual(problems, []);
+// One name for whoever recorded a cover, so that a search finds all of theirs.
+const makers = new Map();
+for (const [index, file] of files.entries()) {
+  for (const { coverBy } of [file.defaults || {}, ...Object.values(file.sets || {}), ...file.songs || []]) {
+    if (!text(coverBy)) continue;
+    const key = coverBy.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+    if (!makers.has(key)) makers.set(key, coverBy);
+    else if (makers.get(key) !== coverBy) problems.push(`${names[index]}: coverBy "${coverBy}" is written "${makers.get(key)}" elsewhere`);
+  }
+}
+assert.deepEqual([...new Set(problems)], []);
 
 const catalog = buildGameCatalog(games, files);
 for (const song of catalog.songs) {
@@ -117,8 +131,25 @@ wrong((file) => { file.songs[0].art = "http://example.org/a.png"; }, /bad art/);
 wrong((file) => { file.songs[0].art = "not-there.png"; }, /bad art/);
 wrong((file) => { file.songs[0].platforms = ["Wii"]; }, /but the game isn't/);
 wrong((file) => { file.songs.push({ ...file.songs[0], title: "C" }); }, /more than its 1/);
+wrong((file) => { file.sets.main.songs = 0; }, /more than its 0/);
+wrong((file) => { file.sets.main.songs = -1; }, /or null/);
+assert.deepEqual(fileProblems("guitar-hero.json", { ...good, sets: { ...good.sets, hidden: { songs: 0 } } }, every), [], "a set can have no songs");
 wrong((file) => { file.songs[0].genre = "Rock"; }, /unknown field/);
 wrong((file) => { file.game = "guitar-hero-99"; }, /isn't in games\.json/);
+
+wrong((file) => { file.songs[0].coverBy = "Band"; }, /isn't marked as a cover/);
+
+// ----- the model to copy (template.json): valid, and showing every field -----
+const template = read(`${FOLDER}/template.json`);
+assert.deepEqual(fileProblems(`${template.game}.json`, template, every), []);
+assert.deepEqual(Object.keys(CHECKS).filter((key) => !template.songs.some((item) => key in item)), [], "template.json doesn't show every field");
+assert.deepEqual(GAME_SETS.filter((set) => !(set in template.sets)), [], "template.json doesn't show every set");
+assert.ok(publicFiles.has(`${FOLDER}/template.json`));
+
+// The prompt that asks an assistant for a file (docs/game-catalog-prompt.md) names everything the format takes.
+const prompt = fs.readFileSync(path.join(ROOT, "docs/game-catalog-prompt.md"), "utf8");
+assert.deepEqual([...Object.keys(CHECKS), ...GAME_SETS].filter((name) => !prompt.includes(`"${name}"`)), [], "the prompt leaves out a field or a set");
+assert.deepEqual(GAME_PARTS.filter((part) => !new RegExp(`\\b${part}\\b`).test(prompt)), [], "the prompt leaves out a part");
 
 // ----- matching -----
 const same = (left, right) => assert.equal(gameSongKey(...left), gameSongKey(...right), left.join(" / "));
@@ -144,14 +175,16 @@ const list2 = { series: [
 ] };
 const song = (title, set, rest = {}) => ({ title, artist: "Artist", set, ...rest });
 const made = buildGameCatalog(list2, [
-  { game: "a", defaults: { parts: { guitar: "EMHX" } }, sets: { main: { songs: 1, cover: true }, dlc: { songs: 5 } }, songs: [song("Um", "main", { artistAka: ["Artista"] })] },
-  { game: "b", sets: { main: { songs: 2 } }, songs: [song("Um", "main", { year: 1999, artist: "Artista", parts: { guitar: "?", drums: "?" }, charter: "Ana" }), song("Canção", "main", { parts: { vocals: "X" } })] },
+  { game: "a", defaults: { parts: { guitar: "EMHX" } }, sets: { main: { songs: 1, cover: true, coverBy: "Banda" }, dlc: { songs: 5 } }, songs: [song("Um", "main", { artistAka: ["Artista"] })] },
+  { game: "b", sets: { main: { songs: 2 } }, songs: [song("Um", "main", { year: 1999, cover: false, coverBy: "Banda", artist: "Artista", parts: { guitar: "?", drums: "?" }, charter: "Ana" }), song("Canção", "main", { parts: { vocals: "X" } })] },
   { game: "d", sets: { dlc: { songs: null } }, songs: [song("Dois", "dlc", { parts: { bass: "X" } })] },
   { game: "d", sets: { dlc: { songs: 1 } }, songs: [song("Três", "dlc", { parts: { bass: "X" } })] },
 ]);
 const um = findOfficial(made, "um", "ARTISTA");
 assert.equal(made.songs.length, 4);
 assert.deepEqual(um.appearances.map((item) => [item.game, item.cover, item.charter]), [["a", true, "Studio"], ["b", false, "Ana"]]);
+assert.deepEqual(um.appearances.map((item) => item.coverBy), ["Banda", ""], "only a cover has someone who made it");
+assert.equal(findOfficial(made, "Dois", "Artist").appearances[0].cover, null, "not noted isn't the same as original");
 assert.deepEqual(um.parts, { guitar: "EMHX", drums: "?" }, "known difficulties win over unknown ones");
 assert.equal(um.year, 1999);
 assert.deepEqual(made.games.map((game) => [game.id, game.state, game.count, game.total]), [["a", "partial", 1, 6], ["b", "complete", 2, 2], ["c", "none", 0, 0], ["d", "partial", 2, null]]);
@@ -164,6 +197,22 @@ assert.deepEqual(titles({ game: "b", part: "vocals" }), ["Canção"]);
 assert.deepEqual(titles({ game: "a", set: "dlc" }), [], "one appearance has to answer both");
 assert.equal(findOfficial(made, "Um", ""), null);
 assert.equal(findOfficial(null, "Um", "Artist"), null);
+
+// ----- a game that isn't shown -----
+{
+  const partly = structuredClone(list2);
+  partly.series[0].games[0].show = false;
+  partly.series[0].games[1].show = true;
+  const parts = { guitar: "X" };
+  const shown = buildGameCatalog(partly, [
+    { game: "a", sets: { main: { songs: 2 } }, songs: [song("Um", "main", { parts }), song("Dois", "main", { parts })] },
+    { game: "b", sets: { main: { songs: 1 } }, songs: [song("Um", "main", { parts })] },
+  ]);
+  assert.deepEqual(shown.games.map((game) => game.id), ["b", "c", "d"]);
+  assert.deepEqual(shown.songs.map((item) => [item.title, item.appearances.map((place) => place.game)]), [["Um", ["b"]]]);
+  assert.equal(findOfficial(shown, "Dois", "Artist"), null);
+  assert.equal(gameCatalogProgress(shown.games).games, 3);
+}
 
 // ----- covers and the person's changes -----
 {
@@ -205,10 +254,13 @@ for (const game of catalog.games) {
 }
 
 // ----- the real data -----
+assert.deepEqual(catalog.games.filter((game) => game.frets || game.platforms.every((platform) => ["Mobile", "iOS", "Nintendo DS", "Oculus Rift"].includes(platform))).map((game) => game.id), [], "phone, DS and VR games, and those without five frets, are kept in games.json but not shown");
 const gh1 = catalog.games.find((game) => game.id === "guitar-hero");
 assert.deepEqual([gh1.count, gh1.total, gh1.state], [49, 49, "complete"]);
 assert.deepEqual(findOfficial(catalog, "Spanish Castle Magic", "Jimi Hendrix").appearances[0].parts, { guitar: "EMHX" });
 assert.equal(findOfficial(catalog, "Behind the Mask", "Anarchy Club").appearances[0].cover, false);
+assert.equal(findOfficial(catalog, "Iron Man", "Black Sabbath").appearances[0].coverBy, "WaveGroup Sound");
+assert.equal(findOfficial(catalog, "Graveyard Shift", "Gurney").appearances[0].cover, null);
 
 for (const game of catalog.games) {
   if (game.state === "none") continue;

@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "game": "guitar-hero-3",
+  "checked": "2026-12-26",
+  "sources": ["https://example.org/page-the-list-came-from"],
+  "defaults": { "parts": { "guitar": "EMHX", "bass": "EMHX" }, "cover": false },
+  "sets": {
+    "main": { "songs": 40 },
+    "bonus": { "songs": 20 },
+    "dlc": { "songs": null },
+    "hidden": { "songs": 1 }
+  },
+  "songs": [
+    { "title": "Everything from the defaults", "artist": "Artist One", "year": 1999, "set": "main", "tier": "1. Name of the tier" },
+    { "title": "A cover, and we know by whom", "artist": "Artist Two", "year": 1985, "set": "main", "tier": "1. Name of the tier", "cover": true, "coverBy": "WaveGroup Sound" },
+    { "title": "A cover by someone unknown", "artist": "Artist Three", "year": 1978, "set": "main", "tier": "2. Name of the tier", "cover": true },
+    { "title": "Other parts, only on some platforms", "artist": "Artist Four", "year": 2001, "set": "bonus", "parts": { "guitar": "EMHX", "rhythm": "EMHX" }, "platforms": ["Xbox 360", "PlayStation 3"] },
+    { "title": "Known by other names", "titleAka": ["Its Other Title"], "artist": "Artist Five", "artistAka": ["Artist 5", "The Fives"], "year": 1991, "set": "bonus" },
+    { "title": "Every optional detail", "artist": "Artist Six", "year": 2007, "set": "dlc", "tier": "Name of the pack", "charter": "Someone Else", "album": "Name of the Album", "art": "https://example.org/cover.png", "note": "Anything worth knowing." },
+    { "title": "Difficulties not known yet", "artist": "Artist Seven", "set": "hidden", "parts": { "guitar": "?" } }
+  ]
+}

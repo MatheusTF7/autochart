@@ -3,7 +3,7 @@ import FavoriteButton from "../components/FavoriteButton.jsx";
 import GameCover from "../components/GameCover.jsx";
 import GameDataSheet from "../components/GameDataSheet.jsx";
 import ProgressRing from "../components/ProgressRing.jsx";
-import { difficultyNames, gamePartIcon, gamePartLabel, gameSetLabel } from "../data/gameParts.js";
+import { difficultyNames, gamePartIcon, gamePartLabel, gameSetLabel, recordingLabel } from "../data/gameParts.js";
 import { currentLanguage, t, tn, useLanguage } from "../i18n/index.js";
 import { I } from "../icons.jsx";
 import { sortCatalog } from "../lib/catalog.js";
@@ -108,7 +108,7 @@ function GameSongDetail({ song, game, onEdit, onFavorite }) {
                   [t("From"), item.tier ? `${gameSetLabel(item.set)} · ${item.tier}` : gameSetLabel(item.set)],
                   [t("Charter"), item.charter],
                   [t("Album"), song.edit?.album || item.album],
-                  [t("Recording"), item.cover ? t("Cover made for the game") : ""],
+                  [t("Recording"), recordingLabel(item)],
                   [item.everyPlatform ? t("Platforms") : t("Only on"), item.platforms.join(", ")],
                   [t("Note"), item.note],
                 ].filter(([, value]) => value).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
@@ -201,7 +201,7 @@ export default function GameSongs() {
           {game && <span className="catalog-thumb"><GameCover game={game} /></span>}
           <div className="catalog-place-name">
             <b>{game ? game.title : t("Songs in the Guitar Hero and Rock Band games")}</b>
-            {game && <span>{[game.year, game.charter, game.platforms.join(", ")].filter(Boolean).join(" · ")}</span>}
+            {game && <span>{[game.year, game.charter, game.frets && t("{count} frets", { count: game.frets }), game.platforms.join(", ")].filter(Boolean).join(" · ")}</span>}
           </div>
           {game && canEditGameCatalog() && <button type="button" className="folder-link" onClick={() => setEditing({ kind: "game", item: game })}>{t("Edit game")}</button>}
           <button type="button" className="folder-link" aria-expanded={overview} onClick={() => setOverview(!overview)}>{overview ? t("Hide overview") : t("Show overview")}</button>

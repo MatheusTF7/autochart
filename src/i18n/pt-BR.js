@@ -2312,4 +2312,7 @@ export default {
   "Choose file…": "Escolher arquivo…",
   "Undo all changes": "Desfazer todas as mudanças",
   "You haven't starred any songs yet.": "Você ainda não marcou nenhuma música como favorita.",
+  "Original recording": "Gravação original",
+  "Cover by {name}": "Cover gravado por {name}",
+  "{count} frets": "{count} trastes",
 };
