@@ -122,6 +122,9 @@ export function buildGameCatalog(list, files, { edits, covers = {} } = {}) {
     const total = known.some((set) => set.total == null) ? null : known.reduce((sum, set) => sum + set.total, 0);
     return { ...game, series: series.id, count, total, state: !count ? "none" : count === total ? "complete" : "partial" };
   }));
+  // Files whose "game" isn't in the list: none of their songs are in the catalog.
+  const listedIds = new Set(list.series.flatMap((series) => series.games.map((game) => game.id)));
+  const unknownFiles = files.filter((file) => !listedIds.has(file.game)).map((file) => ({ name: file.name || "", game: String(file.game ?? "") }));
   const favorites = new Set(edits?.favorites);
   for (const song of songs) {
     // Found by any of the song's names: its id is the one the first game listed
@@ -137,7 +140,7 @@ export function buildGameCatalog(list, files, { edits, covers = {} } = {}) {
     delete song.names;
     delete song.keys;
   }
-  return { series: list.series.map(({ id, title }) => ({ id, title })), games, songs, byKey };
+  return { series: list.series.map(({ id, title }) => ({ id, title })), games, songs, byKey, unknownFiles };
 }
 
 /** The song of the games with this title and artist, or null. */

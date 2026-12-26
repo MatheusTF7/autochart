@@ -26,6 +26,9 @@ function gameCount(game) {
   return t("{count} of {total}", { count: numbers(game.count), total: numbers(game.total) });
 }
 
+// Some of its songs are in, but no source says how many there are in all.
+const unknownTotal = (game) => game.count > 0 && game.total == null;
+
 // Every game, with how much of it is filled in. Each line filters the list.
 function Progress({ catalog, filters, onFilter }) {
   return (
@@ -38,9 +41,10 @@ function Progress({ catalog, filters, onFilter }) {
               {catalog.games.filter((game) => game.series === series.id).map((game) => (
                 <div className="catalog-line" key={game.id}>
                   <button type="button" className={game.state === "none" ? "is-empty" : ""} aria-pressed={filters.game === game.id}
+                    title={unknownTotal(game) ? t("{count} so far, total unknown", { count: numbers(game.count) }) : undefined}
                     onClick={() => onFilter({ series: "", game: filters.game === game.id ? "" : game.id })}>
                     <span className="catalog-line-name" title={`${game.title} (${game.year})`}>{game.title}</span>
-                    <Meter part={game.count} total={game.total ?? game.count * 2} />
+                    {unknownTotal(game) ? <span className="catalog-meter is-unknown" aria-hidden="true" /> : <Meter part={game.count} total={game.total} />}
                     <b>{gameCount(game)}</b>
                   </button>
                 </div>
@@ -206,6 +210,12 @@ export default function GameSongs() {
           {game && canEditGameCatalog() && <button type="button" className="folder-link" onClick={() => setEditing({ kind: "game", item: game })}>{t("Edit game")}</button>}
           <button type="button" className="folder-link" aria-expanded={overview} onClick={() => setOverview(!overview)}>{overview ? t("Hide overview") : t("Show overview")}</button>
         </div>
+
+        {catalog.unknownFiles.length > 0 && (
+          <div className="games-unknown" role="alert">
+            {t("These files name a game that isn't in games.json, so their songs aren't shown: {files}. Correct \"game\" in each one.", { files: catalog.unknownFiles.map((file) => `${file.name} ("${file.game}")`).join(", ") })}
+          </div>
+        )}
 
         <div className="listregion catalog-region" ref={setScroller}>
           <div className="catalog-content">

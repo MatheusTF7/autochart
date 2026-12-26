@@ -214,6 +214,15 @@ assert.equal(findOfficial(null, "Um", "Artist"), null);
   assert.equal(gameCatalogProgress(shown.games).games, 3);
 }
 
+// ----- a file for a game that isn't in the list: said, not dropped in silence -----
+{
+  const odd = structuredClone(list2);
+  odd.series[0].games[0].show = false;
+  const file = (game, name) => ({ name, game, sets: { main: { songs: 1 } }, songs: [song("Um", "main", { parts: { guitar: "X" } })] });
+  const read = buildGameCatalog(odd, [file("a", "a.json"), file("b", "b.json"), file("bb", "b.2.json")]);
+  assert.deepEqual(read.unknownFiles, [{ name: "b.2.json", game: "bb" }], "a hidden game is still a known one");
+}
+
 // ----- covers and the person's changes -----
 {
   const artList = structuredClone(list2);

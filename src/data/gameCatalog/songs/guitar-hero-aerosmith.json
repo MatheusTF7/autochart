@@ -1,0 +1,80 @@
+{
+  "schemaVersion": 1,
+  "game": "guitar-hero-aerosmith",
+  "checked": "2026-12-26",
+  "sources": [
+    "https://en.wikipedia.org/wiki/List_of_songs_in_Guitar_Hero:_Aerosmith",
+    "https://en.wikipedia.org/wiki/Guitar_Hero:_Aerosmith",
+    "https://www.psu.com/news/guitar-hero-aerosmith-track-list-revealed/",
+    "https://pt.wikipedia.org/wiki/Guitar_Hero:_Aerosmith",
+    "https://www.gamevicio.com/noticias/2008/06/famitsu-revela-lista-completa-de-musicas-para-guitar-hero-aerosmith-confira/",
+    "https://w.atwiki.jp/guitarhero/pages/35.html",
+    "https://www.videogamer.com/reviews/guitar-hero-aerosmith-review/",
+    "https://www.xboxachievements.com/game/guitar-hero-aerosmith/achievement/16221-same-old-song-and-dance.html",
+    "https://en.wikipedia.org/wiki/Pink_(Aerosmith_song)"
+  ],
+  "defaults": {
+    "parts": {
+      "guitar": "EMHX",
+      "bass": "EMHX"
+    },
+    "cover": false
+  },
+  "sets": {
+    "main": {
+      "songs": 31
+    },
+    "bonus": {
+      "songs": 10
+    },
+    "dlc": {
+      "songs": 0
+    },
+    "hidden": {
+      "songs": null
+    }
+  },
+  "songs": [
+    {"title":"Dream Police","artist":"Cheap Trick","year":1979,"set":"main","tier":"1. Getting the Band Together"},
+    {"title":"All the Young Dudes","artist":"Mott the Hoople","year":1972,"set":"main","tier":"1. Getting the Band Together","cover":true,"coverBy":"WaveGroup Sound"},
+    {"title":"Make It","artist":"Aerosmith","year":1973,"set":"main","tier":"1. Getting the Band Together","note":"Re-recorded by Aerosmith for the game."},
+    {"title":"Uncle Salty","artist":"Aerosmith","year":1975,"set":"main","tier":"1. Getting the Band Together"},
+    {"title":"Draw the Line","artist":"Aerosmith","year":1977,"set":"main","tier":"1. Getting the Band Together"},
+    {"title":"I Hate Myself for Loving You","artist":"Joan Jett","year":1988,"set":"main","tier":"2. First Taste of Success","artistAka":["Joan Jett & the Blackhearts"]},
+    {"title":"All Day and All of the Night","artist":"The Kinks","year":1964,"set":"main","tier":"2. First Taste of Success","cover":true,"coverBy":"WaveGroup Sound"},
+    {"title":"No Surprize","artist":"Aerosmith","year":1979,"set":"main","tier":"2. First Taste of Success","parts":{"guitar":"EMHX","rhythm":"EMHX"}},
+    {"title":"Movin' Out","artist":"Aerosmith","year":1973,"set":"main","tier":"2. First Taste of Success","note":"Re-recorded by Aerosmith for the game."},
+    {"title":"Sweet Emotion","artist":"Aerosmith","year":1975,"set":"main","tier":"2. First Taste of Success"},
+    {"title":"Complete Control","artist":"The Clash","year":1977,"set":"main","tier":"3. The Triumphant Return"},
+    {"title":"Personality Crisis","artist":"New York Dolls","year":1973,"set":"main","tier":"3. The Triumphant Return","cover":true,"coverBy":"Steve Ouimette Studios"},
+    {"title":"Livin' on the Edge","artist":"Aerosmith","year":1993,"set":"main","tier":"3. The Triumphant Return"},
+    {"title":"Rag Doll","artist":"Aerosmith","year":1987,"set":"main","tier":"3. The Triumphant Return","parts":{"guitar":"EMHX","rhythm":"EMHX"}},
+    {"title":"Love in an Elevator","artist":"Aerosmith","year":1989,"set":"main","tier":"3. The Triumphant Return","parts":{"guitar":"EMHX","rhythm":"EMHX"}},
+    {"title":"She Sells Sanctuary","artist":"The Cult","year":1985,"set":"main","tier":"4. International Superstars"},
+    {"title":"King of Rock","artist":"Run-D.M.C.","year":1985,"set":"main","tier":"4. International Superstars"},
+    {"title":"Nobody's Fault","artist":"Aerosmith","year":1976,"set":"main","tier":"4. International Superstars"},
+    {"title":"Bright Light Fright","artist":"Aerosmith","year":1977,"set":"main","tier":"4. International Superstars"},
+    {"title":"Walk This Way","artist":"Run-D.M.C. featuring Aerosmith","year":1986,"set":"main","tier":"4. International Superstars"},
+    {"title":"Hard to Handle","artist":"The Black Crowes","year":1990,"set":"main","tier":"5. The Great American Band","cover":true,"coverBy":"Steve Ouimette Studios"},
+    {"title":"Always on the Run","artist":"Lenny Kravitz featuring Slash","year":1991,"set":"main","tier":"5. The Great American Band"},
+    {"title":"Back in the Saddle","artist":"Aerosmith","year":1976,"set":"main","tier":"5. The Great American Band"},
+    {"title":"Beyond Beautiful","artist":"Aerosmith","year":2001,"set":"main","tier":"5. The Great American Band","parts":{"guitar":"EMHX","rhythm":"EMHX"}},
+    {"title":"Dream On","artist":"Aerosmith","year":1973,"set":"main","tier":"5. The Great American Band","note":"Re-recorded by Aerosmith for the game."},
+    {"title":"Cat Scratch Fever","artist":"Ted Nugent","year":1977,"set":"main","tier":"6. Rock N Roll Legends"},
+    {"title":"Sex Type Thing","artist":"Stone Temple Pilots","year":1992,"set":"main","tier":"6. Rock N Roll Legends"},
+    {"title":"Guitar Battle vs Joe Perry","artist":"Joe Perry","year":2008,"set":"main","tier":"6. Rock N Roll Legends","parts":{"guitar":"EMHX","rhythm":"EMHX"},"titleAka":["Joe Perry Guitar Battle"],"note":"Career boss battle, also unlocked as a playable track in The Vault."},
+    {"title":"Mama Kin","artist":"Aerosmith","year":1973,"set":"main","tier":"6. Rock N Roll Legends","note":"Re-recorded by Aerosmith for the game."},
+    {"title":"Toys in the Attic","artist":"Aerosmith","year":1975,"set":"main","tier":"6. Rock N Roll Legends"},
+    {"title":"Train Kept A-Rollin'","artist":"Aerosmith","year":1974,"set":"main","tier":"6. Rock N Roll Legends"},
+    {"title":"Walk This Way","artist":"Aerosmith","year":1975,"set":"bonus","tier":"The Vault"},
+    {"title":"Rats in the Cellar","artist":"Aerosmith","year":1976,"set":"bonus","tier":"The Vault","parts":{"guitar":"EMHX","rhythm":"EMHX"}},
+    {"title":"Kings and Queens","artist":"Aerosmith","year":1977,"set":"bonus","tier":"The Vault","note":"Unlocked after completing Career mode."},
+    {"title":"Combination","artist":"Aerosmith","year":1976,"set":"bonus","tier":"The Vault"},
+    {"title":"Let the Music Do the Talking","artist":"Aerosmith","year":1985,"set":"bonus","tier":"The Vault","parts":{"guitar":"EMHX","rhythm":"EMHX"}},
+    {"title":"Shakin' My Cage","artist":"Joe Perry","year":2005,"set":"bonus","tier":"The Vault"},
+    {"title":"Pink","artist":"Aerosmith","year":1997,"set":"bonus","tier":"The Vault"},
+    {"title":"Talk Talkin","artist":"Joe Perry","year":2005,"set":"bonus","tier":"The Vault","parts":{"guitar":"EMHX","rhythm":"EMHX"}},
+    {"title":"Mercy","artist":"Joe Perry","year":2005,"set":"bonus","tier":"The Vault"},
+    {"title":"Pandora's Box","artist":"Aerosmith","year":1974,"set":"bonus","tier":"The Vault"}
+  ]
+}

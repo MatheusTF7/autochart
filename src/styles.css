@@ -10935,6 +10935,9 @@ html.is-dragging-take * { cursor: grabbing !important; }
 .catalog-line button:hover .catalog-meter, .catalog-line button[aria-pressed="true"] .catalog-meter { background: color-mix(in srgb, var(--purple) 22%, transparent); }
 .catalog-meter i { display: block; height: 100%; border-radius: 0 3px 3px 0; background: var(--purple-bri); }
 
+/* Songs listed, but out of how many isn't known: dashes, not a measure. */
+.catalog-line button .catalog-meter.is-unknown { border-radius: 0; background: repeating-linear-gradient(90deg, var(--purple-bri) 0 5px, transparent 5px 9px); opacity: .6; }
+
 .catalog-list { container-type: inline-size; }
 .catalog-cols, .catalog-row-select {
   display: grid; align-items: center; gap: 14px;
@@ -10995,6 +10998,7 @@ html.is-dragging-take * { cursor: grabbing !important; }
 .game-data input:focus { border-color: var(--purple-bri); }
 .game-data-cover { display: flex; gap: 8px; }
 .game-data-cover .btn-quiet { flex: none; }
+.games-unknown { flex: none; margin: 4px var(--gutter) 10px; padding: 9px 12px; border-radius: var(--r-box); background: var(--amber-bg); color: var(--amber-fg); font-size: var(--fs-sm); overflow-wrap: anywhere; }
 .games-progress { max-height: 268px; margin: 0 -8px; overflow: hidden auto; }
 .games-progress .catalog-line { margin: 0; }
 .games-progress .catalog-line button { grid-template-columns: minmax(0, 1fr) 56px 68px; }

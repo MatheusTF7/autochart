@@ -1,0 +1,94 @@
+{
+  "schemaVersion": 1,
+  "game": "guitar-hero-smash-hits",
+  "checked": "2026-12-26",
+  "sources": [
+    "https://en.wikipedia.org/wiki/Guitar_Hero:_Smash_Hits",
+    "https://pt.wikipedia.org/wiki/Guitar_Hero:_Smash_Hits",
+    "https://www.shacknews.com/article/58512/guitar-hero-smash-hits-the",
+    "https://www.liveabout.com/guitar-hero-smash-hits-track-list-3411474",
+    "https://www.pushsquare.com/reviews/ps3/guitar_hero_smash_hits",
+    "https://www.videogamemanual.com/PS2/Guitar%20Hero-%20Smash%20Hits%20%28USA%29.pdf",
+    "https://www.funtrivia.com/trivia-quiz/VideoGames/Guitar-Hero-Smash-HitsGreatest-Hits-339796.html",
+    "https://en.wikipedia.org/wiki/Back_in_the_Saddle",
+    "https://en.wikipedia.org/wiki/Cowboys_from_Hell",
+    "https://shop.indica.mu/products/priestess-hello-master",
+    "https://en.wikipedia.org/wiki/Woman_(Wolfmother_song)",
+    "https://en.wikipedia.org/wiki/Unsung_(song)",
+    "https://en.wikipedia.org/wiki/I_Love_Rock_%27n_Roll_(album)",
+    "https://ministryofculture.io/collection/1672783"
+  ],
+  "defaults": {
+    "parts": {
+      "guitar": "BEMHX",
+      "bass": "BEMHX",
+      "drums": "BEMHX",
+      "vocals": "BEMHX"
+    },
+    "cover": false
+  },
+  "sets": {
+    "main": {
+      "songs": 48
+    },
+    "bonus": {
+      "songs": 0
+    },
+    "dlc": {
+      "songs": 0
+    },
+    "hidden": {
+      "songs": null
+    }
+  },
+  "songs": [
+    {"title":"I Love Rock 'n Roll","artist":"Joan Jett and the Blackhearts","year":1981,"set":"main","tier":"1. Amazon Rain Forest"},
+    {"title":"Heart-Shaped Box","artist":"Nirvana","year":1993,"set":"main","tier":"1. Amazon Rain Forest"},
+    {"title":"Hit Me with Your Best Shot","artist":"Pat Benatar","year":1980,"set":"main","tier":"1. Amazon Rain Forest"},
+    {"title":"Rock and Roll All Nite","artist":"Kiss","year":1975,"set":"main","tier":"1. Amazon Rain Forest"},
+    {"title":"Take Me Out","artist":"Franz Ferdinand","year":2004,"set":"main","tier":"1. Amazon Rain Forest"},
+    {"title":"More Than a Feeling","artist":"Boston","year":1976,"set":"main","tier":"1. Amazon Rain Forest"},
+    {"title":"Stellar","artist":"Incubus","year":1999,"set":"main","tier":"1. Amazon Rain Forest"},
+    {"title":"I Wanna Rock","artist":"Twisted Sister","year":1984,"set":"main","tier":"2. Grand Canyon"},
+    {"title":"Woman","artist":"Wolfmother","year":2004,"set":"main","tier":"2. Grand Canyon"},
+    {"title":"Them Bones","artist":"Alice in Chains","year":1992,"set":"main","tier":"2. Grand Canyon"},
+    {"title":"Godzilla","artist":"Blue Öyster Cult","year":1977,"set":"main","tier":"2. Grand Canyon"},
+    {"title":"Lay Down","artist":"Priestess","year":2005,"set":"main","tier":"2. Grand Canyon"},
+    {"title":"Take It Off","artist":"The Donnas","year":2002,"set":"main","tier":"2. Grand Canyon"},
+    {"title":"Killing in the Name","artist":"Rage Against the Machine","year":1992,"set":"main","tier":"2. Grand Canyon"},
+    {"title":"Round and Round","artist":"Ratt","year":1984,"set":"main","tier":"3. Polar Ice Caps"},
+    {"title":"Cherry Pie","artist":"Warrant","year":1990,"set":"main","tier":"3. Polar Ice Caps"},
+    {"title":"Shout at the Devil","artist":"Mötley Crüe","year":1983,"set":"main","tier":"3. Polar Ice Caps","parts":{"guitar":"BEMHX","bass":"BEMHX","drums":"BEMHX+","vocals":"BEMHX"}},
+    {"title":"Hey You","artist":"The Exies","year":2004,"set":"main","tier":"3. Polar Ice Caps"},
+    {"title":"Unsung (Live in Chicago)","artist":"Helmet","year":1991,"set":"main","tier":"3. Polar Ice Caps","titleAka":["Unsung","Unsung (Live)"],"note":"Uses a live performance recorded in Chicago in 1992."},
+    {"title":"Miss Murder","artist":"AFI","year":2006,"set":"main","tier":"3. Polar Ice Caps"},
+    {"title":"Nothin' but a Good Time","artist":"Poison","year":1988,"set":"main","tier":"3. Polar Ice Caps"},
+    {"title":"Carry On Wayward Son","artist":"Kansas","year":1976,"set":"main","tier":"4. London Sewerage System"},
+    {"title":"Back in the Saddle","artist":"Aerosmith","year":1976,"set":"main","tier":"4. London Sewerage System"},
+    {"title":"Monkey Wrench","artist":"Foo Fighters","year":1997,"set":"main","tier":"4. London Sewerage System"},
+    {"title":"Mother","artist":"Danzig","year":1988,"set":"main","tier":"4. London Sewerage System"},
+    {"title":"Message in a Bottle","artist":"The Police","year":1979,"set":"main","tier":"4. London Sewerage System"},
+    {"title":"Smoke on the Water","artist":"Deep Purple","year":1972,"set":"main","tier":"4. London Sewerage System"},
+    {"title":"Killer Queen","artist":"Queen","year":1974,"set":"main","tier":"4. London Sewerage System"},
+    {"title":"Electric Eye","artist":"Judas Priest","year":1982,"set":"main","tier":"5. The Sphinx"},
+    {"title":"Thunder Kiss '65","artist":"White Zombie","year":1992,"set":"main","tier":"5. The Sphinx"},
+    {"title":"Freya","artist":"The Sword","year":2006,"set":"main","tier":"5. The Sphinx","note":"Uses a re-recording by The Sword."},
+    {"title":"Barracuda","artist":"Heart","year":1977,"set":"main","tier":"5. The Sphinx"},
+    {"title":"Stop!","artist":"Jane's Addiction","year":1990,"set":"main","tier":"5. The Sphinx"},
+    {"title":"No One Knows","artist":"Queens of the Stone Age","year":2002,"set":"main","tier":"5. The Sphinx"},
+    {"title":"Trippin' on a Hole in a Paper Heart","artist":"Stone Temple Pilots","year":1996,"set":"main","tier":"5. The Sphinx"},
+    {"title":"Psychobilly Freakout","artist":"The Reverend Horton Heat","year":1990,"set":"main","tier":"6. Great Wall of China"},
+    {"title":"Cult of Personality","artist":"Living Colour","year":1988,"set":"main","tier":"6. Great Wall of China","note":"Uses Living Colour's 2007 re-recording."},
+    {"title":"Cowboys from Hell (Live)","artist":"Pantera","year":1990,"set":"main","tier":"6. Great Wall of China","parts":{"guitar":"BEMHX","bass":"BEMHX","drums":"BEMHX+","vocals":"BEMHX"},"titleAka":["Cowboys from Hell"],"note":"Uses a live performance."},
+    {"title":"Bark at the Moon","artist":"Ozzy Osbourne","year":1983,"set":"main","tier":"6. Great Wall of China","parts":{"guitar":"BEMHX","bass":"BEMHX","drums":"BEMHX+","vocals":"BEMHX"}},
+    {"title":"YYZ","artist":"Rush","year":1981,"set":"main","tier":"6. Great Wall of China","parts":{"guitar":"BEMHX","bass":"BEMHX","drums":"BEMHX+"}},
+    {"title":"Laid to Rest","artist":"Lamb of God","year":2004,"set":"main","tier":"6. Great Wall of China","parts":{"guitar":"BEMHX","bass":"BEMHX","drums":"BEMHX+","vocals":"BEMHX"}},
+    {"title":"Free Bird","artist":"Lynyrd Skynyrd","year":1973,"set":"main","tier":"6. Great Wall of China"},
+    {"title":"The Trooper","artist":"Iron Maiden","year":1983,"set":"main","tier":"7. The Lost City of Atlantis"},
+    {"title":"Play with Me","artist":"Extreme","year":1989,"set":"main","tier":"7. The Lost City of Atlantis"},
+    {"title":"Caught in a Mosh","artist":"Anthrax","year":1987,"set":"main","tier":"7. The Lost City of Atlantis","parts":{"guitar":"BEMHX","bass":"BEMHX","drums":"BEMHX+","vocals":"BEMHX"}},
+    {"title":"Raining Blood","artist":"Slayer","year":1986,"set":"main","tier":"7. The Lost City of Atlantis","parts":{"guitar":"BEMHX","bass":"BEMHX","drums":"BEMHX+","vocals":"BEMHX"}},
+    {"title":"Beast and the Harlot","artist":"Avenged Sevenfold","year":2005,"set":"main","tier":"7. The Lost City of Atlantis","parts":{"guitar":"BEMHX","bass":"BEMHX","drums":"BEMHX+","vocals":"BEMHX"}},
+    {"title":"Through the Fire and Flames","artist":"DragonForce","year":2006,"set":"main","tier":"8. Quebec City","parts":{"guitar":"BEMHX","bass":"BEMHX","drums":"BEMHX+","vocals":"BEMHX"}}
+  ]
+}

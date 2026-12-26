@@ -1,0 +1,87 @@
+{
+  "schemaVersion": 1,
+  "game": "guitar-hero-van-halen",
+  "checked": "2026-12-26",
+  "sources": [
+    "https://en.wikipedia.org/wiki/Guitar_Hero:_Van_Halen",
+    "https://www.guitarworld.com/news/guitar-hero-van-halen-track-list-revealed",
+    "https://www.videogamesblogger.com/2009/08/07/full-guitar-hero-van-halen-song-list-revealed-release-date-is-december-22-2009.htm",
+    "https://www.videogamesblogger.com/2009/07/15/guitar-hero-van-halen-newest-songs-list-18-out-of-44-soundtracks-confirmed.htm",
+    "https://www.thesixthaxis.com/2010/02/24/review-guitar-hero-van-halen/",
+    "https://activision.manymanuals.com/video-games/guitar-hero-van-halen/instruction-manual-39279/8",
+    "https://theriffrepeater.com/setlist-sunday-guitar-hero-van-halen/",
+    "https://rockolaloca.jimdofree.com/discos/diver-down/"
+  ],
+  "defaults": {
+    "parts": {
+      "guitar": "BEMHX",
+      "bass": "BEMHX",
+      "drums": "BEMHX",
+      "vocals": "BEMHX"
+    },
+    "cover": false
+  },
+  "sets": {
+    "main": {
+      "songs": 47
+    },
+    "bonus": {
+      "songs": 0
+    },
+    "dlc": {
+      "songs": 0
+    },
+    "hidden": {
+      "songs": null
+    }
+  },
+  "songs": [
+    {"title":"Panama","artist":"Van Halen","year":1984,"set":"main","tier":"1. Van Halen Intro"},
+    {"title":"Runnin' with the Devil","artist":"Van Halen","year":1978,"set":"main","tier":"1. Van Halen Intro"},
+    {"title":"First Date","artist":"Blink-182","year":2001,"set":"main","tier":"2. Los Angeles","note":"Band career: 4. Rome."},
+    {"title":"Safe European Home","artist":"The Clash","year":1978,"set":"main","tier":"2. Los Angeles"},
+    {"title":"Semi-Charmed Life","artist":"Third Eye Blind","year":1997,"set":"main","tier":"2. Los Angeles","note":"Band career: 4. Rome."},
+    {"title":"Stacy's Mom","artist":"Fountains of Wayne","year":2003,"set":"main","tier":"2. Los Angeles"},
+    {"title":"White Wedding (Part 1)","artist":"Billy Idol","year":1982,"set":"main","tier":"2. Los Angeles"},
+    {"title":"Ain't Talkin' 'Bout Love","artist":"Van Halen","year":1978,"set":"main","tier":"3. West Hollywood"},
+    {"title":"Atomic Punk","artist":"Van Halen","year":1978,"set":"main","tier":"3. West Hollywood","note":"Band career: 5. New York City."},
+    {"title":"Dance the Night Away","artist":"Van Halen","year":1979,"set":"main","tier":"3. West Hollywood","note":"Band career: 5. New York City."},
+    {"title":"Intruder/(Oh) Pretty Woman","artist":"Van Halen","year":1982,"set":"main","tier":"3. West Hollywood","titleAka":["Pretty Woman"],"note":"Combines Intruder with Van Halen's recording of (Oh) Pretty Woman."},
+    {"title":"Jamie's Cryin'","artist":"Van Halen","year":1978,"set":"main","tier":"3. West Hollywood"},
+    {"title":"Best of You","artist":"Foo Fighters","year":2005,"set":"main","tier":"4. Rome","note":"Band career: 2. Los Angeles."},
+    {"title":"Dope Nose","artist":"Weezer","year":2002,"set":"main","tier":"4. Rome","note":"Band career: 6. Berlin."},
+    {"title":"Double Vision","artist":"Foreigner","year":1978,"set":"main","tier":"4. Rome","parts":{"guitar":"BEMHX","bass":"BEMHX","drums":"BEMHX+","vocals":"BEMHX"},"note":"Band career: 6. Berlin."},
+    {"title":"Pain","artist":"Jimmy Eat World","year":2004,"set":"main","tier":"4. Rome"},
+    {"title":"Rock and Roll Is Dead","artist":"Lenny Kravitz","year":1995,"set":"main","tier":"4. Rome"},
+    {"title":"And the Cradle Will Rock...","artist":"Van Halen","year":1980,"set":"main","tier":"5. New York City","parts":{"guitar":"BEMHX","bass":"BEMHX","drums":"BEMHX+","vocals":"BEMHX"},"note":"Band career: 3. West Hollywood."},
+    {"title":"Everybody Wants Some!!","artist":"Van Halen","year":1980,"set":"main","tier":"5. New York City","note":"Band career: 3. West Hollywood."},
+    {"title":"Jump","artist":"Van Halen","year":1984,"set":"main","tier":"5. New York City"},
+    {"title":"Unchained","artist":"Van Halen","year":1981,"set":"main","tier":"5. New York City"},
+    {"title":"You Really Got Me","artist":"Van Halen","year":1978,"set":"main","tier":"5. New York City","note":"Band career: 7. Dallas."},
+    {"title":"Come to Life","artist":"Alter Bridge","year":2007,"set":"main","tier":"6. Berlin","parts":{"guitar":"BEMHX","bass":"BEMHX","drums":"BEMHX+","vocals":"BEMHX"}},
+    {"title":"I Want It All","artist":"Queen","year":1989,"set":"main","tier":"6. Berlin"},
+    {"title":"Pretty Fly (for a White Guy)","artist":"The Offspring","year":1998,"set":"main","tier":"6. Berlin","note":"Band career: 2. Los Angeles."},
+    {"title":"Space Truckin'","artist":"Deep Purple","year":1972,"set":"main","tier":"6. Berlin","note":"Band career: 8. London."},
+    {"title":"The Takedown","artist":"Yellowcard","year":2007,"set":"main","tier":"6. Berlin","note":"Band career: 8. London."},
+    {"title":"Beautiful Girls","artist":"Van Halen","year":1979,"set":"main","tier":"7. Dallas","note":"Band career: 9. New Netherlands."},
+    {"title":"Feel Your Love Tonight","artist":"Van Halen","year":1978,"set":"main","tier":"7. Dallas"},
+    {"title":"Hear About It Later","artist":"Van Halen","year":1981,"set":"main","tier":"7. Dallas","parts":{"guitar":"BEMHX","bass":"BEMHX","drums":"BEMHX+","vocals":"BEMHX"},"note":"Band career: 5. New York City."},
+    {"title":"Ice Cream Man","artist":"Van Halen","year":1978,"set":"main","tier":"7. Dallas"},
+    {"title":"So This Is Love?","artist":"Van Halen","year":1981,"set":"main","tier":"7. Dallas","note":"Band career: 10. The Early Years."},
+    {"title":"Master Exploder","artist":"Tenacious D","year":2006,"set":"main","tier":"8. London","note":"Band career: 6. Berlin."},
+    {"title":"Painkiller","artist":"Judas Priest","year":1990,"set":"main","tier":"8. London","parts":{"guitar":"BEMHX","bass":"BEMHX","drums":"BEMHX+","vocals":"BEMHX"}},
+    {"title":"Sick, Sick, Sick","artist":"Queens of the Stone Age","year":2007,"set":"main","tier":"8. London"},
+    {"title":"The End of Heartache","artist":"Killswitch Engage","year":2004,"set":"main","tier":"8. London","parts":{"guitar":"BEMHX","bass":"BEMHX","drums":"BEMHX+","vocals":"BEMHX"},"note":"Band career: 4. Rome."},
+    {"title":"Hang 'Em High","artist":"Van Halen","year":1982,"set":"main","tier":"9. New Netherlands","parts":{"guitar":"BEMHX","bass":"BEMHX","drums":"BEMHX+","vocals":"BEMHX"}},
+    {"title":"Little Guitars","artist":"Van Halen","year":1982,"set":"main","tier":"9. New Netherlands","note":"Band career: 7. Dallas; includes Little Guitars (Intro)."},
+    {"title":"Loss of Control","artist":"Van Halen","year":1980,"set":"main","tier":"9. New Netherlands","parts":{"guitar":"BEMHX","bass":"BEMHX","drums":"BEMHX+","vocals":"BEMHX"}},
+    {"title":"Mean Street","artist":"Van Halen","year":1981,"set":"main","tier":"9. New Netherlands","note":"Band career: 10. The Early Years."},
+    {"title":"Somebody Get Me a Doctor","artist":"Van Halen","year":1979,"set":"main","tier":"9. New Netherlands"},
+    {"title":"Cathedral","artist":"Van Halen","year":1982,"set":"main","tier":"10. The Early Years","parts":{"guitar":"BEMHX"},"note":"Guitar-only instrumental solo by Eddie Van Halen."},
+    {"title":"Eruption","artist":"Van Halen","year":1978,"set":"main","tier":"10. The Early Years","parts":{"guitar":"BEMHX","bass":"BEMHX","drums":"BEMHX"},"note":"Band career: 7. Dallas; instrumental with short bass and drum charts, with bass accessible in local band play."},
+    {"title":"Hot for Teacher","artist":"Van Halen","year":1984,"set":"main","tier":"10. The Early Years","parts":{"guitar":"BEMHX","bass":"BEMHX","drums":"BEMHX+","vocals":"BEMHX"}},
+    {"title":"I'm the One","artist":"Van Halen","year":1978,"set":"main","tier":"10. The Early Years","parts":{"guitar":"BEMHX","bass":"BEMHX","drums":"BEMHX+","vocals":"BEMHX"}},
+    {"title":"Romeo Delight","artist":"Van Halen","year":1980,"set":"main","tier":"10. The Early Years","note":"Band career: 9. New Netherlands."},
+    {"title":"Spanish Fly","artist":"Van Halen","year":1979,"set":"main","tier":"10. The Early Years","parts":{"guitar":"BEMHX"},"note":"Guitar-only instrumental solo by Eddie Van Halen."}
+  ]
+}

@@ -7,4 +7,4 @@ const songs = import.meta.glob("./songs/*.json", { eager: true, import: "default
 const images = import.meta.glob("./covers/*.{png,jpg,webp,avif}", { eager: true, query: "?url", import: "default" });
 const covers = Object.fromEntries(Object.entries(images).map(([path, url]) => [path.split("/").pop(), url]));
 
-export default { games, files: Object.values(songs), covers };
+export default { games, files: Object.entries(songs).map(([path, file]) => ({ ...file, name: path.split("/").pop() })), covers };

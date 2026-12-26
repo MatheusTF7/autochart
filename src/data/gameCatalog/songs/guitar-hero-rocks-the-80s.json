@@ -1,0 +1,78 @@
+{
+  "schemaVersion": 1,
+  "game": "guitar-hero-rocks-the-80s",
+  "checked": "2026-12-26",
+  "sources": [
+    "https://en.wikipedia.org/wiki/Guitar_Hero_Encore:_Rocks_the_80s",
+    "https://www.guitarworld.com/news/final-songs-announced-guitar-hero-rocks-80s",
+    "https://worthplaying.com/article/2007/6/28/news/43126-guitar-hero-encore-rocks-the-80s-ps2-goes-gold-final-track-list/",
+    "https://www.impulsegamer.com/ps2guitarherorocksthe80s.html",
+    "https://db.hfsplay.fr/files/2019/12/02/Guitar_Hero_Encore_-_Rocks_the_80s_USA_jZ1t1Xw.pdf",
+    "https://www.mixonline.com/sfp/guitar-hero-rocks-369345",
+    "https://musicbrainz.org/release/c26ad6d6-cfcc-4416-948c-fd10a0a87c87",
+    "https://tcrf.tiago.zip/wiki/Guitar_Hero_Encore-3a_Rocks_the_80%27s",
+    "https://psxdatacenter.com/psx2/games2/SLES-54859.html",
+    "https://www.psillustrated.com/gamevortex/soft_rev.php/3669",
+    "https://en.wikipedia.org/wiki/We_Got_the_Beat",
+    "https://en.wikipedia.org/wiki/Balls_to_the_Wall_(song)",
+    "https://www.cherryred.co.uk/balls-to-the-wall-2cd",
+    "https://en.wikipedia.org/wiki/What_I_Like_About_You_(The_Romantics_song)",
+    "https://en.wikipedia.org/wiki/Oingo_Boingo_(EP)",
+    "https://w.atwiki.jp/guitarhero/pages/23.html",
+    "https://retroachievements.org/game/24045",
+    "https://guitarhero.fandom.com/wiki/Guitar_Hero_Encore:_Rocks_the_80s"
+  ],
+  "defaults": {
+    "parts": {
+      "guitar": "EMHX",
+      "bass": "EMHX"
+    },
+    "cover": true
+  },
+  "sets": {
+    "main": {
+      "songs": 30
+    },
+    "bonus": {
+      "songs": 0
+    },
+    "dlc": {
+      "songs": 0
+    },
+    "hidden": {
+      "songs": 0
+    }
+  },
+  "songs": [
+    {"title":"(Bang Your Head) Metal Health","artist":"Quiet Riot","year":1983,"set":"main","tier":"1. Opening Licks","coverBy":"WaveGroup Sound"},
+    {"title":"We Got the Beat","artist":"The Go-Go's","year":1980,"set":"main","tier":"1. Opening Licks","coverBy":"WaveGroup Sound"},
+    {"title":"I Ran (So Far Away)","artist":"A Flock of Seagulls","year":1982,"set":"main","tier":"1. Opening Licks","cover":false},
+    {"title":"Balls to the Wall","artist":"Accept","year":1983,"set":"main","tier":"1. Opening Licks","coverBy":"WaveGroup Sound"},
+    {"title":"18 and Life","artist":"Skid Row","year":1989,"set":"main","tier":"1. Opening Licks","coverBy":"WaveGroup Sound"},
+    {"title":"No One Like You","artist":"Scorpions","year":1982,"set":"main","tier":"2. Amp Warmers","coverBy":"WaveGroup Sound"},
+    {"title":"Shakin'","artist":"Eddie Money","year":1982,"set":"main","tier":"2. Amp Warmers","coverBy":"WaveGroup Sound"},
+    {"title":"Heat of the Moment","artist":"Asia","year":1982,"set":"main","tier":"2. Amp Warmers","coverBy":"WaveGroup Sound"},
+    {"title":"Radar Love","artist":"White Lion","year":1973,"set":"main","tier":"2. Amp Warmers","coverBy":"WaveGroup Sound","note":"The game covers White Lion's 1989 version of the Golden Earring song."},
+    {"title":"Because, It's Midnite","artist":"Limozeen","year":2003,"set":"main","tier":"2. Amp Warmers","cover":false},
+    {"title":"Holy Diver","artist":"Dio","year":1983,"set":"main","tier":"3. String Snappers","coverBy":"WaveGroup Sound"},
+    {"title":"Turning Japanese","artist":"The Vapors","year":1980,"set":"main","tier":"3. String Snappers","coverBy":"WaveGroup Sound"},
+    {"title":"Hold on Loosely","artist":".38 Special","year":1981,"set":"main","tier":"3. String Snappers","coverBy":"WaveGroup Sound"},
+    {"title":"The Warrior","artist":"Scandal","year":1984,"set":"main","tier":"3. String Snappers","cover":false},
+    {"title":"I Wanna Rock","artist":"Twisted Sister","year":1984,"set":"main","tier":"3. String Snappers","cover":false,"note":"Uses a re-recording by the original band."},
+    {"title":"What I Like About You","artist":"The Romantics","year":1979,"set":"main","tier":"4. Return of the Shred","coverBy":"WaveGroup Sound"},
+    {"title":"Synchronicity II","artist":"The Police","year":1983,"set":"main","tier":"4. Return of the Shred","coverBy":"WaveGroup Sound"},
+    {"title":"Ballroom Blitz","artist":"Krokus","year":1973,"set":"main","tier":"4. Return of the Shred","coverBy":"WaveGroup Sound","note":"The game covers Krokus's 1984 version of the Sweet song."},
+    {"title":"Only a Lad","artist":"Oingo Boingo","year":1980,"set":"main","tier":"4. Return of the Shred","coverBy":"WaveGroup Sound"},
+    {"title":"Round and Round","artist":"Ratt","year":1984,"set":"main","tier":"4. Return of the Shred","coverBy":"WaveGroup Sound"},
+    {"title":"Ain't Nothin' But a Good Time","artist":"Poison","year":1988,"set":"main","tier":"5. Relentless Riffs","coverBy":"WaveGroup Sound","titleAka":["Nothin' But a Good Time"]},
+    {"title":"Lonely Is the Night","artist":"Billy Squier","year":1981,"set":"main","tier":"5. Relentless Riffs","coverBy":"WaveGroup Sound"},
+    {"title":"Bathroom Wall","artist":"Faster Pussycat","year":1987,"set":"main","tier":"5. Relentless Riffs","coverBy":"WaveGroup Sound"},
+    {"title":"Los Angeles","artist":"X","year":1980,"set":"main","tier":"5. Relentless Riffs","coverBy":"WaveGroup Sound"},
+    {"title":"Wrathchild","artist":"Iron Maiden","year":1981,"set":"main","tier":"5. Relentless Riffs","coverBy":"WaveGroup Sound"},
+    {"title":"Electric Eye","artist":"Judas Priest","year":1982,"set":"main","tier":"6. Furious Fretwork","cover":false,"note":"Includes the preceding instrumental track The Hellion.","titleAka":["The Hellion / Electric Eye"]},
+    {"title":"Police Truck","artist":"Dead Kennedys","year":1980,"set":"main","tier":"6. Furious Fretwork","coverBy":"WaveGroup Sound"},
+    {"title":"Seventeen","artist":"Winger","year":1988,"set":"main","tier":"6. Furious Fretwork","coverBy":"WaveGroup Sound"},
+    {"title":"Caught in a Mosh","artist":"Anthrax","year":1987,"set":"main","tier":"6. Furious Fretwork","coverBy":"WaveGroup Sound"},
+    {"title":"Play with Me","artist":"Extreme","year":1989,"set":"main","tier":"6. Furious Fretwork","coverBy":"WaveGroup Sound"}
+  ]
+}

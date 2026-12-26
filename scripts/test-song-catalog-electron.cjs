@@ -211,6 +211,14 @@ async function main() {
   await click("Game songs");
   await waitFor("document.querySelectorAll('.games-list .catalog-row').length > 5", "the games' songs");
   await shot("7-games");
+  // A game with a total no source gives has dashes, not a bar that looks measured.
+  const gameData = path.join(__dirname, "../src/data/gameCatalog");
+  const songFiles = fs.readdirSync(path.join(gameData, "songs")).map((name) => JSON.parse(fs.readFileSync(path.join(gameData, "songs", name), "utf8")));
+  const noTotal = JSON.parse(fs.readFileSync(path.join(gameData, "games.json"), "utf8")).series.flatMap((series) => series.games)
+    .filter((game) => game.show !== false && songFiles.some((file) => file.game === game.id && file.songs.length)
+      && songFiles.some((file) => file.game === game.id && Object.values(file.sets).some((set) => set.songs === null)))
+    .map((game) => game.title);
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('.games-progress button')].filter((b) => b.querySelector('.is-unknown') && b.title.includes('total unknown')).map((b) => b.querySelector('.catalog-line-name').textContent)"), noTotal);
   assert.equal(await evaluate("document.querySelectorAll('.games-list .catalog-row .game-cover-drawn').length > 5"), true, "drawn covers");
   assert.equal(await evaluate("(() => { const box = document.querySelector('.catalog-row .catalog-thumb'); return box.querySelector('svg').clientWidth === box.clientWidth; })()"), true, "a drawn cover fills its place");
   // A game's cover from a file, then a song's own over it; undoing goes back.
