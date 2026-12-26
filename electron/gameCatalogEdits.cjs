@@ -2,7 +2,7 @@
 
 // What the person changed in the catalog of the games' songs (the shipped data
 // is src/data/gameCatalog/, never written to), and the covers they gave it.
-//   <root>/edits.json   { games: { <id>: {...} }, songs: { <id>: {...} }, urls: { <https url>: <file> } }
+//   <root>/edits.json   { games: { <id>: {...} }, songs: { <id>: {...} }, favorites: [<song id>], urls: { <https url>: <file> } }
 //   <root>/covers/      each cover once, named by its content
 // A cover, from a link or a file, is copied here when it's set: it then shows
 // offline, and moving the original doesn't lose it.
@@ -86,17 +86,17 @@ function createGameCatalogEdits({ root, fetchImpl = (...args) => fetch(...args) 
       try {
         text = await fs.readFile(file, "utf8");
       } catch (error) {
-        if (error.code === "ENOENT") return { games: {}, songs: {}, urls: {} };
+        if (error.code === "ENOENT") return { games: {}, songs: {}, favorites: [], urls: {} };
         loading = null;
         throw error;
       }
       try {
         const value = JSON.parse(text);
-        return { games: { ...value.games }, songs: { ...value.songs }, urls: { ...value.urls } };
+        return { games: { ...value.games }, songs: { ...value.songs }, favorites: Array.isArray(value.favorites) ? value.favorites : [], urls: { ...value.urls } };
       } catch {
         // Kept aside, so the next save doesn't write over it.
         await fs.rename(file, `${file}.damaged-${Date.now()}`);
-        return { games: {}, songs: {}, urls: {} };
+        return { games: {}, songs: {}, favorites: [], urls: {} };
       }
     })();
     return loading;
@@ -134,7 +134,8 @@ function createGameCatalogEdits({ root, fetchImpl = (...args) => fetch(...args) 
     }
   }
 
-  const shown = ({ games, songs }) => ({ games, songs });
+  const shown = ({ games, songs, favorites }) => ({ games, songs, favorites });
+  const known = (kind, id) => Object.hasOwn(IDS, String(kind)) && typeof id === "string" && id.length <= 700 && IDS[kind].test(id);
 
   async function read() {
     return shown(await state());
@@ -142,7 +143,7 @@ function createGameCatalogEdits({ root, fetchImpl = (...args) => fetch(...args) 
 
   /** Replaces what was changed in one game or song; no values puts the catalog's own back. */
   async function save({ kind, id, values }) {
-    if (!Object.hasOwn(TEXTS, String(kind)) || typeof id !== "string" || id.length > 700 || !IDS[kind].test(id)) throw editError("unknown", "Unknown game or song.");
+    if (!known(kind, id)) throw editError("unknown", "Unknown game or song.");
     const clean = {};
     for (const [key, limit] of Object.entries(TEXTS[kind])) {
       const value = typeof values?.[key] === "string" ? values[key].trim() : "";
@@ -159,8 +160,8 @@ function createGameCatalogEdits({ root, fetchImpl = (...args) => fetch(...args) 
       if (clean.art) {
         // Windows' "Copy as path" puts quotes around it.
         clean.art = clean.art.replace(/^"(.*)"$/, "$1");
-        const known = list[id];
-        if (known?.art === clean.art && known.artFile) clean.artFile = known.artFile;
+        const before = list[id];
+        if (before?.art === clean.art && before.artFile) clean.artFile = before.artFile;
         else if (httpsUrl(clean.art)) clean.artFile = await store(await download(clean.art, fetchImpl));
         else if (path.isAbsolute(clean.art)) clean.artFile = await store(await readLocal(clean.art));
         else throw editError("cover-source", "A cover is an https link or the whole path of a file.");
@@ -168,6 +169,15 @@ function createGameCatalogEdits({ root, fetchImpl = (...args) => fetch(...args) 
       if (Object.keys(clean).length) list[id] = clean;
       else delete list[id];
       await dropUnused(next);
+      return shown(next);
+    });
+  }
+
+  /** Stars a song, or takes its star. Apart from its changes: undoing those keeps it. */
+  async function favorite({ id, on }) {
+    if (!known("song", id)) throw editError("unknown", "Unknown song.");
+    return change((next) => {
+      next.favorites = next.favorites.filter((item) => item !== id).concat(on ? [id] : []);
       return shown(next);
     });
   }
@@ -199,7 +209,7 @@ function createGameCatalogEdits({ root, fetchImpl = (...args) => fetch(...args) 
     };
   }
 
-  return { read, save, linkCover, coverSource };
+  return { read, save, favorite, linkCover, coverSource };
 }
 
 module.exports = { createGameCatalogEdits, imageKind };

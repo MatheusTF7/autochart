@@ -236,6 +236,7 @@ contextBridge.exposeInMainWorld("autochart", {
   gameCatalog: {
     read: () => invoke("gameCatalog:read"),
     save: (request) => invoke("gameCatalog:save", { kind: request?.kind, id: request?.id, values: request?.values }),
+    favorite: (request) => invoke("gameCatalog:favorite", { id: request?.id, on: Boolean(request?.on) }),
     cover: (request) => invoke("gameCatalog:cover", { url: request?.url }),
     chooseCover: (labels) => invoke("gameCatalog:chooseCover", { labels }),
   },

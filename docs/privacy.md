@@ -8,7 +8,7 @@ Autochart is local-first. Your songs, charts and projects never leave your devic
 - Generated charts and chart-generation metadata stay in the project record.
 - Reusable audio analysis, separated stems, and model/runtime files stay in the app-owned folders shown in Settings.
 - The Catalog keeps a list of the songs in the folders you add under **My folders** (their paths, names and which parts are charted) on this computer. The songs themselves stay where they are until you open one as a project, and removing a folder removes its list.
-- What you change in Game songs (covers, names, notes) stays on this computer, with a copy of each cover you set.
+- What you change in Game songs (covers, names, notes, favorites) stays on this computer, with a copy of each cover you set.
 
 ## Network access
 

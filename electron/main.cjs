@@ -1066,6 +1066,7 @@ function registerIpcHandlers() {
   const gamesHandle = answering("gameCatalog");
   gamesHandle("read", () => gameCatalogEdits.read());
   gamesHandle("save", (request) => gameCatalogEdits.save(request));
+  gamesHandle("favorite", (request) => gameCatalogEdits.favorite(request));
   gamesHandle("cover", ({ url }) => gameCatalogEdits.linkCover(url));
   gamesHandle("chooseCover", async ({ labels }, event) => {
     const text = dialogLabels(labels, "Choose a cover", "Use this image");

@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { askConfirm } from "../components/ConfirmDialog.jsx";
+import FavoriteButton from "../components/FavoriteButton.jsx";
 import LibraryFolderPrompt from "../components/LibraryFolderPrompt.jsx";
 import OfficialChartNote from "../components/OfficialChartNote.jsx";
 import ProgressRing from "../components/ProgressRing.jsx";
@@ -113,25 +114,6 @@ function buildProjectSummary(record) {
     canExportFinal: (finalAssignedCount > 0 || exportsWithoutGuitar(record)) && !finalIssue,
     finalBlocker: finalIssue || t("Assign a difficulty first"),
   };
-}
-
-function FavoriteButton({ song, onToggleFavorite, className = "" }) {
-  const label = song.fav ? t("Remove {title} from favorites", { title: song.title }) : t("Add {title} to favorites", { title: song.title });
-  return (
-    <button
-      type="button"
-      className={`favorite-toggle${song.fav ? "" : " favorite-add"}${className ? ` ${className}` : ""}`}
-      onClick={(event) => {
-        event.stopPropagation();
-        onToggleFavorite(song.id);
-      }}
-      aria-label={label}
-      aria-pressed={Boolean(song.fav)}
-      title={label}
-    >
-      {song.fav ? <I.star aria-hidden="true" /> : t("Add to favorites")}
-    </button>
-  );
 }
 
 // A song marked reviewed on its project page (meta.reviewedAt).

@@ -2311,4 +2311,5 @@ export default {
   "https:// link or the path of an image": "Link https:// ou caminho de uma imagem",
   "Choose file…": "Escolher arquivo…",
   "Undo all changes": "Desfazer todas as mudanças",
+  "You haven't starred any songs yet.": "Você ainda não marcou nenhuma música como favorita.",
 };

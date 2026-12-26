@@ -263,6 +263,19 @@ async function main() {
   await type("iron man");
   await rowsAre(["Iron Man"]);
   assert.equal(await cover(".detail", "the game's cover again"), gameCover);
+  // Starred in the list, still there after a restart, and unstarred in the details.
+  await click("Add Iron Man to favorites", "document.querySelector('.games-list')");
+  await waitFor("document.querySelector('.detail .favorite-toggle')?.getAttribute('aria-pressed') === 'true'", "the star");
+  win.webContents.reload();
+  await click("Game songs");
+  await waitFor("document.querySelector('.games-list .catalog-row')", "the games' songs, starred");
+  await click("Favorites", "document.querySelector('.browser-bar')");
+  await rowsAre(["Iron Man"]);
+  await shot("13-favorites");
+  await click("Remove Iron Man from favorites", "document.querySelector('.detail')");
+  await waitFor("document.body.innerText.includes(\"You haven't starred any songs yet.\")", "no favorites");
+  await click("Clear filters");
+  await waitFor("document.querySelectorAll('.games-list .catalog-row').length > 5", "every song again");
   await type("jimi castle");
   await rowsAre(["Spanish Castle Magic"]);
   await waitFor("document.querySelector('.detail .games-card')?.textContent.includes('Easy, Medium, Hard, Expert')", "a song's official chart");

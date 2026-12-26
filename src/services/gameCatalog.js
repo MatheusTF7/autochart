@@ -58,6 +58,12 @@ export async function saveGameCatalogEdit(kind, id, values) {
   rebuild(await ask("save", { kind, id, values }));
 }
 
+/** Stars a song of the catalog, or takes its star. */
+export async function toggleGameFavorite(songId) {
+  const song = catalog?.songs.find((item) => item.id === songId);
+  if (song) rebuild(await ask("favorite", { id: song.favoriteId, on: !song.fav }));
+}
+
 /** The path of an image the person picks, or "". */
 export async function chooseGameCover() {
   return (await ask("chooseCover", { title: t("Choose a cover"), buttonLabel: t("Use this image") })).path || "";

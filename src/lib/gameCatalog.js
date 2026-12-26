@@ -12,7 +12,7 @@ export const GAME_PARTS = Object.freeze([
 export const GAME_LETTERS = "BEMHX+";
 /** Where in a game a song comes from. */
 export const GAME_SETS = Object.freeze(["main", "bonus", "dlc", "hidden"]);
-export const NO_GAME_FILTERS = Object.freeze({ query: "", series: "", game: "", part: "", set: "" });
+export const NO_GAME_FILTERS = Object.freeze({ query: "", series: "", game: "", part: "", set: "", favorites: false });
 
 // Words a file or a store adds to a title without it being another recording.
 // "(Live)" and "(Acoustic)" aren't here: those are other versions.
@@ -69,7 +69,7 @@ function withEdit(item, edit, editId, fields) {
 
 /**
  * Everything the app shows, from games.json and the song files, with the
- * person's changes (`edits`: { games, songs }, electron/gameCatalogEdits.cjs)
+ * person's changes (`edits`: { games, songs, favorites }, electron/gameCatalogEdits.cjs)
  * over them. A song in several games is one song with an appearance for each.
  */
 export function buildGameCatalog(list, files, { edits, covers = {} } = {}) {
@@ -121,11 +121,14 @@ export function buildGameCatalog(list, files, { edits, covers = {} } = {}) {
     const total = known.some((set) => set.total == null) ? null : known.reduce((sum, set) => sum + set.total, 0);
     return { ...game, series: series.id, count, total, state: !count ? "none" : count === total ? "complete" : "partial" };
   }));
+  const favorites = new Set(edits?.favorites);
   for (const song of songs) {
     // Found by any of the song's names: its id is the one the first game listed
     // gives it, and filling in an earlier game can change that.
     const editId = [...song.keys].find((key) => edits?.songs?.[key]) || song.id;
     withEdit(song, edits?.songs?.[editId], editId, ["title", "artist", "album", "year"]);
+    song.favoriteId = [...song.keys].find((key) => favorites.has(key)) || song.id;
+    song.fav = favorites.has(song.favoriteId);
     const key = gameSongKey(song.title, song.artist);
     if (key && !byKey.has(key)) byKey.set(key, song);
     for (const value of [song.title, song.artist, song.album, song.note]) if (value) song.names.add(value);
@@ -157,6 +160,7 @@ export function gameCoverHue({ id, series }) {
 export function filterGameSongs(songs, filters) {
   const words = foldText(filters.query).split(/\s+/).filter(Boolean);
   return songs.filter((song) => {
+    if (filters.favorites && !song.fav) return false;
     if (filters.part && !song.parts[filters.part]) return false;
     // One appearance has to answer all three: "DLC" with a game means that game's DLC.
     if (!song.appearances.some(matches(filters))) return false;

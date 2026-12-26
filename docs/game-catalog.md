@@ -67,6 +67,7 @@ and a note for a song; the cover, title, letters, charter and year for a game.
 Only what differs is kept, in `game-catalog/edits.json` in the app's data
 folder, with a copy of each cover in `game-catalog/covers/`. The changes win
 over the catalog, and **Undo all changes** brings its data back.
+Favorites are kept in the same file, and undoing a song's changes doesn't remove its star.
 
 ## Fields
 

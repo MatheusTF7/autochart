@@ -428,6 +428,7 @@
     "src/components/ConfirmDialog.jsx",
     "src/components/DeviceFacts.jsx",
     "src/components/ExportMenu.jsx",
+    "src/components/FavoriteButton.jsx",
     "src/components/FeedbackNudge.jsx",
     "src/components/FeedbackSheet.jsx",
     "src/components/GameCover.jsx",

@@ -175,6 +175,7 @@ assert.equal(findOfficial(null, "Um", "Artist"), null);
     { game: "b", sets: { main: { songs: 2 } }, songs: [song("Um", "main", { parts: { bass: "X" }, artistAka: ["Outro"] }), song("Dois", "main", { parts: { bass: "X" }, album: "Disco" })] },
   ];
   const edits = {
+    favorites: [gameSongKey("Um", "Outro")],
     games: { a: { title: "Jogo A", short: "JA", art: "C:\\a.png", artFile: "f.png" } },
     // Kept under another of the song's names, as when an earlier game is filled in later.
     songs: { [gameSongKey("Um", "Outro")]: { title: "Primeira", year: 1990, note: "minha nota" }, [gameSongKey("Dois", "Artist")]: { art: "x", artFile: "d.png" } },
@@ -194,6 +195,8 @@ assert.equal(findOfficial(null, "Um", "Artist"), null);
   assert.equal(findOfficial(edited, "Primeira", "Artist"), first);
   const found = (query) => filterGameSongs(edited.songs, { ...NO_GAME_FILTERS, query }).map((item) => item.title);
   assert.deepEqual([found("primeira"), found("um artist"), found("minha nota")], [["Primeira"], ["Primeira"], ["Primeira"]]);
+  assert.deepEqual([first.fav, second.fav, plain.songs[0].fav], [true, false, false]);
+  assert.deepEqual(filterGameSongs(edited.songs, { ...NO_GAME_FILTERS, favorites: true }), [first]);
   assert.deepEqual([coverGame(first), coverGame(first, { ...NO_GAME_FILTERS, game: "b" })], ["a", "b"]);
 }
 for (const game of catalog.games) {

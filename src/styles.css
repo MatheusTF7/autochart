@@ -10977,16 +10977,19 @@ html.is-dragging-take * { cursor: grabbing !important; }
 }
 
 /* The songs of the Guitar Hero and Rock Band games, over the catalog's rows. */
-.games-list .catalog-cols, .games-list .catalog-row-select { grid-template-columns: 44px minmax(0, 2fr) minmax(0, 1.4fr) 190px 44px; }
+.games-list .catalog-cols, .games-list .catalog-row-select { grid-template-columns: 44px minmax(0, 2fr) minmax(0, 1.4fr) 190px 44px 26px; }
 .games-list .catalog-cols > :nth-child(3), .games-list .catalog-row-select > :nth-child(3) { display: block; }
 .games-list .rcol { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @container (max-width: 720px) {
-  .games-list .catalog-cols, .games-list .catalog-row-select { grid-template-columns: 44px minmax(0, 1.4fr) minmax(0, 1fr) 150px; }
+  .games-list .catalog-cols, .games-list .catalog-row-select { grid-template-columns: 44px minmax(0, 1.4fr) minmax(0, 1fr) 150px 26px; }
 }
 .game-cover, .game-cover img, .game-cover .game-cover-drawn { display: block; width: 100%; height: 100%; }
 .game-cover img { object-fit: cover; }
 .game-cover-drawn { font-family: var(--font-display); font-weight: 700; }
 .catalog-place .catalog-thumb { flex: none; }
+.games-fav { position: absolute; right: 10px; top: 50%; margin-top: -13px; z-index: 1; }
+.games-favorites.is-on { background: var(--purple-bg); color: var(--purple); }
+.games-favorites svg { width: 14px; height: 14px; }
 .game-data label { display: grid; grid-template-columns: 120px minmax(0, 1fr); align-items: center; gap: 12px; font-size: var(--fs-md); color: var(--text-dim); }
 .game-data input { width: 100%; min-width: 0; min-height: 36px; box-sizing: border-box; padding: 0 12px; border: var(--bw) solid var(--border-soft); border-radius: var(--r-box); background: var(--surface-2); color: var(--text); font: 500 var(--fs-md) var(--font-ui); outline: none; }
 .game-data input:focus { border-color: var(--purple-bri); }

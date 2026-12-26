@@ -1,4 +1,5 @@
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import FavoriteButton from "../components/FavoriteButton.jsx";
 import GameCover from "../components/GameCover.jsx";
 import GameDataSheet from "../components/GameDataSheet.jsx";
 import ProgressRing from "../components/ProgressRing.jsx";
@@ -7,7 +8,7 @@ import { currentLanguage, t, tn, useLanguage } from "../i18n/index.js";
 import { I } from "../icons.jsx";
 import { sortCatalog } from "../lib/catalog.js";
 import { GAME_PARTS, GAME_SETS, NO_GAME_FILTERS, coverGame, filterGameSongs, gameCatalogProgress } from "../lib/gameCatalog.js";
-import { canEditGameCatalog, useGameCatalog } from "../services/gameCatalog.js";
+import { canEditGameCatalog, toggleGameFavorite, useGameCatalog } from "../services/gameCatalog.js";
 import { FilterSelect, Meter, SongRows } from "./Catalog.jsx";
 import { PartIcon, PartSlotDots } from "./generate/parts.jsx";
 
@@ -52,12 +53,13 @@ function Progress({ catalog, filters, onFilter }) {
   );
 }
 
-// Which game's cover stands for a song depends on the filters.
-const CoverContext = createContext(null);
+// What every row needs besides its song: the games and filters its cover
+// depends on, and what its star does.
+const RowContext = createContext(null);
 
 const GameSongRow = memo(function GameSongRow({ song, top, selected, onSelect }) {
   useLanguage();
-  const { games: byId, filters } = useContext(CoverContext);
+  const { games: byId, filters, onFavorite } = useContext(RowContext);
   const games = gameNames(song);
   return (
     <div className={"row catalog-row" + (selected ? " sel" : "")} style={{ top, height: 56 }}>
@@ -75,19 +77,21 @@ const GameSongRow = memo(function GameSongRow({ song, top, selected, onSelect })
           ))}
         </span>
         <span className="rcol num">{song.year}</span>
+        <span />
       </button>
+      {onFavorite && <FavoriteButton song={song} onToggleFavorite={onFavorite} className="games-fav" icon />}
     </div>
   );
 });
 
-function GameSongDetail({ song, game, onEdit }) {
+function GameSongDetail({ song, game, onEdit, onFavorite }) {
   useLanguage();
   return (
     <div className="detail">
       <div className="detail-project-head">
         <div className="detail-thumb"><GameCover song={song} game={game} /></div>
         <div className="detail-head-copy">
-          <div className="detail-title-row"><div className="detail-title">{song.title}</div></div>
+          <div className="detail-title-row"><div className="detail-title">{song.title}</div>{onFavorite && <FavoriteButton song={song} onToggleFavorite={onFavorite} icon />}</div>
           <div className="detail-artist">{song.year ? `${song.artist} · ${song.year}` : song.artist}</div>
         </div>
       </div>
@@ -139,7 +143,11 @@ export default function GameSongs() {
 
   const shown = useMemo(() => (catalog ? sortCatalog(filterGameSongs(catalog.songs, filters), sort) : []), [catalog, filters, sort]);
   useEffect(() => { scroller?.scrollTo({ top: 0 }); }, [filters]);
-  const covers = useMemo(() => ({ games: new Map((catalog?.games || []).map((item) => [item.id, item])), filters }), [catalog, filters]);
+  const onFavorite = useMemo(() => (canEditGameCatalog() ? (id) => {
+    setError("");
+    toggleGameFavorite(id).catch(() => setError(t("Could not update the favorite.")));
+  } : null), []);
+  const covers = useMemo(() => ({ games: new Map((catalog?.games || []).map((item) => [item.id, item])), filters, onFavorite }), [catalog, filters, onFavorite]);
   if (!catalog) {
     return (
       <div className="ac-body library-body"><div className="main"><div className="empty-state">
@@ -180,6 +188,12 @@ export default function GameSongs() {
             options={[{ value: "", label: t("Any part") }, ...usedParts.map((part) => ({ value: part, label: t("With {part}", { part: gamePartLabel(part) }) }))]} />
           <FilterSelect label={t("From")} idle="" value={filters.set} onChange={(set) => changeFilters({ set })}
             options={[{ value: "", label: t("Anywhere in the game") }, ...GAME_SETS.map((set) => ({ value: set, label: gameSetLabel(set) }))]} />
+          {onFavorite && (
+            <button type="button" className={"btn-quiet games-favorites" + (filters.favorites ? " is-on" : "")} aria-pressed={filters.favorites}
+              onClick={() => changeFilters({ favorites: !filters.favorites })}>
+              {filters.favorites ? <I.star aria-hidden="true" /> : <I.starOutline aria-hidden="true" />} {t("Favorites")}
+            </button>
+          )}
           {filtering && <button type="button" className="folder-link" onClick={() => setFilters(NO_GAME_FILTERS)}>{t("Clear filters")}</button>}
         </div>
 
@@ -199,8 +213,8 @@ export default function GameSongs() {
             {!shown.length ? (
               <div className="empty-state">
                 <span className="empty-ico"><I.search /></span>
-                <div className="empty-title">{game?.state === "none" ? t("This game isn't filled in yet") : t("No songs match")}</div>
-                {progress.complete < progress.games && (
+                <div className="empty-title">{filters.favorites && !catalog.songs.some((song) => song.fav) ? t("You haven't starred any songs yet.") : game?.state === "none" ? t("This game isn't filled in yet") : t("No songs match")}</div>
+                {!filters.favorites && progress.complete < progress.games && (
                   <div className="empty-sub">{t("The catalog is complete for {complete} of {total} games so far. A song that isn't here may still be in one of the others.", { complete: numbers(progress.complete), total: numbers(progress.games) })}</div>
                 )}
                 <button type="button" className="btn-quiet" onClick={() => setFilters(NO_GAME_FILTERS)}>{t("Clear filters")}</button>
@@ -213,10 +227,11 @@ export default function GameSongs() {
                   <span>{t("Games")}</span>
                   <span>{t("Parts")}</span>
                   {sortHeader("year", t("Year"), "num")}
+                  <span />
                 </div>
-                <CoverContext.Provider value={covers}>
+                <RowContext.Provider value={covers}>
                   <SongRows songs={shown} scroller={scroller} selectedId={selected?.id} onSelect={setSongId} Row={GameSongRow} />
-                </CoverContext.Provider>
+                </RowContext.Provider>
               </div>
             )}
           </div>
@@ -229,11 +244,13 @@ export default function GameSongs() {
               : tn(catalog.songs.length, "{count} song", "{count} songs")}
           </span>
           <span className="status-chunk">{t("{complete} of {total} games complete", { complete: numbers(progress.complete), total: numbers(progress.games) })}</span>
+          <span className="statusbar-spacer" />
+          {error && <span className="status-msg err" role="alert">{error}</span>}
         </div>
       </div>
       {selected && (
         <GameSongDetail key={selected.id} song={selected} game={covers.games.get(coverGame(selected, filters))}
-          onEdit={canEditGameCatalog() ? () => setEditing({ kind: "song", item: selected }) : null} />
+          onFavorite={onFavorite} onEdit={canEditGameCatalog() ? () => setEditing({ kind: "song", item: selected }) : null} />
       )}
       {editing && <GameDataSheet {...editing} onClose={() => setEditing(null)} />}
     </div>

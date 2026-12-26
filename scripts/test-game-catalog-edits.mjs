@@ -31,7 +31,7 @@ try {
   const fetchImpl = async (url) => { asked.push(url); return answers[url]?.() || new Response("", { status: 404 }); };
   let edits = createGameCatalogEdits({ root, fetchImpl });
   const covers = async () => (await fs.readdir(path.join(root, "covers")).catch(() => [])).sort();
-  assert.deepEqual(await edits.read(), { games: {}, songs: {} });
+  assert.deepEqual(await edits.read(), { games: {}, songs: {}, favorites: [] });
 
   // Values: trimmed, only known ones, empty ones not kept.
   let now = await edits.save({ kind: "game", id: "guitar-hero", values: { title: " GH um ", charter: "", year: "2006", platforms: "x" } });
@@ -91,10 +91,19 @@ try {
   await Promise.all([edits.save({ kind: "song", id: "c|d", values: { title: "C" } }), edits.save({ kind: "song", id: "e|f", values: { title: "E" } })]);
   assert.deepEqual(Object.keys((await edits.read()).songs), ["c|d", "e|f"]);
 
+  // Stars are apart from the changes: undoing those keeps them.
+  await edits.favorite({ id: "c|d", on: true });
+  await edits.favorite({ id: "c|d", on: true });
+  await edits.favorite({ id: "e|f", on: true });
+  await edits.save({ kind: "song", id: "c|d", values: {} });
+  assert.deepEqual((await createGameCatalogEdits({ root }).read()).favorites, ["c|d", "e|f"]);
+  assert.deepEqual((await edits.favorite({ id: "c|d", on: false })).favorites, ["e|f"]);
+  await rejects(edits.favorite({ id: "nope", on: true }), "unknown");
+
   // A damaged file is set aside, not written over.
   await fs.writeFile(path.join(root, "edits.json"), "{ nope");
   edits = createGameCatalogEdits({ root, fetchImpl });
-  assert.deepEqual(await edits.read(), { games: {}, songs: {} });
+  assert.deepEqual(await edits.read(), { games: {}, songs: {}, favorites: [] });
   assert.ok((await fs.readdir(root)).some((name) => name.startsWith("edits.json.damaged-")));
   console.log("game catalog edits checks passed");
 } finally {
