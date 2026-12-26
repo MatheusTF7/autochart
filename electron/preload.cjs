@@ -231,6 +231,14 @@ contextBridge.exposeInMainWorld("autochart", {
       return () => ipcRenderer.removeListener("songCatalog:event", listener);
     },
   },
+  // The person's changes to the catalog of the games' songs, and its covers
+  // (electron/gameCatalogEdits.cjs).
+  gameCatalog: {
+    read: () => invoke("gameCatalog:read"),
+    save: (request) => invoke("gameCatalog:save", { kind: request?.kind, id: request?.id, values: request?.values }),
+    cover: (request) => invoke("gameCatalog:cover", { url: request?.url }),
+    chooseCover: (labels) => invoke("gameCatalog:chooseCover", { labels }),
+  },
   hardware: {
     isAvailable: () => true,
     probe: () => invoke("hardware:probe"),

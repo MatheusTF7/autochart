@@ -1,11 +1,13 @@
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import GameCover from "../components/GameCover.jsx";
+import GameDataSheet from "../components/GameDataSheet.jsx";
 import ProgressRing from "../components/ProgressRing.jsx";
 import { difficultyNames, gamePartIcon, gamePartLabel, gameSetLabel } from "../data/gameParts.js";
 import { currentLanguage, t, tn, useLanguage } from "../i18n/index.js";
 import { I } from "../icons.jsx";
 import { sortCatalog } from "../lib/catalog.js";
-import { GAME_PARTS, GAME_SETS, NO_GAME_FILTERS, filterGameSongs, gameCatalogProgress } from "../lib/gameCatalog.js";
-import { useGameCatalog } from "../services/gameCatalog.js";
+import { GAME_PARTS, GAME_SETS, NO_GAME_FILTERS, coverGame, filterGameSongs, gameCatalogProgress } from "../lib/gameCatalog.js";
+import { canEditGameCatalog, useGameCatalog } from "../services/gameCatalog.js";
 import { FilterSelect, Meter, SongRows } from "./Catalog.jsx";
 import { PartIcon, PartSlotDots } from "./generate/parts.jsx";
 
@@ -50,13 +52,18 @@ function Progress({ catalog, filters, onFilter }) {
   );
 }
 
+// Which game's cover stands for a song depends on the filters.
+const CoverContext = createContext(null);
+
 const GameSongRow = memo(function GameSongRow({ song, top, selected, onSelect }) {
   useLanguage();
+  const { games: byId, filters } = useContext(CoverContext);
   const games = gameNames(song);
   return (
     <div className={"row catalog-row" + (selected ? " sel" : "")} style={{ top, height: 56 }}>
       <button type="button" className="catalog-row-select" aria-pressed={selected}
         aria-label={t("{title} by {artist}", { title: song.title, artist: song.artist })} onClick={() => onSelect(song.id)}>
+        <span className="catalog-thumb"><GameCover song={song} game={byId.get(coverGame(song, filters))} /></span>
         <span className="catalog-cell">
           <span className="rt-title"><span className="ttl">{song.title}</span></span>
           <span className="rt-sub">{song.artist}</span>
@@ -73,17 +80,19 @@ const GameSongRow = memo(function GameSongRow({ song, top, selected, onSelect })
   );
 });
 
-function GameSongDetail({ song }) {
+function GameSongDetail({ song, game, onEdit }) {
   useLanguage();
   return (
     <div className="detail">
       <div className="detail-project-head">
+        <div className="detail-thumb"><GameCover song={song} game={game} /></div>
         <div className="detail-head-copy">
           <div className="detail-title-row"><div className="detail-title">{song.title}</div></div>
           <div className="detail-artist">{song.year ? `${song.artist} · ${song.year}` : song.artist}</div>
         </div>
       </div>
       <div className="detail-scroll">
+        {song.note && <section className="catalog-notes"><p>{song.note}</p></section>}
         <section>
           <h3 className="rail-label catalog-detail-label">{t("Official charts")}</h3>
           {song.appearances.map((item, index) => (
@@ -94,7 +103,7 @@ function GameSongDetail({ song }) {
                 {[
                   [t("From"), item.tier ? `${gameSetLabel(item.set)} · ${item.tier}` : gameSetLabel(item.set)],
                   [t("Charter"), item.charter],
-                  [t("Album"), item.album],
+                  [t("Album"), song.edit?.album || item.album],
                   [t("Recording"), item.cover ? t("Cover made for the game") : ""],
                   [item.everyPlatform ? t("Platforms") : t("Only on"), item.platforms.join(", ")],
                   [t("Note"), item.note],
@@ -104,6 +113,11 @@ function GameSongDetail({ song }) {
           ))}
         </section>
       </div>
+      {onEdit && (
+        <div className="detail-actions">
+          <button type="button" className="act slim ghost" onClick={onEdit}><I.pencil /> <span>{t("Edit song")}</span></button>
+        </div>
+      )}
     </div>
   );
 }
@@ -118,12 +132,14 @@ export default function GameSongs() {
   const [sort, setSort] = useState(remembered.sort);
   const [overview, setOverview] = useState(remembered.overview);
   const [songId, setSongId] = useState(remembered.songId);
+  const [editing, setEditing] = useState(null);
   // State, not a ref: the rows need it once it exists, which is after their first draw.
   const [scroller, setScroller] = useState(null);
   remembered = { filters, sort, overview, songId };
 
   const shown = useMemo(() => (catalog ? sortCatalog(filterGameSongs(catalog.songs, filters), sort) : []), [catalog, filters, sort]);
   useEffect(() => { scroller?.scrollTo({ top: 0 }); }, [filters]);
+  const covers = useMemo(() => ({ games: new Map((catalog?.games || []).map((item) => [item.id, item])), filters }), [catalog, filters]);
   if (!catalog) {
     return (
       <div className="ac-body library-body"><div className="main"><div className="empty-state">
@@ -168,10 +184,12 @@ export default function GameSongs() {
         </div>
 
         <div className="catalog-place">
+          {game && <span className="catalog-thumb"><GameCover game={game} /></span>}
           <div className="catalog-place-name">
             <b>{game ? game.title : t("Songs in the Guitar Hero and Rock Band games")}</b>
             {game && <span>{[game.year, game.charter, game.platforms.join(", ")].filter(Boolean).join(" · ")}</span>}
           </div>
+          {game && canEditGameCatalog() && <button type="button" className="folder-link" onClick={() => setEditing({ kind: "game", item: game })}>{t("Edit game")}</button>}
           <button type="button" className="folder-link" aria-expanded={overview} onClick={() => setOverview(!overview)}>{overview ? t("Hide overview") : t("Show overview")}</button>
         </div>
 
@@ -190,12 +208,15 @@ export default function GameSongs() {
             ) : (
               <div className="catalog-list games-list">
                 <div className="catalog-cols">
+                  <span />
                   <span className="catalog-cols-pair">{sortHeader("title", t("Title"))}{sortHeader("artist", t("Artist"))}</span>
                   <span>{t("Games")}</span>
                   <span>{t("Parts")}</span>
                   {sortHeader("year", t("Year"), "num")}
                 </div>
-                <SongRows songs={shown} scroller={scroller} selectedId={selected?.id} onSelect={setSongId} Row={GameSongRow} />
+                <CoverContext.Provider value={covers}>
+                  <SongRows songs={shown} scroller={scroller} selectedId={selected?.id} onSelect={setSongId} Row={GameSongRow} />
+                </CoverContext.Provider>
               </div>
             )}
           </div>
@@ -210,7 +231,11 @@ export default function GameSongs() {
           <span className="status-chunk">{t("{complete} of {total} games complete", { complete: numbers(progress.complete), total: numbers(progress.games) })}</span>
         </div>
       </div>
-      {selected && <GameSongDetail key={selected.id} song={selected} />}
+      {selected && (
+        <GameSongDetail key={selected.id} song={selected} game={covers.games.get(coverGame(selected, filters))}
+          onEdit={canEditGameCatalog() ? () => setEditing({ kind: "song", item: selected }) : null} />
+      )}
+      {editing && <GameDataSheet {...editing} onClose={() => setEditing(null)} />}
     </div>
   );
 }

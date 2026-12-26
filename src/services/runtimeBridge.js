@@ -41,6 +41,11 @@ export function electronSongCatalog() {
   return getAutochartBridge()?.songCatalog || null;
 }
 
+// The person's changes to the catalog of the games' songs: the desktop app only.
+export function electronGameCatalog() {
+  return getAutochartBridge()?.gameCatalog || null;
+}
+
 export function electronFiles() {
   return getAutochartBridge()?.files || null;
 }

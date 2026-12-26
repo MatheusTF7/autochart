@@ -47,6 +47,7 @@ const feedbackModule = require("./feedback.cjs");
 const { createLyricsLookup } = require("./lyricsLookup.cjs");
 const { createYoutubeImport } = require("./youtubeImport.cjs");
 const { createSongCatalog } = require("./songCatalog.cjs");
+const { createGameCatalogEdits } = require("./gameCatalogEdits.cjs");
 const { registerVideoExportIpc } = require("./videoExport.cjs");
 const fileCapabilities = new FileCapabilityRegistry();
 const releaseSmokePaths = resolveReleaseSmokePaths();
@@ -54,6 +55,7 @@ const releaseSmokeSenderIds = new Set();
 let lyricsLookup = null;
 let youtubeImport = null;
 let songCatalog = null;
+let gameCatalogEdits = null;
 let videoExport = null;
 const activeRb3Packs = new Map();
 
@@ -1011,7 +1013,7 @@ function registerIpcHandlers() {
       }
     },
   });
-  const catalogHandle = (name, run) => ipcMain.handle(`songCatalog:${name}`, async (event, payload) => {
+  const answering = (channel) => (name, run) => ipcMain.handle(`${channel}:${name}`, async (event, payload) => {
     if (!BrowserWindow.fromWebContents(event.sender)) throw new Error("Unknown sender.");
     try {
       return { ok: true, data: await run(payload && typeof payload === "object" ? payload : {}, event) };
@@ -1019,6 +1021,7 @@ function registerIpcHandlers() {
       return { ok: false, code: String(error.code || "failed"), message: String(error.message || error) };
     }
   });
+  const catalogHandle = answering("songCatalog");
   catalogHandle("folders", () => songCatalog.folders());
   catalogHandle("list", () => songCatalog.list());
   catalogHandle("addFolder", async ({ labels }, event) => {
@@ -1056,6 +1059,23 @@ function registerIpcHandlers() {
     if (!known) throw new Error("Unknown folder.");
     const error = await shell.openPath(known.path);
     if (error) throw new Error(error);
+  });
+
+  // The person's changes to the catalog of the games' songs, and its covers.
+  gameCatalogEdits = createGameCatalogEdits({ root: path.join(app.getPath("userData"), "game-catalog") });
+  const gamesHandle = answering("gameCatalog");
+  gamesHandle("read", () => gameCatalogEdits.read());
+  gamesHandle("save", (request) => gameCatalogEdits.save(request));
+  gamesHandle("cover", ({ url }) => gameCatalogEdits.linkCover(url));
+  gamesHandle("chooseCover", async ({ labels }, event) => {
+    const text = dialogLabels(labels, "Choose a cover", "Use this image");
+    const result = await dialog.showOpenDialog(BrowserWindow.fromWebContents(event.sender), {
+      title: text.title,
+      buttonLabel: text.buttonLabel,
+      properties: ["openFile"],
+      filters: [{ name: "PNG, JPEG, WebP, GIF, AVIF", extensions: ["png", "jpg", "jpeg", "webp", "gif", "avif"] }],
+    });
+    return { path: (!result.canceled && result.filePaths[0]) || "" };
   });
 
   ipcMain.handle("hardware:probe", async () => {
@@ -2165,6 +2185,7 @@ function registerMediaProtocol() {
     createMediaProtocolHandler({
       getPreviewSource: getVideoPreviewSource,
       getCatalogSource: (songId, fileName) => (fileName ? songCatalog.fileSource(songId, fileName) : songCatalog.coverSource(songId)),
+      getGameCoverSource: (name) => gameCatalogEdits.coverSource(name),
       getSource: async (songId, fileName) =>
         libraryStore.getMediaAssetSource(await libraryContext(), songId, fileName),
       // Engine cache media (cached padded analysis audio, Demucs stems) gets

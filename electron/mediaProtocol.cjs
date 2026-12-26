@@ -327,6 +327,7 @@ function createMediaProtocolHandler({
   getPreviewSource,
   getCacheSource,
   getCatalogSource,
+  getGameCoverSource,
   serveSource = createMediaAssetResponse,
 }) {
   if (typeof getSource !== "function" || typeof serveSource !== "function") {
@@ -356,6 +357,12 @@ function createMediaProtocolHandler({
         if (!source) throw new Error("Unknown catalog media.");
         // Art packed in a .sng comes as its bytes.
         if (source.bytes) return new Response(source.bytes, { headers: responseHeaders(source, source.bytes.length) });
+        return await serveSource(source, request);
+      }
+      // A cover of the games' catalog (electron/gameCatalogEdits.cjs), by its file name.
+      if (url.protocol === `${MEDIA_SCHEME}:` && url.hostname === "gamecover" && url.pathname === "/") {
+        const source = await getGameCoverSource?.(url.searchParams.get("file") || "");
+        if (!source) throw new Error("Unknown game cover.");
         return await serveSource(source, request);
       }
       const { projectId, fileName } = parseMediaAssetUrl(request.url);

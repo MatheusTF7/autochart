@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  GAME_LETTERS, GAME_PARTS, GAME_SETS, NO_GAME_FILTERS, buildGameCatalog, filterGameSongs, findOfficial, gameCatalogProgress, gameSongKey,
+  GAME_LETTERS, GAME_PARTS, GAME_SETS, NO_GAME_FILTERS, buildGameCatalog, coverGame, gameCoverHue, filterGameSongs, findOfficial, gameCatalogProgress, gameSongKey,
 } from "../src/lib/gameCatalog.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -21,7 +21,10 @@ const read = (file) => JSON.parse(fs.readFileSync(path.join(ROOT, file), "utf8")
 const text = (value) => typeof value === "string" && value !== "" && value === value.trim();
 const year = (value) => Number.isInteger(value) && value >= 1500 && value <= 2100;
 const list = (value, check) => Array.isArray(value) && value.length > 0 && new Set(value).size === value.length && value.every(check);
+// A cover: an https link, or the name of a file in covers/.
+const art = (value) => text(value) && (/^https:\/\/\S+$/.test(value) || (/^[\w.-]+\.(png|jpg|webp|avif)$/.test(value) && fs.existsSync(path.join(ROOT, FOLDER, "covers", value))));
 const CHECKS = {
+  art,
   title: text, artist: text, tier: text, charter: text, album: text, note: text, year,
   titleAka: (value) => list(value, text),
   artistAka: (value) => list(value, text),
@@ -60,7 +63,7 @@ function fileProblems(name, file, games) {
     if (song.set && !sets[song.set]) problems.push(`${name}: ${where} is in "${song.set}", which isn't under sets`);
     for (const platform of song.platforms || []) if (game && !game.platforms.includes(platform)) problems.push(`${name}: ${where} is on ${platform}, but the game isn't`);
     // Data about songs, never a way to them.
-    if (/https?:|www\./i.test(JSON.stringify(song))) problems.push(`${name}: ${where} has a link`);
+    if (/https?:|www\./i.test(JSON.stringify({ ...song, art: "" }))) problems.push(`${name}: ${where} has a link`);
     count[song.set] = (count[song.set] || 0) + 1;
   }
   for (const [set, { songs, ...values }] of Object.entries(sets)) {
@@ -77,7 +80,9 @@ const games = read(`${FOLDER}/games.json`);
 const every = games.series.flatMap((series) => series.games);
 assert.equal(games.schemaVersion, 1);
 assert.equal(new Set(every.map((game) => game.id)).size, every.length, "game ids repeat");
+assert.equal(new Set(every.map((game) => game.short)).size, every.length, "two games' covers have the same letters");
 for (const game of every) {
+  assert.ok(text(game.short) && game.short.length <= 12 && (game.art === undefined || art(game.art)), game.id);
   assert.match(game.id, /^[a-z0-9]+(?:-[a-z0-9]+)*$/);
   assert.ok(text(game.title) && year(game.year) && ["game", "track-pack", "store"].includes(game.kind), game.id);
   assert.ok(CHECKS.platforms(game.platforms) && (game.charter === undefined || text(game.charter)), game.id);
@@ -108,6 +113,8 @@ wrong((file) => { file.songs[0].parts = { banjo: "X" }; }, /bad parts/);
 wrong((file) => { delete file.songs[0].parts; }, /no parts/);
 wrong((file) => { file.songs[0].set = "dlc"; }, /isn't under sets/);
 wrong((file) => { file.songs[0].note = "https://example.org/song"; }, /has a link/);
+wrong((file) => { file.songs[0].art = "http://example.org/a.png"; }, /bad art/);
+wrong((file) => { file.songs[0].art = "not-there.png"; }, /bad art/);
 wrong((file) => { file.songs[0].platforms = ["Wii"]; }, /but the game isn't/);
 wrong((file) => { file.songs.push({ ...file.songs[0], title: "C" }); }, /more than its 1/);
 wrong((file) => { file.songs[0].genre = "Rock"; }, /unknown field/);
@@ -157,6 +164,42 @@ assert.deepEqual(titles({ game: "b", part: "vocals" }), ["Canção"]);
 assert.deepEqual(titles({ game: "a", set: "dlc" }), [], "one appearance has to answer both");
 assert.equal(findOfficial(made, "Um", ""), null);
 assert.equal(findOfficial(null, "Um", "Artist"), null);
+
+// ----- covers and the person's changes -----
+{
+  const artList = structuredClone(list2);
+  Object.assign(artList.series[0].games[0], { art: "a.png", short: "GA" });
+  artList.series[0].games[1].art = "gone.png";
+  const artFiles = [
+    { game: "a", sets: { main: { songs: 1 } }, songs: [song("Um", "main", { parts: { guitar: "X" }, art: "https://example.org/um.png" })] },
+    { game: "b", sets: { main: { songs: 2 } }, songs: [song("Um", "main", { parts: { bass: "X" }, artistAka: ["Outro"] }), song("Dois", "main", { parts: { bass: "X" }, album: "Disco" })] },
+  ];
+  const edits = {
+    games: { a: { title: "Jogo A", short: "JA", art: "C:\\a.png", artFile: "f.png" } },
+    // Kept under another of the song's names, as when an earlier game is filled in later.
+    songs: { [gameSongKey("Um", "Outro")]: { title: "Primeira", year: 1990, note: "minha nota" }, [gameSongKey("Dois", "Artist")]: { art: "x", artFile: "d.png" } },
+  };
+  const plain = buildGameCatalog(artList, artFiles, { covers: { "a.png": "/assets/a.png" } });
+  assert.deepEqual(plain.games.slice(0, 2).map((game) => game.art), [{ src: "/assets/a.png" }, null]);
+  assert.deepEqual(plain.songs.map((item) => [item.art, item.edit, item.album]), [[{ url: "https://example.org/um.png" }, null, ""], [null, null, "Disco"]]);
+  const edited = buildGameCatalog(artList, artFiles, { covers: { "a.png": "/assets/a.png" }, edits });
+  const [gameA] = edited.games;
+  assert.deepEqual([gameA.title, gameA.short, gameA.year, gameA.art, gameA.original.title], ["Jogo A", "JA", 2005, { file: "f.png" }, "Game A"]);
+  const [first, second] = edited.songs;
+  assert.deepEqual([first.title, first.artist, first.year, first.note, first.original.title, first.editId], ["Primeira", "Artist", 1990, "minha nota", "Um", "um|outro"]);
+  assert.deepEqual(first.art, { url: "https://example.org/um.png" }, "a change that isn't the cover keeps the cover");
+  assert.deepEqual(second.art, { file: "d.png" });
+  assert.equal(first.appearances[0].gameTitle, "Jogo A");
+  assert.equal(findOfficial(edited, "Um", "Artist"), first, "still found by its own name");
+  assert.equal(findOfficial(edited, "Primeira", "Artist"), first);
+  const found = (query) => filterGameSongs(edited.songs, { ...NO_GAME_FILTERS, query }).map((item) => item.title);
+  assert.deepEqual([found("primeira"), found("um artist"), found("minha nota")], [["Primeira"], ["Primeira"], ["Primeira"]]);
+  assert.deepEqual([coverGame(first), coverGame(first, { ...NO_GAME_FILTERS, game: "b" })], ["a", "b"]);
+}
+for (const game of catalog.games) {
+  const hue = gameCoverHue(game);
+  assert.ok(game.series === "rock-band" ? hue >= 175 && hue < 275 : hue >= 315 && hue < 415, game.id);
+}
 
 // ----- the real data -----
 const gh1 = catalog.games.find((game) => game.id === "guitar-hero");

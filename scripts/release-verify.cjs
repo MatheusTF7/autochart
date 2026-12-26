@@ -586,6 +586,7 @@ async function main() {
     await runNode("Exporting a .sng", "scripts/test-sng-export.cjs");
     await runNode("Song catalog", "scripts/test-song-catalog.mjs");
     await runNode("Songs of the Guitar Hero and Rock Band games", "scripts/test-game-catalog.mjs");
+    await runNode("Changes to the games' songs and their covers", "scripts/test-game-catalog-edits.mjs");
     await runNode("Standard multitrack folder import", "scripts/test-multitrack-import.cjs");
     await runNode("Rock Band file formats", "scripts/test-rb-formats.mjs");
     await runNode("Rock Band import", "scripts/test-rb-import.mjs");

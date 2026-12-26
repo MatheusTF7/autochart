@@ -47,6 +47,27 @@ prints what each game still lacks.
 `defaults`, then the game's `charter` and `platforms` from `games.json`.
 `parts` is replaced whole, never merged.
 
+## Covers
+
+A song shows its own cover, else its game's, else one drawn from the game's
+letters. The letters are `short` in `games.json`: the first word goes on top
+and the rest below it (`GH WT`, `RB 2`). No two games share them.
+
+`art`, on a game or a song, is an `https://` link or the name of a file in
+`src/data/gameCatalog/covers/` (which also goes in
+`config/public-source-files.json`). The desktop app downloads a link the first
+time it's shown and keeps the copy; the browser version doesn't load links.
+Only add images you may share.
+
+## Changes on one computer
+
+In the desktop app, **Edit song** and **Edit game** change the data without
+touching these files: the cover (a link or a file), title, artist, album, year
+and a note for a song; the cover, title, letters, charter and year for a game.
+Only what differs is kept, in `game-catalog/edits.json` in the app's data
+folder, with a copy of each cover in `game-catalog/covers/`. The changes win
+over the catalog, and **Undo all changes** brings its data back.
+
 ## Fields
 
 | Field | What it holds |
@@ -60,6 +81,7 @@ prints what each game still lacks.
 | `charter` | Who charted it, when it isn't the game's studio. The games don't credit charts song by song, so this is usually the studio. |
 | `platforms` | Only when the song isn't on every platform of the game. |
 | `cover` | `true` when the game uses a cover instead of the original recording. |
+| `art` | The song's cover (see Covers). `cover` is something else: whether the recording is one. |
 | `album`, `note` | Optional. |
 
 Parts: `guitar`, `guitar6` (six-fret), `rhythm`, `bass`, `drums`, `vocals`,

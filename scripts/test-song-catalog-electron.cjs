@@ -10,7 +10,7 @@ const fs = require("node:fs");
 const http = require("node:http");
 const os = require("node:os");
 const path = require("node:path");
-const { app, BrowserWindow, dialog, shell } = require("electron");
+const { app, BrowserWindow, dialog, nativeImage, shell } = require("electron");
 
 // A window under another one still draws, or its lazy album art never loads.
 app.commandLine.appendSwitch("disable-features", "CalculateNativeWinOcclusion");
@@ -211,6 +211,58 @@ async function main() {
   await click("Game songs");
   await waitFor("document.querySelectorAll('.games-list .catalog-row').length > 5", "the games' songs");
   await shot("7-games");
+  assert.equal(await evaluate("document.querySelectorAll('.games-list .catalog-row .game-cover-drawn').length > 5"), true, "drawn covers");
+  assert.equal(await evaluate("(() => { const box = document.querySelector('.catalog-row .catalog-thumb'); return box.querySelector('svg').clientWidth === box.clientWidth; })()"), true, "a drawn cover fills its place");
+  // A game's cover from a file, then a song's own over it; undoing goes back.
+  const field = (name, value) => evaluate(`(() => {
+    const input = document.querySelector('.game-data input[name=${name}]');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(value)});
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  const sheet = "document.querySelector('.lib-prompt[open]')";
+  const cover = async (scope, label) => {
+    await waitFor(`document.querySelector('${scope} .game-cover img')?.naturalWidth > 0`, label);
+    return evaluate(`document.querySelector('${scope} .game-cover img').src`);
+  };
+  const album = path.join(songsFolder, "Rock", "Ana - Canção", "album.png");
+  const other = path.join(temp, "outra.png");
+  fs.writeFileSync(other, nativeImage.createFromBitmap(Buffer.alloc(16 * 16 * 4, 180), { width: 16, height: 16 }).toPNG());
+  await evaluate("[...document.querySelectorAll('.games-progress button')].find((b) => b.querySelector('.catalog-line-name').textContent === 'Guitar Hero').click()");
+  await click("Edit game");
+  picked = [album];
+  await click("Choose file…", sheet);
+  await waitFor(`document.querySelector('.game-data input[name=art]').value === ${JSON.stringify(album)}`, "the picked cover");
+  await shot("11-edit-game");
+  await click("Save", sheet);
+  await waitFor("!document.querySelector('.game-data')", "the game saved");
+  const gameCover = await cover(".catalog-place", "the game's cover");
+  assert.equal(await cover(".detail", "the song shows its game's cover"), gameCover);
+  await click("Clear filters");
+  await type("iron man");
+  await rowsAre(["Iron Man"]);
+  await click("Edit song", "document.querySelector('.detail')");
+  await field("art", path.join(temp, "none.png"));
+  await click("Save", sheet);
+  await waitFor("document.querySelector('.game-data [role=alert]')?.textContent.includes('no file at that path')", "a cover that isn't there");
+  await field("art", other);
+  await field("title", "Homem de Ferro");
+  await field("year", "1971");
+  await click("Save", sheet);
+  await rowsAre(["Homem de Ferro"]);
+  await waitFor(`document.querySelector('.detail .game-cover img')?.src !== ${JSON.stringify(gameCover)}`, "the song's cover over the game's");
+  await cover(".detail", "the song's cover");
+  win.webContents.reload();
+  await click("Game songs");
+  await waitFor("document.querySelector('.games-list .catalog-row')", "the games' songs after a restart");
+  await type("homem");
+  await rowsAre(["Homem de Ferro"]);
+  await waitFor("document.querySelector('.detail-artist').textContent === 'Black Sabbath · 1971'", "the changes after a restart");
+  await shot("12-edited-song");
+  await click("Edit song", "document.querySelector('.detail')");
+  await click("Undo all changes", sheet);
+  await type("iron man");
+  await rowsAre(["Iron Man"]);
+  assert.equal(await cover(".detail", "the game's cover again"), gameCover);
   await type("jimi castle");
   await rowsAre(["Spanish Castle Magic"]);
   await waitFor("document.querySelector('.detail .games-card')?.textContent.includes('Easy, Medium, Hard, Expert')", "a song's official chart");
