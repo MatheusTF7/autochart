@@ -581,9 +581,10 @@ async function main() {
     await runNode("Final-container readiness harness", "scripts/test-release-smoke.cjs");
     await runNode("Smoke deletion-boundary harness", "scripts/test-smoke-path-safety.cjs");
     await runNode("Transactional export harness", "scripts/test-transactional-export.cjs");
+    await runNode(".sng song file export", "scripts/test-sng-export.cjs");
     await runNode("Clone Hero export compatibility", "scripts/test-clone-hero-export.cjs");
     await runNode("Reopening an export with stems", "scripts/test-export-stems-reopen.cjs");
-    await runNode("Exporting a .sng", "scripts/test-sng-export.cjs");
+    await runNode("A .sng's part stems and library copies", "scripts/test-sng-stems.cjs");
     await runNode("Song catalog", "scripts/test-song-catalog.mjs");
     await runNode("Songs of the Guitar Hero and Rock Band games", "scripts/test-game-catalog.mjs");
     await runNode("Changes to the games' songs and their covers", "scripts/test-game-catalog-edits.mjs");
@@ -600,6 +601,7 @@ async function main() {
     await runNode("Highway playback and streaming regressions", "scripts/test-highway.cjs");
     await runNode("Highway wheel seeking", "scripts/test-wheel-seek.cjs");
     await runNode("Window auto-fit regressions", "scripts/test-window-fit.cjs");
+    await runNode("Difficulty ratings", "scripts/test-difficulty.mjs");
     await runNode("Estimated difficulty tiers", "scripts/test-estimated-tiers.mjs");
     await runNode("Chart interoperability fixtures", "scripts/test-chart-interoperability.cjs");
     await runNode("Imported chart sync timing", "engine/test/source-chart-timing.cjs");

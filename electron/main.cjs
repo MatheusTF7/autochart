@@ -29,8 +29,9 @@ const {
   createMediaProtocolHandler,
   mediaAssetUrl,
 } = require("./mediaProtocol.cjs");
-const { normalizeMediaAssetRole, assertMediaAssetMetadata } = require("./mediaAssetPolicy.cjs");
+const { normalizeMediaAssetRole, assertMediaAssetMetadata, mimeFromMediaFileName } = require("./mediaAssetPolicy.cjs");
 const { safeFolderName, strictChildPath } = require("./pathSafety.cjs");
+const { extractSngFile, readSngFileIndex } = require("./sngFile.cjs");
 const {
   RELEASE_SMOKE_CHANNEL,
   createReleaseSmokePingHandler,
@@ -1165,10 +1166,38 @@ function registerIpcHandlers() {
     return feedback.send(payload);
   });
 
+  // Media made or taken out of a package for an import, which the project save
+  // then copies in. Files left from earlier opens are cleared.
+  async function importWorkFolder() {
+    const folder = path.join(app.getPath("userData"), "stem-mix");
+    await fs.mkdir(folder, { recursive: true });
+    const folderStat = await fs.lstat(folder);
+    if (!folderStat.isDirectory() || folderStat.isSymbolicLink()) {
+      throw new Error("Autochart's stem mix folder isn't a plain folder.");
+    }
+    for (const name of await fs.readdir(folder)) {
+      const file = path.join(folder, name);
+      const stat = await fs.lstat(file).catch(() => null);
+      if (stat && Date.now() - stat.mtimeMs > 60 * 60 * 1000) await fs.rm(file, { force: true, recursive: true });
+    }
+    return folder;
+  }
+  const unpackedMedia = new Set();
+  async function removeUnpacked(paths) {
+    for (const file of paths) {
+      if (unpackedMedia.delete(file)) await fs.rm(path.dirname(file), { recursive: true, force: true }).catch(() => {});
+    }
+  }
+  function savedSourcePaths({ assets } = {}) {
+    const all = [assets?.audio, assets?.albumArt, assets?.background, ...(assets?.stemSources || []).map((stem) => stem.asset)];
+    return all.map((asset) => asset?.[libraryStore.SOURCE_ASSET]?.path).filter(Boolean);
+  }
+
   ipcMain.handle("library:saveSong", async (event, payload) => {
     const context = await libraryContext();
+    let resolvedPayload;
     try {
-      const resolvedPayload = await resolveLibrarySavePayload(
+      resolvedPayload = await resolveLibrarySavePayload(
         fileCapabilities,
         event.sender,
         payload
@@ -1180,6 +1209,8 @@ function registerIpcHandlers() {
       const error = new Error(annotated.message || "Failed to save song to library.");
       if (annotated?.code !== undefined) error.code = annotated.code;
       throw error;
+    } finally {
+      await removeUnpacked(savedSourcePaths(resolvedPayload));
     }
   });
 
@@ -1189,12 +1220,15 @@ function registerIpcHandlers() {
 
   ipcMain.handle("library:patchSong", async (event, payload) => {
     const context = await libraryContext();
+    let resolvedPayload;
     try {
-      const resolvedPayload = await resolveLibrarySavePayload(fileCapabilities, event.sender, payload);
+      resolvedPayload = await resolveLibrarySavePayload(fileCapabilities, event.sender, payload);
       await assertWritableFolder(context.projectsFolder);
       return await libraryStore.patchSong(context, resolvedPayload);
     } catch (err) {
       throw await annotateWriteFailure(err, context.projectsFolder);
+    } finally {
+      await removeUnpacked(savedSourcePaths(resolvedPayload));
     }
   });
 
@@ -1279,6 +1313,34 @@ function registerIpcHandlers() {
       purpose: `library:${role}`,
     });
   });
+  ipcMain.handle("files:registerSongPackage", async (event, source = {}) => {
+    if (path.extname(String(source.path || "")).toLowerCase() !== ".sng") throw new Error("That isn't a .sng song file.");
+    return fileCapabilities.register(event.sender, source.path, {
+      ...source,
+      purpose: "library:song-package",
+    });
+  });
+  // One media file out of a .sng, for the project save or the stem mix.
+  ipcMain.handle("library:extractSongPackageFile", async (event, payload = {}) => {
+    const source = await fileCapabilities.consume(event.sender, payload.token, { purpose: "library:song-package" });
+    const role = normalizeMediaAssetRole(payload.role);
+    const name = String(payload.name || "");
+    const entry = (await readSngFileIndex(source.path)).files.find((file) => file.name === name);
+    if (!entry) throw new Error("That file isn't in the .sng.");
+    const mime = mimeFromMediaFileName(name);
+    assertMediaAssetMetadata(role, { name, mime, size: entry.size });
+    const folder = await fs.mkdtemp(path.join(await importWorkFolder(), "sng-"));
+    const dest = strictChildPath(folder, path.posix.basename(name));
+    try {
+      await extractSngFile(source.path, name, dest);
+      const capability = await fileCapabilities.register(event.sender, dest, { mime, purpose: `library:${role}` });
+      unpackedMedia.add(await fs.realpath(dest));
+      return { token: capability.token };
+    } catch (err) {
+      await fs.rm(folder, { recursive: true, force: true });
+      throw err;
+    }
+  });
   ipcMain.handle("files:registerRbContainer", async (event, source = {}) => {
     if (!source?.path) throw new Error("Rock Band file has no filesystem path.");
     return fileCapabilities.register(event.sender, source.path, {
@@ -1292,17 +1354,7 @@ function registerIpcHandlers() {
   });
   ipcMain.handle("library:extractRbSong", async (event, payload = {}) => {
     const source = await fileCapabilities.consume(event.sender, payload.token, { purpose: "library:rb-container" });
-    const folder = path.join(app.getPath("userData"), "stem-mix");
-    await fs.mkdir(folder, { recursive: true });
-    const folderStat = await fs.lstat(folder);
-    if (!folderStat.isDirectory() || folderStat.isSymbolicLink()) {
-      throw new Error("Autochart's stem-mix folder isn't a plain folder.");
-    }
-    for (const name of await fs.readdir(folder)) {
-      const file = path.join(folder, name);
-      const stat = await fs.lstat(file).catch(() => null);
-      if (stat && Date.now() - stat.mtimeMs > 60 * 60 * 1000) await fs.rm(file, { force: true, recursive: true });
-    }
+    const folder = await importWorkFolder();
     const result = await rbImport.extractRbSong(source.path, payload.songIndex, { tempDir: folder });
     try {
       const audioCapability = await fileCapabilities.register(event.sender, result.audio.path, {
@@ -1341,7 +1393,7 @@ function registerIpcHandlers() {
   });
   // A reopened export made with part stems: its song audio and stem files
   // (picked with the folder) summed back into the whole song, in a file the
-  // project save then copies in. Files left from earlier opens are cleared.
+  // project save then copies in.
   ipcMain.handle("library:mixSongStems", async (event, payload = {}) => {
     const tokens = Array.isArray(payload.tokens) ? payload.tokens : [];
     if (tokens.length < 2 || tokens.length > MAX_MIX_SOURCES) {
@@ -1353,17 +1405,7 @@ function registerIpcHandlers() {
       assertMediaAssetMetadata("audio", source);
       sources.push(source.path);
     }
-    const folder = path.join(app.getPath("userData"), "stem-mix");
-    await fs.mkdir(folder, { recursive: true });
-    const folderStat = await fs.lstat(folder);
-    if (!folderStat.isDirectory() || folderStat.isSymbolicLink()) {
-      throw new Error("Autochart's stem mix folder isn't a plain folder.");
-    }
-    for (const name of await fs.readdir(folder)) {
-      const file = path.join(folder, name);
-      const stat = await fs.lstat(file).catch(() => null);
-      if (stat && Date.now() - stat.mtimeMs > 60 * 60 * 1000) await fs.rm(file, { force: true, recursive: true });
-    }
+    const folder = await importWorkFolder();
     const dest = path.join(folder, `song-${require("crypto").randomUUID()}.flac`);
     try {
       await mixStemFiles(sources, dest);
@@ -1372,6 +1414,8 @@ function registerIpcHandlers() {
     } catch (err) {
       await fs.rm(dest, { force: true });
       throw err;
+    } finally {
+      await removeUnpacked(sources);
     }
   });
   ipcMain.handle("library:getAssetSource", async (_event, { songId, fileName }) => {
@@ -1476,7 +1520,7 @@ function registerIpcHandlers() {
     }
   };
   const exportSongRb3Ps3WithDialog = async (event, payload = {}) => {
-    const { songId, versionId, albumArt, fillMissing = false, labels } = normalizeExportPayload(payload);
+    const { songId, versionId, albumArt, tiers, fillMissing = false, labels } = normalizeExportPayload(payload);
     if (!songId) throw new Error("No project selected to export.");
     const win = BrowserWindow.fromWebContents(event.sender) ?? BrowserWindow.getFocusedWindow();
     const context = await libraryContext();
@@ -1493,7 +1537,7 @@ function registerIpcHandlers() {
     let out;
     try {
       await assertWritableFolder(selectedRoot);
-      out = await rbExport.exportSongToRb3Ps3Folder(context, songId, dest, { versionId, albumArt, fillMissing });
+      out = await rbExport.exportSongToRb3Ps3Folder(context, songId, dest, { versionId, albumArt, tiers, fillMissing });
     } catch (err) {
       throw await annotateWriteFailure(err, selectedRoot);
     }
@@ -1510,7 +1554,7 @@ function registerIpcHandlers() {
     if (isRb3Ps3ExportFormat(normalizeExportPayload(payload).format)) {
       return exportSongRb3Ps3WithDialog(event, payload);
     }
-    const { songId, versionId, albumArt, fillMissing = false, labels } = normalizeExportPayload(payload);
+    const { songId, versionId, albumArt, tiers, fillMissing = false, labels } = normalizeExportPayload(payload);
     if (!songId) throw new Error("No project selected to export.");
     const win = BrowserWindow.fromWebContents(event.sender) ?? BrowserWindow.getFocusedWindow();
     const context = await libraryContext();
@@ -1524,7 +1568,7 @@ function registerIpcHandlers() {
     let out;
     try {
       await assertWritableFolder(path.dirname(result.filePath));
-      out = await rbExport.exportSongToRb3Con(context, songId, result.filePath, { versionId, albumArt, fillMissing });
+      out = await rbExport.exportSongToRb3Con(context, songId, result.filePath, { versionId, albumArt, tiers, fillMissing });
     } catch (err) {
       throw await annotateWriteFailure(err, path.dirname(result.filePath));
     }
@@ -1622,26 +1666,28 @@ function registerIpcHandlers() {
     return { ok: true, canceled: true };
   });
 
-  const exportSongSngWithDialog = async (event, { songId, versionId, albumArt, labels }) => {
+  // Export as one .sng, saved where the user says.
+  const exportSongSngWithDialog = async (event, { songId, versionId, albumArt, tiers, labels }) => {
     if (!songId) throw new Error("No project selected to export.");
     const win = BrowserWindow.fromWebContents(event.sender) ?? BrowserWindow.getFocusedWindow();
     const context = await libraryContext();
     const song = await libraryStore.getSong(context, songId);
     const result = await dialog.showSaveDialog(win ?? undefined, {
       ...dialogLabels(labels, "Save song file", "Save"),
-      defaultPath: path.join(app.getPath("documents"), `${libraryStore.cloneHeroSongFolderName(song)}.sng`),
-      filters: [{ name: "Clone Hero / YARG", extensions: ["sng"] }],
+      defaultPath: path.join(app.getPath("documents"), libraryStore.sngFileName(song)),
+      filters: [{ name: ".sng", extensions: ["sng"] }],
+      properties: ["createDirectory", "showOverwriteConfirmation"],
     });
     if (result.canceled || !result.filePath) return { canceled: true };
-    // The dialog asked before replacing the file it returned, not one whose
-    // name gets its extension here.
-    const named = /\.sng$/i.test(result.filePath);
+    // The dialog asked before replacing the name it returned. An ending added
+    // here makes another name, so nothing but this song's own file is replaced.
+    const named = path.extname(result.filePath).toLowerCase() === ".sng";
     const dest = named ? result.filePath : `${result.filePath}.sng`;
     const settings = await readAppSettings();
     let out;
     try {
       await assertWritableFolder(path.dirname(dest));
-      out = await libraryStore.exportSongToSng(context, songId, dest, exportOptions(event, settings, { versionId, albumArt, overwrite: named }));
+      out = await libraryStore.exportSongToSng(context, songId, dest, exportOptions(event, settings, { versionId, albumArt, tiers, replace: named }));
     } catch (err) {
       throw await annotateWriteFailure(err, path.dirname(dest));
     }
@@ -1653,7 +1699,7 @@ function registerIpcHandlers() {
     const normalized = normalizeExportPayload(payload);
     if (isRb3ExportFormat(normalized.format)) return exportSongRb3WithDialog(event, normalized);
     if (normalized.format === "sng") return exportSongSngWithDialog(event, normalized);
-    const { songId, versionId, albumArt, labels } = normalized;
+    const { songId, versionId, albumArt, tiers, labels } = normalized;
     if (!songId) throw new Error("No project selected to export.");
     const win = BrowserWindow.getFocusedWindow();
     const context = await libraryContext();
@@ -1676,7 +1722,7 @@ function registerIpcHandlers() {
     let out;
     try {
       await assertWritableFolder(selectedRoot);
-      out = await libraryStore.exportSongToFolder(context, songId, dest, exportOptions(event, settings, { versionId, albumArt }));
+      out = await libraryStore.exportSongToFolder(context, songId, dest, exportOptions(event, settings, { versionId, albumArt, tiers }));
     } catch (err) {
       throw await annotateWriteFailure(err, dest);
     }
@@ -1705,7 +1751,7 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle("library:exportSongToChosenFolder", async (event, payload = {}) => {
-    const { songId, versionId, albumArt, fillMissing = false, grant, format } = normalizeExportPayload(payload);
+    const { songId, versionId, albumArt, tiers, fillMissing = false, grant, format } = normalizeExportPayload(payload);
     if (!songId) throw new Error("No project selected to export.");
     if (!exportGrant || exportGrant.id !== grant || exportGrant.sender !== event.sender) {
       throw new Error("Choose the export folder again.");
@@ -1721,7 +1767,7 @@ function registerIpcHandlers() {
         let out;
         try {
           await assertWritableFolder(exportGrant.folder);
-          out = await rbExport.exportSongToRb3Ps3Folder(context, songId, dest, { versionId, albumArt, fillMissing });
+          out = await rbExport.exportSongToRb3Ps3Folder(context, songId, dest, { versionId, albumArt, tiers, fillMissing });
         } catch (err) {
           throw await annotateWriteFailure(err, exportGrant.folder);
         }
@@ -1735,7 +1781,7 @@ function registerIpcHandlers() {
       let out;
       try {
         await assertWritableFolder(exportGrant.folder);
-        out = await rbExport.exportSongToRb3Con(context, songId, dest, { versionId, albumArt, fillMissing });
+        out = await rbExport.exportSongToRb3Con(context, songId, dest, { versionId, albumArt, tiers, fillMissing });
       } catch (err) {
         throw await annotateWriteFailure(err, exportGrant.folder);
       }
@@ -1746,7 +1792,9 @@ function registerIpcHandlers() {
     let out;
     try {
       await assertWritableFolder(exportGrant.folder);
-      out = await libraryStore.exportSongIntoFolder(context, songId, exportGrant.folder, exportGrant.taken, exportOptions(event, settings, { versionId, albumArt, format }));
+      out = await libraryStore.exportSongIntoFolder(context, songId, exportGrant.folder, exportGrant.taken, exportOptions(event, settings, {
+        versionId, albumArt, tiers, format: format === "sng" ? "sng" : "folder",
+      }));
     } catch (err) {
       throw await annotateWriteFailure(err, exportGrant.folder);
     }
@@ -1755,7 +1803,7 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle("library:saveSongToRb3Library", async (_event, payload = {}) => {
-    const { songId, versionId, albumArt, format } = normalizeExportPayload(payload);
+    const { songId, versionId, albumArt, tiers, format } = normalizeExportPayload(payload);
     if (!songId) throw new Error("No project selected to save.");
     const key = RB3_LIBRARY_FOLDER_KEYS[format];
     if (!key) throw new Error("Unknown Rock Band 3 library.");
@@ -1771,7 +1819,7 @@ function registerIpcHandlers() {
       // Checked before the mkdir, which never returns where Windows blocks it.
       await assertWritableFolder(folder);
       await fs.mkdir(folder, { recursive: true });
-      const options = { versionId, albumArt, fillMissing: true };
+      const options = { versionId, albumArt, tiers, fillMissing: true };
       if (format === "rb3-ps3") {
         out = await rbExport.saveSongToRb3Ps3Library(context, songId, folder, options);
       } else {
@@ -1786,7 +1834,7 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle("library:saveSongToCloneHeroLibrary", async (event, payload = {}) => {
-    const { songId, versionId, albumArt, format } = normalizeExportPayload(payload);
+    const { songId, versionId, albumArt, tiers, format } = normalizeExportPayload(payload);
     if (!songId) throw new Error("No project selected to save.");
 
     const settings = await readAppSettings();
@@ -1804,18 +1852,20 @@ function registerIpcHandlers() {
         exportOptions(event, settings, {
           versionId,
           albumArt,
-          format,
+          tiers,
+          format: format === "sng" ? "sng" : "folder",
           discard: (target) => retryWindowsTransient(() => shell.trashItem(target), { retryUncodedTrashError: true }),
         })
       );
     } catch (err) {
       throw await annotateWriteFailure(err, settings.cloneHeroLibraryFolder);
     }
-    countSongExport(await libraryContext(), songId, "library");
+    countSongExport(await libraryContext(), songId, format === "sng" ? "sng" : "library");
     return {
       path: out.path,
       format: out.format,
-      otherCopy: out.otherCopy,
+      ...(out.otherCopy ? { otherCopy: out.otherCopy } : {}),
+      ...(out.otherCopyRemoved ? { otherCopyRemoved: true } : {}),
       message: `Saved Autochart copy to Clone Hero / YARG library: ${out.path}`,
     };
   });

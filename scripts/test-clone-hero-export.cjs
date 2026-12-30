@@ -111,6 +111,11 @@ async function main() {
     assert.match(await ini(), /^diff_guitar = 0$/m, "the charted part gets an estimated tier");
     assert.match(await ini(), /^autochart_estimated_tiers = diff_guitar:0,/m);
     assert.doesNotMatch(await ini(), /^diff_(?:bass|drums|vocals)/m, "none for parts the export has no notes of");
+    await library.exportSongToFolder(context, record.id, dest, { tiers: { guitar: 4, drums: 2 } });
+    assert.match(await ini(), /^diff_guitar = 4$/m, "a take's own rating goes before the estimate");
+    assert.match(await ini(), /^autochart_rated = guitar$/m);
+    assert.match(await ini(), /^autochart_estimated_tiers = diff_band:4$/m, "only the band is left to estimate");
+    assert.doesNotMatch(await ini(), /^diff_drums/m, "no tier for a part that isn't there");
     await jpeg("album.jpg");
     await jpeg("background.jpg");
     const ogg = await fs.readFile(path.join(dest, "song.ogg"));

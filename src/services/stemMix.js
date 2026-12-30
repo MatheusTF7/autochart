@@ -7,6 +7,7 @@
 import { decodeAudioFile, stereoAt } from "../../engine/web/audio.mjs";
 import { registerDiskFile } from "./catalogFiles.js";
 import { electronLibrary, hasElectronLibrary } from "./runtimeBridge.js";
+import { packedFileCapability } from "./packedFiles.js";
 
 // The files summed into one, sample by sample, at the first one's rate.
 export function sumStereo(decoded) {
@@ -49,7 +50,7 @@ export const MAX_MIX_SOURCES = 16;
 
 // The song audio and its part stems as one file for the project: on the
 // desktop a FLAC the main process makes (handed back as a file capability the
-// save takes), in the browser a WAV. Files picked from an archive or another
+// save takes), in the browser a WAV. Files picked from a .zip or another
 // in-memory source have no disk path the main process can register, so they
 // use the browser decoder (OfflineAudioContext) in Electron too.
 export async function mixSongStems(songFile, stemFiles) {
@@ -61,7 +62,8 @@ export async function mixSongStems(songFile, stemFiles) {
     for (const file of files) {
       let capability = null;
       try {
-        capability = await registerDiskFile(file, "audio");
+        capability = await registerDiskFile(file, "audio")
+          || await packedFileCapability(file, "audio");
       } catch {
         capability = null;
       }

@@ -80,6 +80,9 @@ export function partTakeUpdate(record, result, input = {}) {
   const slots = PART_INFO[partName].exported
     ? partSlotIds(record, partName)
     : { easy: "", medium: "", hard: "", expert: "", ...(part.slots || {}) };
+  // Imported lyrics with no sung notes don't hold a slot against one that has
+  // them, or the new vocals would be left out of the export.
+  const onlyLyrics = partName === "vocals" && !hasVocalNotes(part.imported);
   // A vocals run that heard no singing keeps its take but fills no slot; nor
   // does a Library queue run on a song marked reviewed (meta.reviewedAt): its
   // final chart stays as it was reviewed.
@@ -89,10 +92,13 @@ export function partTakeUpdate(record, result, input = {}) {
   // empty (or replaces them); the harmonies keep what was picked by hand.
   // The difficulty slots mirror the solo vocals.
   const voiceSlots = partName === "vocals" && part.voiceSlots
-    ? fills ? voiceSlotsWithTake(part.voiceSlots, savedVersion.id, { replace: input.replaceFinal }) : part.voiceSlots
+    ? fills ? voiceSlotsWithTake(part.voiceSlots, savedVersion.id, {
+      replace: input.replaceFinal || (onlyLyrics && part.voiceSlots.vocals === "vocals_imported"),
+    }) : part.voiceSlots
     : null;
   for (const slot of !fills ? [] : PART_INFO[partName].allSlots ? Object.keys(slots) : [difficulty]) {
-    slots[slot] = voiceSlots ? voiceSlots.vocals || "" : (input.replaceFinal ? "" : slots[slot]) || savedVersion.id;
+    const free = input.replaceFinal || (onlyLyrics && slots[slot] === "vocals_imported");
+    slots[slot] = voiceSlots ? voiceSlots.vocals || "" : (free ? "" : slots[slot]) || savedVersion.id;
   }
   const now = Date.now();
   return {

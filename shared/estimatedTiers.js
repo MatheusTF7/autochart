@@ -1,7 +1,9 @@
 // Estimated difficulty tiers (song.ini diff_*, 0-6) for the parts of an export
 // that have none: a post-processing step over the finished song.ini text. It
 // only reads the exported notes, and never replaces a tier that is already
-// there (an imported song's own, shared/songIni.js).
+// there: an imported song's own, or the take ratings' (src/services/ratings.js),
+// which shared/songIni.js writes first. That leaves the band, harmonies and pro
+// drums, and any part whose take couldn't be rated.
 //
 // Kept apart on purpose, so it is easy to drop for tiers made elsewhere (by the
 // models, say): remove this file, its two calls (electron/libraryStore.cjs,

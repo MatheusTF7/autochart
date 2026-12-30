@@ -16,6 +16,7 @@ import { downloadPercent, downloadStepText, useYoutubeDownload } from "../../hoo
 import { cancelYoutube, hasYoutubeImport } from "../../services/youtubeImport.js";
 import { I } from "../../icons.jsx";
 import { takeCardName, takeTitle } from "./takeNames.js";
+import { useRatings } from "../../services/ratings.js";
 import { GenerationPreviewStage, LyricsMatchStage } from "./LiveGeneration.jsx";
 import { PART_BY_ID } from "../../data/modelFamilies.js";
 import { StemSeparationStage } from "./StageAnimations.jsx";
@@ -1168,7 +1169,7 @@ export default function PreviewStage({ project, parts = null, ws, highwayRef, on
   // On Inpaint the song map, the roll and the loops drive the stage
   // through highwayRef; while comparing, that is every compared highway.
   useEffect(() => {
-    if (!regenCompare) return undefined;
+    if (!inCompare) return undefined;
     const facade = {
       play: () => Promise.resolve(joinedCompareRef.current?.play?.()),
       pause: () => joinedCompareRef.current?.pause?.(),
@@ -1182,7 +1183,7 @@ export default function PreviewStage({ project, parts = null, ws, highwayRef, on
       if (highwayRef.current === facade) highwayRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [regenCompare]);
+  }, [inCompare]);
   const regenProgress = (time, duration) => {
     setCompareProgress({ time, duration });
     ws.onProgress(time, duration);
@@ -1214,6 +1215,8 @@ export default function PreviewStage({ project, parts = null, ws, highwayRef, on
   // A part the guitar editor edits (bass) plays its edit session's track.
   const rollEdit = onPart && editing && PART_BY_ID[other.id].editor === "roll" && ws?.previewTrack;
   const partTake = onPart ? other.takes.find((take) => take.id === other.selectedId) || null : null;
+  const stageTake = onPart ? partTake : selectedSingleVersion;
+  const ratingOf = useRatings([stageTake], project.songId);
   // Drums or bass with no take yet show a message in place of the highway.
   const showingSinglePreview =
     busyAction !== "separating" &&
@@ -1507,6 +1510,7 @@ export default function PreviewStage({ project, parts = null, ws, highwayRef, on
           resume={handoff}
           onProgress={editing && (!onPart || rollEdit) ? ws.onProgress : undefined}
           stemSlot={stemSlot}
+          hardest={editing ? null : ratingOf(stageTake)?.peakSpan}
           lyricTrack={parts?.lyricTrack || null}
         />
       ) : !track && !compareHasCharts ? (
