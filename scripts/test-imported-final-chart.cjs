@@ -72,6 +72,15 @@ const { persistGeneratedTake } = require("../electron/generatedTake.cjs");
       assert.throws(() => buildFinalChartVersion({ versions: [imported, {
         ...generated, chart: { text: generatedText.replace("Offset = -0.25", "Offset = 0") },
       }], slots }), /one shared beatmap/);
+      // An imported chart with every [Song] value in quotes is on the same beat map.
+      const quoted = original.replace(/^(\s*(?:Resolution|Offset) = )(.+)$/gm, '$1"$2"');
+      assert.match(quoted, /Offset = "-0\.25"/);
+      const quotedFinal = buildFinalChartVersion({ versions: [{ ...imported, chart: { text: quoted } }, generated], slots }).finalVersion;
+      assert.equal(parseChart(quotedFinal.chart.text).song.offset, -0.25);
+      assert.equal(parseChart(quotedFinal.chart.text).song.resolution, resolution);
+      const { exportNotesFile: writeNotes } = await import("../shared/vocalsExport.js");
+      const written = (text) => writeNotes(text, {}, 0, { midi: false }).data.match(/^\s*(?:Resolution|Offset) = .+$/gm);
+      assert.deepEqual(written(quotedFinal.chart.text), written(final.chart.text), "the export writes them plain");
       const smoothed = (method) => ({ generation: { resolved: { timingSmoothing: { enabled: true, ...(method ? { method } : {}) } } } });
       assert.equal(finalTimingMismatchMessage({
         expert: { ...generated, source: "generated", settings: smoothed("") },
@@ -196,6 +205,54 @@ const { persistGeneratedTake } = require("../electron/generatedTake.cjs");
       await library.patchSong(context, { record: { id: "reviewed", meta: { reviewedAt: null } } });
       const unmarked = await persistGeneratedTake(context, "reviewed", { status: "completed", jobId: "reviewed_unmarked", chartText: expert }, { difficulty: "expert", ...queued });
       assert.equal((await library.getSong(context, "reviewed")).arrangements[0].slots.expert, unmarked.savedVersion.id, "an unmarked song's slot stayed empty");
+    }
+    // Removing a drums, bass or vocals take hands its slots to another take of
+    // the part, as on guitar, so the part doesn't drop out of the export.
+    {
+      const { partSlotsAfterRemoval } = await import("../src/pages/generate/partTakes.js");
+      const emptied = { easy: "", medium: "", hard: "", expert: "" };
+      const all = (id) => ({ easy: id, medium: id, hard: id, expert: id });
+      const sung = { lines: [{ notes: [[0, 96, 60, "la"]] }] };
+      const vocalsTake = (id, extra = {}) => ({ id, source: "generated", settings: { difficulty: "expert" }, vocals: sung, ...extra });
+      const silent = vocalsTake("silent", { vocals: { lines: [{ notes: [] }] } });
+      const after = (slots, ids, takes, part) => partSlotsAfterRemoval(slots, new Set(ids), takes, part);
+
+      assert.deepEqual(after(all("v1"), ["v1"], [vocalsTake("v1"), silent, vocalsTake("v2")], "vocals"), all("v2"), "the other sung vocals take fills every slot");
+      assert.deepEqual(after(all("v1"), ["v1"], [vocalsTake("v1"), silent], "vocals"), emptied, "a take with no sung notes fills none");
+      const lyrics = { ...silent, id: "vocals_imported", source: "imported-chart" };
+      assert.deepEqual(after(all("v1"), ["v1"], [lyrics, vocalsTake("v1"), silent, vocalsTake("v2")], "vocals"), all("v2"), "a sung take comes before the imported lyrics");
+      assert.deepEqual(after(all("v1"), ["v1"], [lyrics, vocalsTake("v1"), silent], "vocals"), all("vocals_imported"), "else they fill the slots again");
+      assert.deepEqual(after(all("v2"), ["v1"], [vocalsTake("v1"), vocalsTake("v2")], "vocals"), all("v2"), "removing a take outside the final chart changes nothing");
+      assert.deepEqual(after(emptied, ["v1"], [vocalsTake("v1"), vocalsTake("v2")], "vocals"), emptied, "slots the user emptied stay empty");
+      const editOf = (id, parent, updatedAt) => vocalsTake(id, { parentId: parent, updatedAt, meta: { edited: true, editedFromId: parent } });
+      const edited = [vocalsTake("v0"), vocalsTake("v1"), editOf("old", "v1", 1), editOf("new", "v1", 2)];
+      assert.deepEqual(after(all("v1"), ["v1"], edited, "vocals"), all("new"), "the newest edit of the take comes first");
+      assert.deepEqual(after(all("new"), ["new"], edited, "vocals"), all("v1"), "a removed edit hands back to the take it came from");
+      assert.deepEqual(after(all("v1"), ["v1", "new"], edited, "vocals"), all("old"), "a take removed with it can't fill the slot");
+
+      const partTake = (id, difficulty, source = "generated") => ({ id, source, settings: { difficulty }, chart: { text: expert } });
+      const drums = [partTake("drums_imported_hard", "hard", "imported-chart"), partTake("drums_imported_expert", "expert", "imported-chart"),
+        partTake("d1", "expert"), partTake("d2", "expert"), partTake("d3", "easy")];
+      const held = { easy: "", medium: "", hard: "drums_imported_hard", expert: "d1" };
+      assert.deepEqual(after(held, ["d1"], drums, "drums"), { ...held, expert: "d2" }, "a drums slot goes to a take of its difficulty");
+      assert.deepEqual(after(held, ["d1", "d2"], drums, "drums"), { ...held, expert: "drums_imported_expert" }, "else to the imported take");
+      assert.deepEqual(after(held, ["drums_imported_hard"], drums, "drums"), { ...held, hard: "" }, "a take of another difficulty doesn't fill it");
+      const moved = { easy: "", medium: "", hard: "d2", expert: "d1" };
+      assert.deepEqual(after(moved, ["d1", "drums_imported_expert"], drums, "bass"), { ...moved, expert: "" }, "a take holds one slot at most");
+
+      // Songs with voice destinations: the solo vocals and the four slots stay
+      // the same take, and no singer or harmony take becomes the solo vocals.
+      const { partVoicesAfterRemoval } = await import("../src/pages/generate/partTakes.js");
+      const singer = (id, index) => vocalsTake(id, { parentId: "v1", meta: { edited: true, editedFromId: "v1", duet: { groupId: "g", singer: index, singers: 2, fromId: "v1" } } });
+      const voices = { vocals: "v1", harm1: "s1", harm2: "s2", harm3: "" };
+      const duet = [vocalsTake("v1"), singer("s1", 0), singer("s2", 1)];
+      const voiced = (ids, list, voiceSlots = voices) => partVoicesAfterRemoval({ slots: all("v1"), voiceSlots }, new Set(ids), list, "vocals");
+      assert.deepEqual(voiced(["v1"], duet), { slots: emptied, voiceSlots: { ...voices, vocals: "" } }, "a singer's take doesn't become the solo vocals");
+      assert.deepEqual(voiced(["v1"], [...duet, vocalsTake("v2")]), { slots: all("v2"), voiceSlots: { ...voices, vocals: "v2" } }, "another whole take does, in V too");
+      assert.deepEqual(voiced(["s1"], duet), { slots: all("v1"), voiceSlots: { ...voices, harm1: "" } }, "a removed harmony is left empty");
+      const harmony = { ...voices, harm1: "v2", harm2: "" };
+      assert.deepEqual(voiced(["v1"], [vocalsTake("v1"), vocalsTake("v2")], harmony), { slots: emptied, voiceSlots: { ...harmony, vocals: "" } }, "a harmony's take isn't sung twice");
+      assert.deepEqual(partVoicesAfterRemoval({ slots: all("v1") }, new Set(["v1"]), duet, "vocals"), { slots: emptied }, "nor without voice destinations");
     }
     // A vocals run that hears nothing keeps its take out of the slots; one
     // that hears singing fills them. A take's length is the audio the run heard.

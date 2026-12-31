@@ -85,6 +85,9 @@ When a take needs work, the tabs in the rail help:
   Portuguese and Japanese. A Japanese take can be shown and exported as
   Romaji, Kana or Original.
 
+For guitar, bass and drums, **Clap** at the top of the stage claps on every
+note while the song plays, to check timing by ear.
+
 Generate another take when a passage misses the music you wanted, and
 compare takes side by side. Different separations can change what the
 model picks up. They do not guarantee an improvement.
