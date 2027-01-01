@@ -180,24 +180,29 @@ const chartWriter = require("../shared/chartWriter.js");
     const snapped = editorReducer(loose, { type: "quantizeSelection", ids: [idAt(loose, 250)], snap: "1/8" });
     assert.equal(kindAt(snapped, 288), "hopo", "a HOPO snapped further from the note before stays a HOPO");
 
-    // Open notes to green: the picked ones, or all of them with no ids.
+    // Open notes to the previous note's fret: the picked ones, or all of them
+    // with no ids. Before any fretted note it is the first one's.
     const { writeEditableChart } = await import("../src/pages/generate/edit/chartEditor.js");
     const { editorChangeMutates } = await import("../src/pages/generate/edit/editorReducer.js");
     const lanesOf = (st) => st.doc.notes.map((n) => (n.open ? "open" : n.lanes.join("")));
     const opens = open(["  0 = N 7 96", "  192 = N 1 0", "  384 = N 7 0", "  400 = N 0 0", "  800 = N 7 0", "  800 = N 6 0", "  1000 = N 7 300", "  1192 = N 0 0", "  1192 = N 2 0"]);
-    const greens = editorReducer(opens, { type: "opensToGreen", ids: null });
-    assert.deepEqual(lanesOf(greens), ["0", "1", "0", "0", "0", "0", "02"], "every open note becomes green");
-    assert.equal(greens.doc.notes[0].sustainsByLane[0], 96, "…with its sustain");
-    assert.equal(greens.doc.notes[5].sustainsByLane[0], 168, "…cut before the next green note");
-    assert.equal(kindAt(opens, 400), "hopo");
-    assert.equal(kindAt(greens, 400), "strum", "a HOPO that now repeats green is a strum");
-    assert.equal(kindAt(greens, 800), "tap", "a tap stays a tap");
-    assert.ok(!/= N 7 /.test(writeEditableChart(greens.doc.chartText, greens.doc)), "no open note is written");
-    assert.equal(editorReducer(greens, { type: "undo" }).doc, opens.doc, "one undo brings them back");
-    const oneGreen = editorReducer(opens, { type: "opensToGreen", ids: [idAt(opens, 384), idAt(opens, 192)] });
-    assert.deepEqual(lanesOf(oneGreen), ["open", "1", "0", "0", "open", "open", "02"], "only the picked open notes change");
-    assert.ok(editorChangeMutates(opens, { type: "opensToGreen", ids: null }));
-    assert.ok(!editorChangeMutates(greens, { type: "opensToGreen", ids: null }), "with no open notes there is nothing to save");
+    const repeated = editorReducer(opens, { type: "opensToPrevious", ids: null });
+    assert.deepEqual(lanesOf(repeated), ["1", "1", "1", "0", "0", "0", "02"], "every open note takes the fret before it, a run of them the same one");
+    assert.equal(repeated.doc.notes[0].sustainsByLane[1], 96, "…with its sustain");
+    assert.equal(repeated.doc.notes[5].sustainsByLane[0], 168, "…cut before the next note on that fret");
+    assert.equal(kindAt(repeated, 800), "tap", "a tap stays a tap");
+    assert.ok(!/= N 7 /.test(writeEditableChart(repeated.doc.chartText, repeated.doc)), "no open note is written");
+    assert.equal(editorReducer(repeated, { type: "undo" }).doc, opens.doc, "one undo brings them back");
+    const onePicked = editorReducer(opens, { type: "opensToPrevious", ids: [idAt(opens, 1000), idAt(opens, 192)] });
+    assert.deepEqual(lanesOf(onePicked), ["open", "1", "open", "0", "open", "0", "02"], "only the picked open notes change, past the open ones before them");
+    const close = open(["  0 = N 1 0", "  0 = N 3 0", "  48 = N 7 0", "  48 = N 5 0", "  96 = N 7 0", "  96 = N 5 0", "  144 = N 1 0"]);
+    assert.equal(kindAt(close, 96), "hopo");
+    assert.equal(kindAt(close, 144), "hopo");
+    const closeRepeated = editorReducer(close, { type: "opensToPrevious", ids: null });
+    assert.deepEqual(lanesOf(closeRepeated), ["13", "1", "1", "1"], "after a chord, its lowest fret");
+    assert.deepEqual([48, 96, 144].map((tick) => kindAt(closeRepeated, tick)), ["hopo", "strum", "strum"], "a HOPO that now repeats the note before it is a strum");
+    assert.ok(editorChangeMutates(opens, { type: "opensToPrevious", ids: null }));
+    assert.ok(!editorChangeMutates(repeated, { type: "opensToPrevious", ids: null }), "with no open notes there is nothing to save");
 
     // …or to the frets the model chose, [tick, fret] each.
     const fretted = editorReducer(opens, { type: "opensToFrets", frets: [[0, 3], [192, 4], [384, 2], [1000, 2]] });
@@ -205,7 +210,7 @@ const chartWriter = require("../shared/chartWriter.js");
     assert.equal(fretted.doc.notes[0].sustainsByLane[3], 96, "…with their sustain");
     assert.equal(fretted.doc.notes[5].sustainsByLane[2], 168, "…cut before the next note on that fret");
     assert.equal(kindAt(fretted, 400), "hopo", "a HOPO after another fret stays one");
-    assert.ok(!editorChangeMutates(greens, { type: "opensToFrets", frets: [[0, 3]] }), "a note that is no longer open is left alone");
+    assert.ok(!editorChangeMutates(repeated, { type: "opensToFrets", frets: [[0, 3]] }), "a note that is no longer open is left alone");
 
     // Where the engine finds those notes in the chart it reads.
     const { readBeatDiffusionStream, openNoteTokens } = await import("../engine/lib/onnx/chartTokens.mjs");

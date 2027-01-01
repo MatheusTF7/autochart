@@ -149,6 +149,19 @@ function withOpensFretted(doc, laneOf) {
   return keepTypes(doc, next, types);
 }
 
+// The fret each open note takes from the note before it, by id: a chord gives
+// its lowest fret, a run of open notes shares the last fretted note's, and
+// open notes before any fretted one take the first one's (green with none).
+function fretsBefore(notes) {
+  const out = new Map();
+  let lane = notes.find((note) => !note.open && note.lanes.length)?.lanes[0] ?? 0;
+  for (const note of notes) {
+    if (note.open) out.set(note.id, lane);
+    else if (note.lanes.length) lane = note.lanes[0];
+  }
+  return out;
+}
+
 // Every note keeps the type it showed before an edit: moving a note, or the
 // one before it, or making a chord can change how the game reads the next
 // one, so the notes left in `after` that were in `before` get the flags that
@@ -417,10 +430,11 @@ function applyOperation(state, action) {
       ];
       return commit(state, keepTypes(doc, withNotes(doc, notes)));
     }
-    case "opensToGreen": {
+    case "opensToPrevious": {
       // The open notes among `ids`, or all of them with no ids.
       const ids = action.ids ? new Set(action.ids) : null;
-      const nextDoc = withOpensFretted(doc, (note) => (!ids || ids.has(note.id) ? 0 : null));
+      const before = fretsBefore(doc.notes);
+      const nextDoc = withOpensFretted(doc, (note) => (!ids || ids.has(note.id) ? before.get(note.id) : null));
       return nextDoc === doc ? state : commit(state, nextDoc);
     }
     case "opensToFrets": {
@@ -595,7 +609,7 @@ function applyOperation(state, action) {
 // regenerate never replaces them.
 const HAND_EDITS = new Set([
   "moveNotes", "deleteNotes", "eraseGesture", "addNote", "removeLane", "toggleTap", "toggleForce",
-  "paintNoteFlag", "setSustain", "quantizeSelection", "splitChords", "setNoteType", "pasteNotes", "opensToGreen", "opensToFrets",
+  "paintNoteFlag", "setSustain", "quantizeSelection", "splitChords", "setNoteType", "pasteNotes", "opensToPrevious", "opensToFrets",
 ]);
 
 function noteSignature(note) {
@@ -642,7 +656,7 @@ function trackHandEdits(state, next, action) {
 const EDITOR_MUTATING = new Set([
   "moveNotes", "deleteNotes", "addNote", "removeLane", "toggleTap", "toggleForce", "paintNoteFlag", "setSustain",
   "quantizeSelection", "splitChords", "eraseGesture", "addRange", "updateRange", "deleteRanges", "deleteSelection",
-  "applyRedo", "pickRedoTakes", "undo", "redo", "setNoteType", "pasteNotes", "removeRangeSpan", "opensToGreen", "opensToFrets",
+  "applyRedo", "pickRedoTakes", "undo", "redo", "setNoteType", "pasteNotes", "removeRangeSpan", "opensToPrevious", "opensToFrets",
 ]);
 
 // Whether a change alters the chart (not just the selection or a no-op), so
@@ -660,7 +674,7 @@ export function editorChangeMutates(editorState, change) {
     return Boolean(editorState.doc && withNoteType(editorState.doc, ids, change.kind) !== editorState.doc);
   }
   if (change.type === "pasteNotes") return Boolean(change.notes?.length);
-  if (change.type === "removeRangeSpan" || change.type === "opensToGreen" || change.type === "opensToFrets") return applyOperation(editorState, change) !== editorState;
+  if (change.type === "removeRangeSpan" || change.type === "opensToPrevious" || change.type === "opensToFrets") return applyOperation(editorState, change) !== editorState;
   if (change.type === "deleteNotes" || change.type === "toggleTap" || change.type === "toggleForce" || change.type === "paintNoteFlag") {
     return Boolean(change.ids?.length);
   }

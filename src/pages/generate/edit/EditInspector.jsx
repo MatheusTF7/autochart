@@ -25,7 +25,7 @@ const NOTE_ACTIONS = [
   { id: "solo", label: msg("Solo"), icon: I.spark, tone: "solo", toggles: true },
   { id: "quantize", label: msg("Snap to grid"), key: "Q", icon: I.grid },
   { id: "split", label: msg("Split chord"), icon: I.cut },
-  { id: "openToGreen", label: msg("Open notes to green"), icon: I.swap, tone: "green", wide: true },
+  { id: "openToPrevious", label: msg("Open notes to the previous note"), icon: I.swap, wide: true },
 ];
 
 const NOTE_TIPS = {
@@ -33,7 +33,7 @@ const NOTE_TIPS = {
   solo: msg("A solo over these notes, or take it off"),
   quantize: msg("Move these notes onto the grid"),
   split: msg("Spread the chords out into single notes"),
-  openToGreen: msg("Turn the picked open notes into green notes, or every open note in this chart with nothing picked"),
+  openToPrevious: msg("Give the picked open notes the fret of the note before them, or every open note in this chart with nothing picked. After a chord, its lowest fret."),
 };
 
 // How a note plays: picked, held down to strum; a HOPO, hammered on or pulled

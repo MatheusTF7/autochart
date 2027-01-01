@@ -679,7 +679,7 @@ export default function useEditWorkspace(project, highwayRef, { visible = true, 
     const count = selectedNotes.length;
     if (action === "delete") return { ok: count > 0 || selectedRanges.length > 0, on: false };
     // Works on the picked notes, or on the whole chart with nothing picked.
-    if (action === "openToGreen") return { ok: openTargets.length > 0, on: false };
+    if (action === "openToPrevious") return { ok: openTargets.length > 0, on: false };
     if (!count) return { ok: false, on: false };
     if (action === "strum" || action === "hopo" || action === "tap") {
       return { ok: true, on: selectedNotes.every((note) => noteKindMap.get(note.id)?.kind === action) };
@@ -700,7 +700,7 @@ export default function useEditWorkspace(project, highwayRef, { visible = true, 
     if (action === "delete") applyEditorChange({ type: "deleteSelection" });
     else if (action === "strum" || action === "hopo" || action === "tap") applyEditorChange({ type: "setNoteType", ids, kind: action });
     else if (action === "quantize") applyEditorChange({ type: "quantizeSelection", ids, snap: snap === "off" ? "1/16" : snap });
-    else if (action === "openToGreen") applyEditorChange({ type: "opensToGreen", ids: ids.length ? ids : null });
+    else if (action === "openToPrevious") applyEditorChange({ type: "opensToPrevious", ids: ids.length ? ids : null });
     else if (action === "split") applyEditorChange({ type: "splitChords", ids, snap });
     else if (action === "starPower" || action === "solo") {
       // Covered already, the span comes out; otherwise it goes in.
