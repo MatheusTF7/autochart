@@ -1389,7 +1389,8 @@ export default function PreviewStage({ project, parts = null, ws, highwayRef, on
           multiple
           hidden
           onChange={(e) => {
-            const picked = e.target.files;
+            // A copy: clearing the input empties its own list of files too.
+            const picked = Array.from(e.target.files || []);
             e.target.value = "";
             songFoldersFromFolderPick(picked)
               .then((folders) => {
