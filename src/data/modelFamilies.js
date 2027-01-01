@@ -229,6 +229,13 @@ export function generatorPart(generator) {
   return generator?.capabilities?.instrument || "guitar";
 }
 
+// The model that can give a part's open notes a fret (Fretformer 3): a
+// downloaded one first.
+export function openFretsGenerator(generators, part) {
+  const models = generators.filter((generator) => generator.capabilities?.openFrets && generatorPart(generator) === part);
+  return models.find((generator) => generator.setup?.ready) || models[0] || null;
+}
+
 export function selectableGeneratorsFrom(generators = [], preferences = {}) {
   return generators.filter((generator) =>
     generatorPart(generator) === "guitar"

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { PART_BY_ID, generatorPart } from "../../../data/modelFamilies.js";
+import { PART_BY_ID, generatorPart, openFretsGenerator } from "../../../data/modelFamilies.js";
 import { descriptorKnobsForGenerator } from "../../../data/generationSettings.js";
 import { t } from "../../../i18n/index.js";
 import { modelLabel } from "../../../data/humanLabels.js";
@@ -9,6 +9,7 @@ import { editFlush, editOp } from "../../../services/usageCounts.js";
 import { difficultyName, partTakeCounts } from "../../../../shared/usageFields.js";
 import { pickPartTake } from "../partTakes.js";
 import { buildEditorPreviewTrack, editHistoryFromDoc, notesFromNoteLines, parseEditableChart, restoreEditHistory, writeEditableChart } from "./chartEditor.js";
+import { openFretsBlocked } from "./openFrets.js";
 import { createEditorState, editorChangeMutates, editorReducer } from "./editorReducer.js";
 
 // Editor changes that keep the doc but aren't edits of their own, for the
@@ -241,6 +242,26 @@ export default function useRollPartEditor(partId, partState, project, fallbackDi
     return { promise, cancel: job.cancel };
   }, [inpaintGeneratorId, inpaintBlockedReason, project, partId]);
 
+  // Open notes to the frets the part's Fretformer 3 hears for them.
+  const fretsGenerator = openFretsGenerator(generators, partId);
+  const openFretsBlockedReason = openFretsBlocked(fretsGenerator, {
+    modelsLoading,
+    hasAudio: Boolean(requiresPathBackedAudio() ? project?.importedSong?.audioSource : project?.importedSong?.audioFile),
+  });
+  const startOpenFrets = ({ openTicks, onProgress }) => {
+    const { doc } = latest.current.state;
+    return project.startPartInpaint({
+      generatorId: fretsGenerator?.id,
+      part: partId,
+      chartText: writeEditableChart(doc.chartText, doc),
+      difficulty: doc.difficulty,
+      source: takeRef.current,
+      openTicks,
+      blockedReason: openFretsBlockedReason,
+      onProgress,
+    });
+  };
+
   // The part's model can redo bars: the Inpaint tab is open on it, and these
   // are what the editor's Inpaint reads. Without one they stay empty, as
   // before.
@@ -263,6 +284,8 @@ export default function useRollPartEditor(partId, partState, project, fallbackDi
     setInpaintGeneratorId,
     inpaintKnobs,
     startInpaint: canInpaint() && project?.startPartInpaint && inpaintGenerators.length ? startInpaint : null,
+    openFretsBlockedReason,
+    startOpenFrets,
   };
   return { editor, applyEditorChange, undoEditorChange, redoEditorChange };
 }

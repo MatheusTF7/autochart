@@ -227,6 +227,15 @@ encoder/decoder. Per-model differences come from the model folder's
   are rewritten. One known gap: when the inpaint model is not downloaded,
   the Inpaint tab says to download it in Settings, where Generate offers
   the download in place.
+- **Frets for open notes.** The Edit tab's "Open notes to the model's frets"
+  sends the same request with `openTicks` (the chart ticks of open notes)
+  instead of regions, to a generator that declares `capabilities.openFrets`
+  (Fretformer 3 Guitar and Bass). Nothing is rewritten:
+  `BeatDiffusionDecoder.chooseFrets` scores each of the five single frets in
+  the note's place, with the rest of its beat after it and the other beats as
+  context, in two rounds (the second sees the first's picks), and always takes
+  the likeliest. The answer is `inpaint.frets`, `[tick, fret]` pairs, which the
+  editor applies as one undoable edit.
 
 ### Decoder graphs
 

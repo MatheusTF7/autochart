@@ -205,7 +205,8 @@
         "structureMarkers": ["solos", "sections"],
         "starPower": true,
         "liveScore": true,
-        "inpaint": true
+        "inpaint": true,
+        "openFrets": true
       },
       "separation": {
         "model": "mel-stems",
@@ -288,7 +289,8 @@
         "mdTiming": true,
         "structureMarkers": ["solos"],
         "liveScore": true,
-        "inpaint": true
+        "inpaint": true,
+        "openFrets": true
       },
       "separation": {
         "model": "mel-stems",

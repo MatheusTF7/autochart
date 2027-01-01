@@ -500,8 +500,27 @@ function readBeatDiffusionStream(chartText, difficulty, { nBeats, prefix = [], s
   const { lanes, starSkipsClipped } = structureLanes(beats, sectionMarks, solos, starSpans);
   const merged = mergeLanes(notes, lanes);
   const tokens = joinStream(prefix, merged);
-  if (!structureLane) return { tokens, notes: merged, lanes: null, lost: { starSkipsClipped } };
-  return { tokens, notes, lanes, lost: { starSkipsClipped } };
+  if (!structureLane) return { tokens, notes: merged, lanes: null, grid, lost: { starSkipsClipped } };
+  return { tokens, notes, lanes, grid, lost: { starSkipsClipped } };
+}
+
+// Where the open notes at chart ticks sit in a chart read by
+// readBeatDiffusionStream: { tick, beat, index } with index the note's token
+// in notes[beat]. Ticks without an open note, or past the beats read, are
+// left out.
+function openNoteTokens({ notes, grid }, ticks) {
+  const out = [];
+  for (const tick of ticks) {
+    const gridTick = grid.get(tick);
+    if (gridTick == null) continue;
+    const beat = Math.floor(gridTick / TICKS_PER_BEAT);
+    const tokens = notes[beat] || [];
+    let index = tokens.indexOf(POS_BASE + (gridTick % TICKS_PER_BEAT));
+    if (index < 0) continue;
+    do index += 1; while (tokens[index] === KIND_HOPO_TOKEN || tokens[index] === MOD_TAP_TOKEN);
+    if (tokens[index] === OPEN_TOKEN) out.push({ tick, beat, index });
+  }
+  return out;
 }
 
 // ---- writing fills back ----
@@ -546,5 +565,6 @@ export {
   readChartStream,
   encodeStream,
   readBeatDiffusionStream,
+  openNoteTokens,
   normalizeSectionName,
 };

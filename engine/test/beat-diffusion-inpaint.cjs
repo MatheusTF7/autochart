@@ -674,6 +674,42 @@ async function main() {
     changed: JSON.stringify(region.tries[region.chosen].noteLines) !== JSON.stringify(insideA(regionTicks[i])),
   })));
 
+  // ---- job D: frets for open notes ------------------------------------------
+  // Some of A's single notes become open notes; the model gives each a fret
+  // back, more often its own than green alone would be, and rewrites nothing.
+  if (part !== "drums") {
+    const singles = new Map();
+    for (const [tick, fret] of noteLinesOf(chartTextA)) {
+      if (fret <= 4 || fret === 7) singles.set(tick, singles.has(tick) ? null : fret);
+    }
+    const asked = [...singles].filter(([, fret]) => fret != null && fret <= 4).filter((_, i) => i % 7 === 3);
+    if (!asked.length) throw new Error("job D: job A's chart has no single notes to open");
+    const wanted = new Map(asked);
+    let inTrack = false;
+    const opened = chartTextA.split(/\r?\n/).map((line) => {
+      if (/^\[/.test(line.trim())) inTrack = line.trim() === `[${trackName}]`;
+      const m = inTrack && line.match(/^(\s*(\d+)\s*=\s*N\s+)([0-4])(\s.*)$/);
+      return m && wanted.has(Number(m[2])) ? `${m[1]}7${m[4]}` : line;
+    }).join("\n");
+    const outD = path.join(scratch, "out-d");
+    await fs.mkdir(outD, { recursive: true });
+    const jobD = JSON.parse(await fs.readFile(jobCPath, "utf8"));
+    jobD.jobId = `${jobD.jobId}-d`;
+    jobD.outputDir = outD;
+    jobD.inpaint = { chartText: opened, difficulty: args.difficulty, regions: [], openTicks: asked.map(([tick]) => tick), knobs: {}, tries: 1 };
+    const jobDPath = path.join(scratch, "job-d.json");
+    await fs.writeFile(jobDPath, `${JSON.stringify(jobD, null, 2)}\n`, "utf8");
+    const resultD = await assertRunOk("job D (open notes)", await runEngine(jobDPath), outD);
+    const frets = resultD.inpaint?.frets || [];
+    if (frets.length !== asked.length) throw new Error(`job D gave ${frets.length} frets for ${asked.length} open notes`);
+    if (!frets.every(([tick, fret]) => wanted.has(tick) && Number.isInteger(fret) && fret >= 0 && fret <= 4)) throw new Error("job D gave a fret outside 0-4 or for a note not asked about");
+    if ((await fs.readFile(resultD.chartPath, "utf8")).trim() !== opened.trim()) throw new Error("job D rewrote the chart");
+    const right = frets.filter(([tick, fret]) => wanted.get(tick) === fret).length;
+    const green = asked.filter(([, fret]) => fret === 0).length;
+    log("job D", { openNotes: asked.length, backToTheirFret: right, greenWouldBe: green });
+    if (right < green) throw new Error(`job D got ${right} frets back, fewer than green alone (${green})`);
+  }
+
   const decodeIssues = async (outDir) => {
     const reportPath = path.join(outDir, "chart", "full_song_report.json");
     return (await fileExists(reportPath)) ? (await readJson(reportPath)).decode_issues : null;

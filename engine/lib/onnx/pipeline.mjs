@@ -17,7 +17,7 @@ import * as stream from "./chartEventStream.mjs";
 import { BEAT_DIFFUSION_ROLES, BeatDiffusionDecoder, beatDiffusionStage, encodeAudio, encodeAudioOutputs, generateWindowed, loadBeatDiffusion } from "./beatDiffusion.mjs";
 import { EV_SECTION, EV_SOLO_START, SECTION_ROLES, audioFeatures, eventCounts, loadSectionModel, sectionModelStage, v2Lane, writeSections, writeSectionsWindowed } from "./sectionModel.mjs";
 import { LANE_VOCAB_KEYS, barStartBeats, beatNotes, decodeStarPower, joinStream, laneMarks, laneStarPhrases, mergeLanes, splitBeatStream, starPowerChartLines } from "./beatLanes.mjs";
-import { readBeatDiffusionStream, readChartStream, encodeStream, spliceTrackNotes } from "./chartTokens.mjs";
+import { readBeatDiffusionStream, openNoteTokens, readChartStream, encodeStream, spliceTrackNotes } from "./chartTokens.mjs";
 import { loadFimDecoderSession, inpaint as runFimInpaint, fillEvents } from "./inpaint.mjs";
 import { stemLevels, framePower, melStemLevels } from "./songMap.mjs";
 import { separateMelStems, melStemsRecipe, loadMelStemsSession, usesMelStems } from "./melStems.mjs";
@@ -1044,13 +1044,20 @@ async function transcribeBeatDiffusion({
 // and mel features, turn tick regions into merged beat holes, run `tries`
 // candidates with 150 ms throttled progress, pick the best try per hole, and
 // return the spliced chart alongside every region's tries and scores.
+// With openTicks (chart ticks of open notes, beat-diffusion guitar and bass
+// models only) nothing is rewritten: the model picks a fret for each of those
+// notes and they come back as inpaint.frets, [tick, fret 0-4] pairs. A note it
+// couldn't place is left out.
 export async function inpaintChart({
   manifest, device, settings, knobs = {}, knobNames, seed = settings.seed,
-  chartText, difficulty, regions, tries = 1,
+  chartText, difficulty, regions, openTicks = null, tries = 1,
   fullMono, melTables = null, label = null, partStem = null,
   log = null, onDevice = null, onProgress = null,
 }) {
   const mode = requireInpaintMode(manifest, { label });
+  if (openTicks && (mode !== "beat-diffusion" || instrumentOf(manifest) === DRUM_INSTRUMENT)) {
+    throw new Error(`${label || "This model"} can't choose frets for open notes.`);
+  }
   // partStem: another stem charted as the part (the piano where the guitar is
   // silent); the part's channel reads it instead of its own.
   const partChannel = partStem ? partChannelOf(manifest) : null;
@@ -1097,7 +1104,10 @@ export async function inpaintChart({
     log,
   });
 
-  const holes = regionsToHoles(regions, resolution, nBeats);
+  const holes = regionsToHoles(
+    openTicks ? openTicks.map((tick) => ({ startTick: tick, endTick: tick + 1 })) : regions,
+    resolution, nBeats,
+  );
   const holeBeats = holes.map(([a, b]) => b - a);
   const totalWork = holeBeats.reduce((sum, n) => sum + n, 0) * tries;
   const regionOf = (hole, data) => ({
@@ -1117,6 +1127,7 @@ export async function inpaintChart({
   let executionProvider;
   let regionsOut;
   let holesOut;
+  let frets = null;
   if (mode === "beat-diffusion") {
     const finalSyncLines = resolveSyncLines(grid.syncLines, beatTimes, resolution);
     const barStarts = barStartBeats(finalSyncLines, resolution, nBeats);
@@ -1235,7 +1246,35 @@ export async function inpaintChart({
         audioStates = (await encodeAudioOutputs(model.sessions, beatMel, nBeats, channelOrder.length)).states;
         if (log) log(`inpaint: ${holes.length} span(s) over ${nBeats} beats, ${tries} tries each, seed ${seed}, device ${executionProvider}`);
       }
-      for (let k = 0; k < tries; k += 1) {
+      if (openTicks) {
+        const targets = openNoteTokens(read, openTicks);
+        const wholeSong = [{ offset: 0, winLen: nBeats, group: null }];
+        const chosen = new Map();
+        for (const [wi, win] of (regenWindows || wholeSong).entries()) {
+          // a note a hair before a beat line can read as that next beat's
+          const mine = targets.filter(({ tick, beat }) => !chosen.has(tick)
+            && beat >= win.offset && beat < win.offset + win.winLen
+            && (!win.group || win.group.holes.some((hole) => beat >= hole.start && beat <= hole.end)));
+          if (!mine.length) continue;
+          const before = chosen.size;
+          const picks = await decoder.chooseFrets({
+            audioStates: regenWindows ? windowStates.get(wi) : audioStates,
+            notes: read.notes.slice(win.offset, win.offset + win.winLen),
+            conditionLanes: condLanes ? condLanes.slice(win.offset, win.offset + win.winLen) : null,
+            prefix: prefixTokens,
+            uncondPrefix: uncondPrefixTokens,
+            guidanceScale: useCfg ? settings.guidanceScale : 1.0,
+            targets: mine.map(({ beat, index }) => [beat - win.offset, index]),
+            onProgress: (fraction) => {
+              if (shouldSend()) onProgress({ done: Math.round(before + fraction * mine.length), total: targets.length, regions: [] });
+            },
+          });
+          mine.forEach(({ tick }, i) => { if (picks[i] != null) chosen.set(tick, picks[i]); });
+        }
+        frets = [...chosen].sort((a, b) => a[0] - b[0]);
+        if (log) log(`open notes: ${frets.length} of ${openTicks.length} given a fret in ${((Date.now() - t0) / 1000).toFixed(1)}s (graph calls ${JSON.stringify(decoder.calls)})`);
+      }
+      for (let k = 0; k < tries && !frets; k += 1) {
         if (!regenWindows) {
           const { tokens, holeScores } = await decoder.inpaintScored({
           audioStates,
@@ -1309,6 +1348,9 @@ export async function inpaintChart({
     } finally {
       disposeGpuTensor(audioStates);
       for (const states of windowStates.values()) disposeGpuTensor(states);
+    }
+    if (frets) {
+      return { device: executionProvider, nBeats, chartText, inpaint: { difficulty, resolution, frets, regions: [], holes: [], tries: 0 } };
     }
     const chosen = holes.map((_, h) => {
       let best = 0;

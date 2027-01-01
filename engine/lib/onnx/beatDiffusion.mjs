@@ -21,6 +21,8 @@ import { sliceBeatMel, shiftBarStarts } from "./slidingWindow.mjs";
 
 export const BEAT_DIFFUSION_FORMAT = "beat_diffusion_v1";
 const BEAT_END_TOKEN = EOS_TOKEN;
+// Green to orange alone, as note tokens (a fret bitmap each).
+const SINGLE_FRET_TOKENS = [0, 1, 2, 3, 4].map((fret) => NOTE_BASE + (1 << fret) - 1);
 const LANE_NOTES = 0;
 const LANE_STRUCTURE = 1;
 const fround = Math.fround;
@@ -720,6 +722,110 @@ export class BeatDiffusionDecoder {
       });
     }
     return scores;
+  }
+
+  // The fret (0-4) the model hears for single notes whose fret is to be
+  // chosen again, everything else about the chart kept. targets: [beat, index
+  // of the note's token in that beat]. Each candidate fret is scored with the
+  // rest of its beat written after it (up to the beat's next undecided
+  // target), with the other beats as context. The first round still sees the
+  // old notes around a target; the next one sees what was chosen for them.
+  // Returns one fret per target, null for a token past what the head reads.
+  async chooseFrets({
+    audioStates, notes, conditionLanes = null, prefix, uncondPrefix = null, guidanceScale = 1.0,
+    targets, rounds = 2, stride = 8, chunk = 48, onProgress = null,
+  }) {
+    const { prefixes, batch, guidance } = this.prefixFeeds(prefix, uncondPrefix, guidanceScale);
+    const beats = notes.map((beat) => beat.slice());
+    const lanes = this.structureLane ? conditionLanes : new Array(beats.length).fill(null);
+    const byBeat = new Map();
+    for (const [beat, index] of targets) {
+      if (index >= this.maxBeatTokens) continue;
+      if (!byBeat.has(beat)) byBeat.set(beat, []);
+      byBeat.get(beat).push(index);
+    }
+    for (const list of byBeat.values()) list.sort((a, b) => a - b);
+    const V = this.vocab;
+    const C = SINGLE_FRET_TOKENS.length;
+    const blocked = this.blocked[LANE_NOTES];
+    const row = new Float32Array(V);
+    const lp = new Float32Array(V);
+    const total = byBeat.size * rounds;
+    let finished = 0;
+    for (let round = 0; round < rounds; round += 1) {
+      for (let offset = 0; offset < stride; offset += 1) {
+        const all = [...byBeat.keys()].filter((beat) => beat % stride === offset).sort((a, b) => a - b);
+        if (!all.length) continue;
+        const hidden = new Set(all);
+        const shown = beats.map((beat, i) => (hidden.has(i) ? null : beat));
+        const states = this.addCarry(await this.beatStates(audioStates, shown, lanes, prefixes, all), shown, all);
+        for (let from = 0; from < all.length; from += chunk) {
+          const part = all.slice(from, from + chunk);
+          const most = Math.max(...part.map((beat) => byBeat.get(beat).length));
+          for (let turn = 0; turn < most; turn += 1) {
+            const rows = part.filter((beat) => byBeat.get(beat).length > turn);
+            const tried = rows.flatMap((beat) => SINGLE_FRET_TOKENS.map((token) => {
+              const copy = beats[beat].slice();
+              copy[byBeat.get(beat)[turn]] = token;
+              return copy;
+            }));
+            const { tokens, lengths, width } = padRows(tried, this.maxBeatTokens);
+            const positions = width + 1;
+            const R = tried.length;
+            const rowsTotal = R * batch;
+            const feed = new BigInt64Array(rowsTotal * positions).fill(BigInt(PAD_TOKEN));
+            const state = new Float32Array(rowsTotal * this.d);
+            for (let copy = 0; copy < batch; copy += 1) {
+              for (let r = 0; r < R; r += 1) {
+                const at = copy * R + r;
+                const source = copy * all.length + all.indexOf(rows[Math.floor(r / C)]);
+                state.set(states.subarray(source * this.d, (source + 1) * this.d), at * this.d);
+                for (let j = 0; j < width; j += 1) feed[at * positions + 1 + j] = BigInt(tokens[r * width + j]);
+              }
+            }
+            const out = await runSession(this.s.head, this.headFeeds({
+              state: tensor("float32", state, [rowsTotal, this.d]),
+              lane: int64(new Array(rowsTotal).fill(LANE_NOTES), [rowsTotal]),
+              tokens: tensor("int64", feed, [rowsTotal, positions]),
+              past_k: this.emptyCache(this.headLayers, rowsTotal),
+              past_v: this.emptyCache(this.headLayers, rowsTotal),
+            }));
+            this.calls.head += 1;
+            disposeGpuTensor(out.present_k);
+            disposeGpuTensor(out.present_v);
+            const logits = await cpuData(out.logits);
+            rows.forEach((beat, k) => {
+              const list = byBeat.get(beat);
+              const index = list[turn];
+              // Later targets hold their old notes in the first round: those
+              // say nothing about this one.
+              const stop = round === 0 && turn + 1 < list.length ? list[turn + 1] - 1 : lengths[k * C];
+              let best = 0;
+              let bestScore = -Infinity;
+              for (let c = 0; c < C; c += 1) {
+                const r = k * C + c;
+                let sum = 0;
+                for (let p = index; p <= stop; p += 1) {
+                  const target = p < lengths[r] ? tokens[r * width + p] : BEAT_END_TOKEN;
+                  this.guidedRow(logits, r, R, rowsTotal, p, positions, guidance, row);
+                  for (let i = 0; i < V; i += 1) if (blocked[i]) row[i] = -Infinity;
+                  logSoftmaxInto(row, lp);
+                  sum += lp[target];
+                }
+                if (sum > bestScore) { bestScore = sum; best = c; }
+              }
+              beats[beat][index] = SINGLE_FRET_TOKENS[best];
+            });
+          }
+          finished += part.length;
+          if (onProgress) onProgress(finished / total);
+        }
+      }
+    }
+    return targets.map(([beat, index]) => {
+      const fret = SINGLE_FRET_TOKENS.indexOf(beats[beat][index]);
+      return index < this.maxBeatTokens && fret >= 0 ? fret : null;
+    });
   }
 
   // prefix: [DIFF, knobs..., flags] without BOS. Returns the chart event stream.

@@ -22,7 +22,7 @@ import {
 } from "./editRegions.js";
 import { versionLeadInMs } from "../../../../shared/projectFile.js";
 import { fmtTime, MAX_COMPARE_CHARTS, MIN_COMPARE_CHARTS } from "../useGenerateProject.js";
-import { tn } from "../../../i18n/index.js";
+import { t, tn } from "../../../i18n/index.js";
 import { isEditTab } from "../WorkTabs.jsx";
 
 // Inpaint writes this many versions of each area (remembered per machine).
@@ -101,6 +101,9 @@ export default function useEditWorkspace(project, highwayRef, { visible = true, 
   const setRegions = useCallback((next) => applyEditorChange({ type: "setRegions", regions: next }), [applyEditorChange]);
   const sectionPickRef = useRef(null);
   const [pending, setPending] = useState(null);
+  // The Edit tab's run that gives open notes the model's frets: { done, total,
+  // download, separating } while it works. One job at a time, Inpaint's or this.
+  const [fretting, setFretting] = useState(null);
   // Style knobs as on Generate: "auto" or a bin "0".."6", by knob id.
   const [knobs, setKnobs] = useState({});
   const [tries, setTriesState] = useState(readTries);
@@ -410,8 +413,8 @@ export default function useEditWorkspace(project, highwayRef, { visible = true, 
     const grace = (doc.resolution || 192) * 2;
     const starts = sections.map((s) => s.startTick);
     const target = dir > 0
-      ? starts.find((t) => t > now + 1)
-      : [...starts].reverse().find((t) => t < now - grace) ?? 0;
+      ? starts.find((tick) => tick > now + 1)
+      : [...starts].reverse().find((tick) => tick < now - grace) ?? 0;
     if (target == null) return;
     seekTick(target);
     rollApiRef.current?.scrollToTick(target, "start");
@@ -424,7 +427,7 @@ export default function useEditWorkspace(project, highwayRef, { visible = true, 
 
   // ---- regenerate ----
   const runRedo = useCallback((targetRegions) => {
-    if (!doc || pending || !targetRegions.length) return;
+    if (!doc || pending || jobRef.current || !targetRegions.length) return;
     const total = targetRegions.reduce((sum, r) => sum + barIndexAt(bars, r.endTick - 1) - barIndexAt(bars, r.startTick) + 1, 0) * tries;
     setPending({ regions: targetRegions, notes: [], done: 0, total, try: 0, tries });
     const knobBins = {};
@@ -663,11 +666,20 @@ export default function useEditWorkspace(project, highwayRef, { visible = true, 
     doc.ranges.some((range) => range.kind === kind && note.tick >= range.startTick && note.tick < range.endTick)
   )), [doc, selectedNotes]);
 
+  // The open notes the rail's two tools change: the picked ones, or every one
+  // in the chart with nothing picked.
+  const openTargets = useMemo(() => {
+    const from = selectedNotes.length ? selectedNotes : selectedRanges.length ? [] : doc?.notes || [];
+    return from.filter((note) => note.open);
+  }, [doc, selectedNotes, selectedRanges.length]);
+
   // What a tool would do to the selection, for the rail: whether it applies
   // and whether it's already on.
   const noteToolState = useCallback((action) => {
     const count = selectedNotes.length;
     if (action === "delete") return { ok: count > 0 || selectedRanges.length > 0, on: false };
+    // Works on the picked notes, or on the whole chart with nothing picked.
+    if (action === "openToGreen") return { ok: openTargets.length > 0, on: false };
     if (!count) return { ok: false, on: false };
     if (action === "strum" || action === "hopo" || action === "tap") {
       return { ok: true, on: selectedNotes.every((note) => noteKindMap.get(note.id)?.kind === action) };
@@ -675,7 +687,7 @@ export default function useEditWorkspace(project, highwayRef, { visible = true, 
     if (action === "starPower" || action === "solo") return { ok: true, on: covered(action) };
     if (action === "split") return { ok: selectedNotes.some((note) => !note.open && note.lanes.length > 1), on: false };
     return { ok: true, on: false };
-  }, [selectedNotes, selectedRanges.length, noteKindMap, covered]);
+  }, [selectedNotes, selectedRanges.length, openTargets, noteKindMap, covered]);
 
   const noteAction = useCallback((action) => {
     // With nothing picked, a type is what the next new notes get.
@@ -688,6 +700,7 @@ export default function useEditWorkspace(project, highwayRef, { visible = true, 
     if (action === "delete") applyEditorChange({ type: "deleteSelection" });
     else if (action === "strum" || action === "hopo" || action === "tap") applyEditorChange({ type: "setNoteType", ids, kind: action });
     else if (action === "quantize") applyEditorChange({ type: "quantizeSelection", ids, snap: snap === "off" ? "1/16" : snap });
+    else if (action === "openToGreen") applyEditorChange({ type: "opensToGreen", ids: ids.length ? ids : null });
     else if (action === "split") applyEditorChange({ type: "splitChords", ids, snap });
     else if (action === "starPower" || action === "solo") {
       // Covered already, the span comes out; otherwise it goes in.
@@ -712,6 +725,38 @@ export default function useEditWorkspace(project, highwayRef, { visible = true, 
     if (clipNoticeTimer.current) clearTimeout(clipNoticeTimer.current);
     clipNoticeTimer.current = setTimeout(() => setClipNotice(""), 3500);
   }, []);
+  // The model picks a fret for each open note (Fretformer 3). The chart can
+  // change while it works: the answer goes to what is still open then.
+  const applyLatest = useRef(applyEditorChange);
+  applyLatest.current = applyEditorChange;
+  const openFretsReason = pending ? t("Wait for the generation to finish") : editor.openFretsBlockedReason || "";
+  const fretOpenNotes = () => {
+    if (!doc || jobRef.current || openFretsReason || !openTargets.length) return;
+    const openTicks = openTargets.map((note) => note.tick);
+    setFretting({ done: 0, total: openTicks.length });
+    const job = editor.startOpenFrets({
+      openTicks,
+      onProgress: ({ done = 0, total = openTicks.length, download = null, separating = false }) =>
+        setFretting((current) => (current ? { done, total, download, separating } : current)),
+    });
+    jobRef.current = job;
+    job.promise
+      .then(({ frets }) => {
+        applyLatest.current({ type: "opensToFrets", frets });
+        const missed = openTicks.length - frets.length;
+        showClipNotice(missed
+          ? t("{count} open notes changed, {missed} left as they were", { count: frets.length, missed })
+          : tn(frets.length, "{count} open note changed", "{count} open notes changed"));
+      })
+      .catch((err) => {
+        if (err?.name !== "AbortError") console.error(err);
+      })
+      .finally(() => {
+        if (jobRef.current !== job) return;
+        jobRef.current = null;
+        setFretting(null);
+      });
+  };
   useEffect(() => () => {
     if (clipNoticeTimer.current) clearTimeout(clipNoticeTimer.current);
   }, []);
@@ -900,7 +945,11 @@ export default function useEditWorkspace(project, highwayRef, { visible = true, 
     previewTrack,
     songEndTick,
     pending,
-    regenBlockedReason: editor.inpaintBlockedReason,
+    regenBlockedReason: editor.inpaintBlockedReason || (fretting ? t("Wait for the generation to finish") : ""),
+    fretOpenNotes,
+    fretting,
+    openTargets,
+    openFretsReason,
     fillModels: editor.inpaintModels || [],
     fillModelId: editor.inpaintGeneratorId || "",
     setFillModelId: editor.setInpaintGeneratorId || (() => {}),

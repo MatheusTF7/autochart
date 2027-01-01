@@ -1956,7 +1956,8 @@ async function generateOnnx(job, jobPath, { lifecycle = createGenerationLifecycl
 // tempo map (no beat tracking), shared with the browser via pipeline.inpaintChart.
 // job.inpaint: { chartText, difficulty, regions: [{ startTick, endTick }],
 // knobs: { [knobName]: 0..6 } (missing = auto), tries: 1..8, seed,
-// partStem?: another stem charted as the part, e.g. "piano" }.
+// partStem?: another stem charted as the part, e.g. "piano",
+// openTicks?: instead of regions, the open notes to give a fret (inpaint.frets) }.
 async function inpaintOnnx(job, jobPath, { lifecycle = createGenerationLifecycle({ emit }) } = {}) {
   const generator = await resolveGeneratorConfig(job.generatorId, job);
   const onnxLib = loadOnnxLibrary();
@@ -2002,6 +2003,7 @@ async function inpaintOnnx(job, jobPath, { lifecycle = createGenerationLifecycle
         chartText,
         difficulty,
         regions: Array.isArray(request.regions) ? request.regions : [],
+        openTicks: Array.isArray(request.openTicks) ? request.openTicks : null,
         tries: request.tries ?? 1,
         fullMono,
         melTables: demucsStage.melTables || null,

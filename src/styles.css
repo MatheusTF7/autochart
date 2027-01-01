@@ -6671,6 +6671,8 @@ button.take-card.placeholder:disabled { opacity: .55; cursor: not-allowed; }
 .insp-note-grid button[data-tone="force"] svg { color: var(--green-solid); }
 .insp-note-grid button[data-tone="sp"] svg { color: #36c5f0; }
 .insp-note-grid button[data-tone="solo"] svg { color: #9a6bff; }
+.insp-note-grid button[data-tone="green"] svg { color: var(--green-solid); }
+.insp-note-grid button.is-wide, .insp-fretting { grid-column: 1 / -1; }
 .insp-note-grid .insp-note-delete { grid-column: 1 / -1; color: var(--red-fg); }
 .insp-note-grid .insp-note-delete svg { color: var(--red-solid); }
 .insp-note-grid .insp-note-delete:hover { background: var(--red-bg); color: var(--red-fg); }

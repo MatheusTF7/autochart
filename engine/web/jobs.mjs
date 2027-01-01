@@ -620,6 +620,7 @@ export async function runInpaint(job, emit, runtime) {
       chartText,
       difficulty,
       regions: Array.isArray(request.regions) ? request.regions : [],
+      openTicks: Array.isArray(request.openTicks) ? request.openTicks : null,
       tries,
       fullMono: fullMonoOf(audio),
       melTables: stems.melTables,

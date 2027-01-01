@@ -114,6 +114,41 @@ function withNoteType(doc, ids, kind) {
   return withTypes(doc, new Map([...ids].map((id) => [id, kind])));
 }
 
+// Open notes become fretted ones with the same sustain: `laneOf` gives an
+// open note's fret (0-4), or null to leave it. Notes keep their types, except
+// that a HOPO left repeating the note before it becomes a strum: the same
+// fret can't be hammered on twice. A sustain that would now run into the next
+// note on its fret ends before it.
+function withOpensFretted(doc, laneOf) {
+  const changed = new Set();
+  const notes = doc.notes.map((note) => {
+    const lane = note.open ? laneOf(note) : null;
+    if (!(Number.isInteger(lane) && lane >= 0 && lane <= 4)) return note;
+    changed.add(note.id);
+    const { open = 0, ...sustains } = note.sustainsByLane;
+    return { ...note, open: false, lanes: [...new Set([lane, ...note.lanes])], sustainsByLane: { ...sustains, [lane]: Math.max(open, sustains[lane] || 0) } };
+  });
+  if (!changed.size) return doc;
+  const next = withNotes(doc, notes);
+  const was = noteKinds(doc.notes, doc.resolution);
+  const gap = Math.round(doc.resolution / 8);
+  const types = new Map();
+  const lastOn = new Map();
+  for (const [i, note] of next.notes.entries()) {
+    const prev = next.notes[i - 1];
+    if (prev && (changed.has(note.id) || changed.has(prev.id)) && !note.open && !prev.open
+      && note.lanes.join() === prev.lanes.join() && was.get(note.id)?.kind === "hopo") types.set(note.id, "strum");
+    for (const lane of note.lanes) {
+      const held = lastOn.get(lane);
+      if (held && (changed.has(note.id) || changed.has(held.id)) && held.tick + held.sustainsByLane[lane] >= note.tick) {
+        held.sustainsByLane[lane] = Math.max(0, Math.min(held.sustainsByLane[lane], note.tick - held.tick - gap));
+      }
+      lastOn.set(lane, note);
+    }
+  }
+  return keepTypes(doc, next, types);
+}
+
 // Every note keeps the type it showed before an edit: moving a note, or the
 // one before it, or making a chord can change how the game reads the next
 // one, so the notes left in `after` that were in `before` get the flags that
@@ -382,6 +417,19 @@ function applyOperation(state, action) {
       ];
       return commit(state, keepTypes(doc, withNotes(doc, notes)));
     }
+    case "opensToGreen": {
+      // The open notes among `ids`, or all of them with no ids.
+      const ids = action.ids ? new Set(action.ids) : null;
+      const nextDoc = withOpensFretted(doc, (note) => (!ids || ids.has(note.id) ? 0 : null));
+      return nextDoc === doc ? state : commit(state, nextDoc);
+    }
+    case "opensToFrets": {
+      // The model's frets, [tick, fret] each. It may have answered after more
+      // edits: only what is still an open note there changes.
+      const frets = new Map(action.frets || []);
+      const nextDoc = withOpensFretted(doc, (note) => frets.get(note.tick) ?? null);
+      return nextDoc === doc ? state : commit(state, nextDoc);
+    }
     case "splitChords": {
       const ids = new Set(action.ids || []);
       if (!ids.size) return state;
@@ -547,7 +595,7 @@ function applyOperation(state, action) {
 // regenerate never replaces them.
 const HAND_EDITS = new Set([
   "moveNotes", "deleteNotes", "eraseGesture", "addNote", "removeLane", "toggleTap", "toggleForce",
-  "paintNoteFlag", "setSustain", "quantizeSelection", "splitChords", "setNoteType", "pasteNotes",
+  "paintNoteFlag", "setSustain", "quantizeSelection", "splitChords", "setNoteType", "pasteNotes", "opensToGreen", "opensToFrets",
 ]);
 
 function noteSignature(note) {
@@ -594,7 +642,7 @@ function trackHandEdits(state, next, action) {
 const EDITOR_MUTATING = new Set([
   "moveNotes", "deleteNotes", "addNote", "removeLane", "toggleTap", "toggleForce", "paintNoteFlag", "setSustain",
   "quantizeSelection", "splitChords", "eraseGesture", "addRange", "updateRange", "deleteRanges", "deleteSelection",
-  "applyRedo", "pickRedoTakes", "undo", "redo", "setNoteType", "pasteNotes", "removeRangeSpan",
+  "applyRedo", "pickRedoTakes", "undo", "redo", "setNoteType", "pasteNotes", "removeRangeSpan", "opensToGreen", "opensToFrets",
 ]);
 
 // Whether a change alters the chart (not just the selection or a no-op), so
@@ -612,7 +660,7 @@ export function editorChangeMutates(editorState, change) {
     return Boolean(editorState.doc && withNoteType(editorState.doc, ids, change.kind) !== editorState.doc);
   }
   if (change.type === "pasteNotes") return Boolean(change.notes?.length);
-  if (change.type === "removeRangeSpan") return applyOperation(editorState, change) !== editorState;
+  if (change.type === "removeRangeSpan" || change.type === "opensToGreen" || change.type === "opensToFrets") return applyOperation(editorState, change) !== editorState;
   if (change.type === "deleteNotes" || change.type === "toggleTap" || change.type === "toggleForce" || change.type === "paintNoteFlag") {
     return Boolean(change.ids?.length);
   }

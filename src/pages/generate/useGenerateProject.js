@@ -30,7 +30,8 @@ import { createEditorState, editorChangeMutates, editorReducer } from "./edit/ed
 // Editor changes that keep the doc but aren't edits of their own, for the
 // usage counts (editorChangeMutates needs them saved; they aren't new work).
 const NON_EDIT_OPS = new Set(["undo", "redo", "applyRedo", "pickRedoTakes"]);
-import { CATALOG_DEFAULT_GENERATOR_ID, DEFAULT_INPAINT_GENERATOR_ID, PART_BY_ID, MODEL_FAMILIES, defaultGeneratorIdFrom, downloadableModelForGenerator, generatorPart, partCanInpaint, partGeneratorChoices, partGeneratorFrom, partPickKey, savedGeneratorChoice, selectableGeneratorsFrom } from "../../data/modelFamilies.js";
+import { openFretsBlocked } from "./edit/openFrets.js";
+import { openFretsGenerator, CATALOG_DEFAULT_GENERATOR_ID, DEFAULT_INPAINT_GENERATOR_ID, PART_BY_ID, MODEL_FAMILIES, defaultGeneratorIdFrom, downloadableModelForGenerator, generatorPart, partCanInpaint, partGeneratorChoices, partGeneratorFrom, partPickKey, savedGeneratorChoice, selectableGeneratorsFrom } from "../../data/modelFamilies.js";
 import {
   LITE_FAMILY, LITE_GENERATOR_ID, nextSeparationClock, separationIsSlow, separationSecondsLeft,
 } from "./liteOffer.js";
@@ -4277,10 +4278,12 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
   // regions; `part` picks up the stem chosen for that part. `onProgress` gets { done, total, try, tries, regions } while
   // notes stream and { download } / { separating } before they come; the
   // promise resolves to { regions } with each region's raw tries
-  // ({ noteLines, phraseLines?, seam }) and its chosen index.
-  const startPartInpaint = ({ generatorId, part = "", chartText, difficulty, source, regions, knobs = {}, tries = 1, seed, blockedReason = "", onProgress }) => {
+  // ({ noteLines, phraseLines?, seam }) and its chosen index. With `openTicks`
+  // (chart ticks of open notes) no bars are redone: it resolves to { frets },
+  // the model's [tick, fret] for each.
+  const startPartInpaint = ({ generatorId, part = "", chartText, difficulty, source, regions = [], openTicks = null, knobs = {}, tries = 1, seed, blockedReason = "", onProgress }) => {
     const jobId = crypto.randomUUID();
-    const partStem = part ? inpaintStemFor(part, generatorId) : "";
+    const partStem = part && !openTicks ? inpaintStemFor(part, generatorId) : "";
     const separation = inpaintSeparationFor(part, generatorId).value;
     let unsubscribe = () => {};
     let canceled = false;
@@ -4314,6 +4317,7 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
           chartText,
           difficulty,
           regions: regions.map(({ startTick, endTick }) => ({ startTick, endTick })),
+          ...(openTicks ? { openTicks } : {}),
           knobs,
           tries,
           seed,
@@ -4321,7 +4325,7 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
         },
       });
       if (canceled || result.status === "canceled") throw new DOMException("Inpaint canceled", "AbortError");
-      return { regions: result.inpaint.regions };
+      return { regions: result.inpaint.regions, frets: result.inpaint.frets || [] };
     })()
       .catch((err) => {
         if (err?.name !== "AbortError") setStatusMsg(engineFailureMessage(err, t("Inpaint failed.")));
@@ -4681,6 +4685,23 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
     return job;
   };
 
+  // Open notes to the frets Fretformer 3 hears for them, on the edited chart.
+  const fretsGenerator = openFretsGenerator(generators, "guitar");
+  const openFretsBlockedReason = openFretsBlocked(fretsGenerator, {
+    modelsLoading,
+    hasAudio: Boolean(requiresPathBackedAudio() ? importedSong?.audioSource : importedSong?.audioFile),
+  });
+  const startOpenFrets = ({ openTicks, onProgress }) => startPartInpaint({
+    generatorId: fretsGenerator?.id,
+    part: "guitar",
+    chartText: writeEditableChart(editorState.doc.chartText, editorState.doc),
+    difficulty: editorState.doc.difficulty,
+    source: editorSourceVersion,
+    openTicks,
+    blockedReason: openFretsBlockedReason,
+    onProgress,
+  });
+
   const startInpaint = ({ regions, knobs, tries, seed, onProgress }) => {
     const doc = editorState.doc;
     const source = editorSourceVersion;
@@ -4736,6 +4757,8 @@ export default function useGenerateProject({ importedSong, onSaved, onGeneratedS
     setInpaintGeneratorId: (generatorId) => setInpaintPick({ sourceKey, generatorId }),
     inpaintKnobs: inpaintGenerator ? descriptorKnobsForGenerator(inpaintGenerator) : INPAINT_FALLBACK_KNOBS,
     startInpaint: canInpaint() ? startInpaint : null,
+    openFretsBlockedReason,
+    startOpenFrets,
   };
 
   return {

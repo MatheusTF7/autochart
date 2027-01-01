@@ -1433,7 +1433,12 @@ function inpaintRequest(value, generator, plainObject) {
     startTick: Math.trunc(Number(region?.startTick)),
     endTick: Math.trunc(Number(region?.endTick)),
   })).filter((region) => Number.isSafeInteger(region.startTick) && Number.isSafeInteger(region.endTick) && region.startTick >= 0 && region.endTick > region.startTick);
-  if (!regions.length) throw new Error("Pick bars to regenerate.");
+  // Open notes to give a fret, in place of bars to rewrite.
+  const openTicks = Array.isArray(request.openTicks)
+    ? [...new Set(request.openTicks.slice(0, 100000).map((tick) => Math.trunc(Number(tick))).filter((tick) => Number.isSafeInteger(tick) && tick >= 0))]
+    : null;
+  if (openTicks && !generator.capabilities?.openFrets) throw new Error(`${generator.label} can't choose frets for open notes.`);
+  if (openTicks ? !openTicks.length : !regions.length) throw new Error(openTicks ? "There are no open notes to change." : "Pick bars to regenerate.");
   // Style knobs as on Generate: a 0..6 bin, or left out for auto.
   const knobs = {};
   const knobNames = Array.isArray(generator.capabilities?.descriptorKnobs) ? generator.capabilities.descriptorKnobs : [];
@@ -1449,6 +1454,7 @@ function inpaintRequest(value, generator, plainObject) {
     chartText,
     difficulty: INPAINT_DIFFICULTIES.has(request.difficulty) ? request.difficulty : "expert",
     regions,
+    ...(openTicks ? { openTicks } : {}),
     knobs,
     tries: Number.isSafeInteger(tries) ? Math.max(1, Math.min(8, tries)) : 1,
     ...(Number.isSafeInteger(seed) && seed >= 0 ? { seed: seed % (2 ** 31 - 1) } : {}),

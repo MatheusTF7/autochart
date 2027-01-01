@@ -25,6 +25,7 @@ const NOTE_ACTIONS = [
   { id: "solo", label: msg("Solo"), icon: I.spark, tone: "solo", toggles: true },
   { id: "quantize", label: msg("Snap to grid"), key: "Q", icon: I.grid },
   { id: "split", label: msg("Split chord"), icon: I.cut },
+  { id: "openToGreen", label: msg("Open notes to green"), icon: I.swap, tone: "green", wide: true },
 ];
 
 const NOTE_TIPS = {
@@ -32,6 +33,7 @@ const NOTE_TIPS = {
   solo: msg("A solo over these notes, or take it off"),
   quantize: msg("Move these notes onto the grid"),
   split: msg("Spread the chords out into single notes"),
+  openToGreen: msg("Turn the picked open notes into green notes, or every open note in this chart with nothing picked"),
 };
 
 // How a note plays: picked, held down to strum; a HOPO, hammered on or pulled
@@ -479,10 +481,30 @@ export function RegenTab({
   );
 }
 
+// The model choosing frets for open notes, under its button.
+function FrettingProgress({ job, onCancel }) {
+  const share = job.download?.total ? Math.min(1, job.download.loaded / job.download.total)
+    : job.total ? job.done / job.total : 0;
+  const percent = Math.round(100 * share);
+  const text = job.download ? t("Downloading the model · {percent}%", { percent })
+    : job.separating ? t("Separating stems")
+      : !job.done ? t("Loading the song") : `${percent}%`;
+  return (
+    <div className="insp-running insp-fretting" role="status">
+      <div className="insp-progress" style={{ "--p": share }}><span /></div>
+      <div className="insp-running-row">
+        <span>{text}</span>
+        <button onClick={onCancel}>{t("Cancel")}</button>
+      </div>
+    </div>
+  );
+}
+
 // One card for the Edit tab: its head names what it acts on, the picked
 // notes or, with nothing picked, the notes a click adds. Type shows and sets
 // the picked notes' type (none lit when they differ), or with nothing picked
-// the type new notes get. The tools under it need a selection.
+// the type new notes get. The tools under it need a selection,
+// except the two for open notes, which then change the whole chart.
 function NotesTab({ ws, help }) {
   const notes = ws.selectedNotes;
   const ranges = ws.selectedRanges;
@@ -524,7 +546,7 @@ function NotesTab({ ws, help }) {
             <button
               key={action.id}
               data-tone={action.tone}
-              className={on ? "is-on" : ""}
+              className={(on ? "is-on" : "") + (action.wide ? " is-wide" : "")}
               aria-pressed={action.toggles ? on : undefined}
               disabled={!editable || !state.ok}
               onClick={() => ws.noteAction(action.id)}
@@ -534,6 +556,15 @@ function NotesTab({ ws, help }) {
             </button>
           );
         })}
+        <button
+          className="is-wide"
+          onClick={ws.fretOpenNotes}
+          disabled={!editable || Boolean(ws.fretting) || Boolean(ws.openFretsReason) || !ws.openTargets.length}
+          title={ws.openFretsReason || t("The model listens to the song and picks a fret for the picked open notes, or for every open note in this chart with nothing picked. The rhythm and the other notes stay as they are.")}
+        >
+          <I.spark /> {t("Open notes to the model's frets")}
+        </button>
+        {ws.fretting && <FrettingProgress job={ws.fretting} onCancel={ws.cancelRedo} />}
         <div className="insp-clip-row">
           <button
             onClick={() => ws.copyNotes()}

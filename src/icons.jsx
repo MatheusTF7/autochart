@@ -252,6 +252,11 @@ export const I = {
       <path d="M12 2C7 2 3.5 5.4 3.5 9.8c0 2.5 1.2 4.3 2.8 5.5.5.4.7.8.7 1.4v1.1c0 .8.6 1.4 1.4 1.4h.4v1.3c0 .6.5 1 1 1s1-.4 1-1v-1.3h2.4v1.3c0 .6.5 1 1 1s1-.4 1-1v-1.3h.4c.8 0 1.4-.6 1.4-1.4v-1.1c0-.6.2-1 .7-1.4 1.6-1.2 2.8-3 2.8-5.5C20.5 5.4 17 2 12 2zM8.6 12.2a1.7 1.7 0 1 1 0-3.4 1.7 1.7 0 0 1 0 3.4zm6.8 0a1.7 1.7 0 1 1 0-3.4 1.7 1.7 0 0 1 0 3.4z" />
     </svg>
   ),
+  swap: (p) => (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...p}>
+      <path d="M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4" />
+    </svg>
+  ),
   cut: (p) => (
     <svg
       viewBox="0 0 24 24"
